@@ -1,5 +1,12 @@
 # ต้นแบบ Bitwarden Desktop และแผนพัฒนา Harbor Vault
 
+| อัปเดต 2026-12-09 | สถานะ |
+|---|---|
+| Native Send | Text/File forms และ core workers ผ่าน 16 จุด/10 loopback requests; รายละเอียด [ดีไซน์](9-design.md) และ [BDD](6-acceptance-criteria.md#native-send-ui) |
+| Scope ผู้ใช้ | ตัด Item Share/Share via link ของรายการ user/pass ออก; ห้ามนำกลับจาก backlog ต้นแบบ |
+| จอ 2 | ระบุ executable จริงแล้วและ X/Y/W/H ที่บันทึกตรงกับหน้าต่าง; ยังรอผลปิดแล้วเปิดใหม่ |
+| ยังไม่ครบ | ทุก policy/error path, physical/pixels/a11y/live และ full parity ภายใน scope ผู้ใช้; Item Share ถูกตัดออก |
+
 Clone ใช้ Manage ของ source collection, key ใหม่ และปลายทางที่เลือกชัดเจน; NoPrivateData กับ RestrictedItemTypes policy ตรวจอีกครั้งตอน Save. Cache marker 7 เก็บ restriction facts; cache เก่าที่ไม่มี facts ยังอ่านได้แต่ต้อง Sync ก่อน create/clone. ข้อจำกัดชนิดรายการใน view/read อื่นยังไม่ครบ
 
 Organization blob edit แปลงเป็น fields ตาม SDK แล้ว: คง wrapped item key, สร้าง AES key ใหม่เมื่อใช้ parent fallback และ rewrap attachment key; typed conversion ตัด unknown blob content ตามต้นแบบ ส่วน personal blob ยังรักษา unknown content. ผ่าน owned HTTPS/Sync/cache และ SDK 64 กรณี รายละเอียดใน VERIFICATION.md
@@ -155,7 +162,7 @@ Favorite metadata checkpoint — 2026-12-09
 | ผลบันทึก | failed write ไม่อ้างสำเร็จ; write สำเร็จแต่ Sync ล้มเหลวบอกผลตามจริงและให้ Sync ก่อนลองใหม่; refreshed flag ไม่ตรงก็รายงาน error |
 | ข้อมูล | SDK เทียบกุญแจ/ข้อมูลครบ 8 ชนิด × 12 matrices; SSH metadata/attachment/folder/history คงเดิม; URI checksum ที่สร้างใหม่ต้องถูกต้อง |
 | ตรวจแล้ว | source 269; native 15 processes/27 Button callbacks/195 backend-direct calls/215 HTTPS writes; local 5; gates 6/6; tests เดิม 29 |
-| ยังไม่ครบ | row More options, VFO1/access request, Send, physical/pixels/a11y/live/full parity; ปัญหาจำจอยังรอระบุ executable ที่ผู้ใช้เปิด |
+| ยังไม่ครบ | row More options, VFO1/access request, Send, physical/pixels/a11y/live/full parity; ระบุ executable และ current persistence แล้ว แต่ยังรอ close/reopen acceptance |
 
 ตรวจด้วย bun checks/favorite-verify.js; backend-direct worker กับ rendered detail callbacks แยกหลักฐานกัน และไม่แตะบัญชี/clipboard จริง.
 
@@ -185,16 +192,16 @@ Row More options checkpoint — 2026-12-09
 | Modal transfers | Upload progress/Cancel ระหว่าง worker แสดงแล้ว; upload/download 14 processes, SDK 124 checks, 28 HTTPS mutations; audit: bun checks/row-modal-transfer-verify.js; legacy Fix ตรวจแยกด้านล่าง; physical/Azure/live ยังไม่รับรอง |
 | Legacy Fix จาก modal | 9 native processes/77 SDK checks ผ่านทั้ง proof/personal blob/failure/Lock; เก็บไฟล์เก่าจน upload ใหม่สำเร็จ; audit: bun checks/row-modal-fix-verify.js |
 | Share source | source 32768 visibility/4 reveal/8 kinds stripping/4 proof/1 desktop presenter ผ่าน; Item Send ใช้ email auth และ Premium/feature flag/policy; native ยังไม่ implement; audit: bun checks/send-source.js |
-| Send policy backend | Session/Desktop API และ encrypted cache marker 13 พร้อม; source/SDK/native 555, invalid 5, cache 8, gates 6/6; crypto core ตรวจแยกแล้ว; ยังไม่มี Send writes/UI/feature flag/Premium authority; audit: bun checks/send-policy-verify.js |
+| Send policy backend | Session/Desktop API และ encrypted cache marker 13 พร้อม; source/SDK/native 555, invalid 5, cache 8, gates 6/6; crypto core ตรวจแยกแล้ว; Send writes/native core UI ตรวจแยกแล้ว; Item Share อยู่นอก scope ตามคำสั่งผู้ใช้; audit: bun checks/send-policy-verify.js |
 | Send crypto core | Native ↔ SDK 78, invalid 84, file decrypt 12, password proof 26 และ preserve auth 78 ผ่าน; crypto รองรับ Item 8 ชนิด แต่สิทธิ์ Share ต้องตรวจแยก; audit: bun checks/send-crypto-verify.js |
 | Send inventory | Sync/cache/read APIs พร้อม; marker 14 เปิด marker 13 เดิมโดยไม่ rewrite; healthy 80/failure 40, Sync 14/cache 20/Desktop 36/identity 14, gates 6/6/tests 29 ใน inventory checkpoint; mutations ตรวจแยกด้านล่าง; audit: bun checks/send-inventory-verify.js |
-| Send mutation backend | Text create/Edit existing/confirmed Delete/remove auth พร้อม; HTTPS 114/66 mutations, SDK 34/source 69/guards 76/cache 8, gates 6/6/tests 29; File upload/retry ตรวจแยกแล้ว; recipient/download/UI ยังไม่มี; audit: bun checks/send-mutation-verify.js |
+| Send mutation backend | Text create/Edit existing/confirmed Delete/remove auth พร้อม; HTTPS 114/66 mutations, SDK 34/source 69/guards 76/cache 8, gates 6/6/tests 29; File upload/retry ตรวจแยกแล้ว; native Send core UI ตรวจแยกแล้ว; Item Share ถูกตัดออกตามคำสั่งผู้ใช้; live ยังไม่รับรอง; audit: bun checks/send-mutation-verify.js |
 | Send deletion retry | confirmed attempted failures เก็บใน encrypted marker 15; full Sync retry success/404 clear, failure คงคิวและรายงาน; 27 scenarios/33 processes/DELETE 14, regression 122, gates 6/6/tests 29; audit: bun checks/send-delete-retry-verify.js |
-| File Send upload | Desktop/Session create + Direct/Azure, rollback/queue, key/URL guards และ accepted notices พร้อม; 93 scenarios/SDK file decrypt 49, regression 122+27, gates 6/6/tests 29; recipient/download/UI และ Azure >256 MiB ยังไม่รับรอง; audit: bun checks/send-file-upload-verify.js |
+| File Send upload | Desktop/Session create + Direct/Azure, rollback/queue, key/URL guards และ accepted notices พร้อม; 93 scenarios/SDK file decrypt 49, regression 122+27, gates 6/6/tests 29; native Send core UI ตรวจแยกแล้ว; Item Share ถูกตัดออกตามคำสั่งผู้ใช้; live/Azure >256 MiB ยังไม่รับรอง; audit: bun checks/send-file-upload-verify.js |
 | Corrupt | แสดงเฉพาะ lifecycle ที่ metadata อนุญาตโดยไม่ให้สิทธิ์อ่าน secret |
 | Stale menu | ระหว่าง Sync/หลัง Lock/เปลี่ยนบัญชี callback เก่าไม่ส่ง write |
 | หลักฐาน | source 283; native 20; menu 50/Button 47; HTTPS writes 21; local 24; gates 6/6 และ tests เดิม 29 |
 | ข้อที่ยังค้าง | Share/Send, billing flags, VFO1/access request, physical transfers, personal partial-edit, performance และ physical/right-click/pixels/a11y/live/full parity |
-| จอ/ตำแหน่ง | move/reopen แบบ isolated ผ่าน แต่ยังไม่ทราบ executable ที่ผู้ใช้เปิด; ยังไม่ปิดปัญหาจอ 2 |
+| จอ/ตำแหน่ง | ระบุ target/debug/harbor-vault.exe และยืนยัน X/Y/W/H ที่บันทึกตรงกับหน้าต่างจริงบน DISPLAY2; ยังรอผลปิดแล้วเปิดใหม่ |
 
 ตรวจด้วย bun checks/row-menu-verify.js; clipboard/HTTPS ใช้ fixture แยกจากบัญชีจริง.

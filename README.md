@@ -79,7 +79,7 @@ SDK single-blob Azure PUT คงตาม source; ยังไม่รับร
 Send recipient/file download and native
 Send/Share surfaces, Share feature-flag/Premium authority, billing,
 VFO1/access request, partial-edit/performance and physical/pixels/a11y/live/full
-parity remain open. User monitor executable identification is still pending.
+parity remain open. The user-launched executable and current DISPLAY2 persistence are identified; close/reopen acceptance remains pending.
 
 
 Legacy Fix จาก Attachments modal ตรวจแล้ว: 9 private-desktop processes,
@@ -109,7 +109,7 @@ Audit: bun checks/row-modal-transfer-verify.js; evidence: checks/row-modal-trans
 Picker responses are injected at the IO boundary; no real account or system clipboard.
 Physical picker/Azure/live validation,
 Share/Send, full billing flags, VFO1/access request, partial-edit/performance and
-physical/pixels/a11y/full parity remain open. User monitor executable is still unknown.
+physical/pixels/a11y/full parity remain open. The user-launched executable is identified; close/reopen acceptance remains pending.
 
 
 Historical row More options core — verified checkpoint, 2026-12-09

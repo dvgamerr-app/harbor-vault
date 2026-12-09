@@ -1,6 +1,54 @@
 # Native desktop parity — in progress
 
-Native Send page — next implementation, 2026-12-09
+Current follow-up: preserve the newly added Add account/region preference restore,
+but report read errors in both callers instead of converting them through .ok().
+Invalid settings leave the app usable with empty/default choices and a notice;
+the existing guarded save still retains the damaged/pending files. Verify with
+cargo check --all-targets --all-features --locked --offline; no executable build.
+
+Resumed checkpoint, 2026-12-09 18:50: user cleared the game/file-lock blocker.
+Main executable replacement access succeeded; cargo build --bin harbor-vault
+--locked --offline completed. target/debug/harbor-vault.exe now has timestamp
+18:50:37 and size 105939456 bytes. The historical locked-build notes below are
+superseded. No normal application launch or user monitor acceptance was performed.
+
+Latest user instruction, 2026-12-09: skip executable builds and continue coding;
+use cargo check instead. The main executable lock is not a coding blocker.
+
+Current change: sign-in preference failures must be visible and must not overwrite
+corrupt or pending settings. login_prefs.rs now returns Result<Option<_>> and uses
+exclusive pending creation/flush/rename; both GPUI load callers report failures.
+Validation: cargo check --all-targets --all-features --locked --offline passed.
+No executable build or runtime acceptance is claimed for this change.
+
+Scope correction from user, 2026-12-09
+
+Do not implement or re-add sharing stored vault items/credentials with other people.
+The added Share via link UI, item-creation API and feature-flag loader were removed.
+Item Send copy/edit/remove-auth are denied; existing Item Sends are delete-only.
+Focus on vault/login and remembered window geometry. This user scope overrides
+prototype Item Share requirements and all historical parity backlogs below.
+
+Current priority after user feedback, 2026-12-09
+
+Latest diagnosis: Windows Restart Manager identifies UAGame.exe (PID 191368,
+parent GameLoader.exe PID 190012) as holding the main executable. No harbor
+process is running. Do not repeatedly rebuild or terminate the unrelated process.
+The main executable is still the 12:05:48 build; the GPUI alias is built at 13:52:56.
+Current settings record DISPLAY1 (1112,349,1196,832). The cause of the monitor
+change is not established; file locking alone does not explain window placement.
+
+Stop expanding disposable native harnesses. Finish the current runnable desktop
+checkpoint and verify the user's monitor restore against the actual executable.
+The user's `cargo run` opened target/debug/harbor-vault.exe (built 12:05:48).
+Read-only Win32 inspection of that process found DISPLAY2 at x=2581, y=171,
+w=1196, h=868; the shared window-settings file matches all four values.
+Do not close the user's live window or launch another normal instance.
+The owned Send callback check now passes 16 assertions over 10 loopback requests
+and one file upload. Monitor close/reopen acceptance awaits the user's result;
+the executable identity and current persistence are now known.
+
+Native Send page — core flows implemented and checked, 2026-12-09
 
 1. server/sends.rs / desktop.rs — account-resolved recipient link in a zeroizing
    value; source US/EU/self-hosted URL mapping, key in fragment, no query secrets.
@@ -9,8 +57,11 @@ Native Send page — next implementation, 2026-12-09
    copy, confirmed delete/remove-auth and dirty guards.
 3. gpui_preview.rs — native navigation, worker dispatch/results, account/generation
    binding, Lock/reset, progress and close-waits-for-upload/cleanup behavior.
-4. Owned source/backend/native callback checks, six root gates, BDD/status docs.
-   Final audit: bun checks/send-ui-verify.js. No permanent test cases.
+4. Owned rendered Button callbacks, typed Input/Select/file hooks: Text/File create,
+   edit preserving password, copy link, confirmed auth removal/delete, dirty/discard
+   and stale callbacks after discard/Lock passed. Evidence: target/send-ui-check-20261209/result.json.
+   Physical input, native file picker, all policy/error paths and full design remain unverified.
+   No permanent test cases. Missing checks/ is historical evidence only.
 
 Source Desktop copies recipient links and opens sender drawers; a separate native
 recipient website is outside this page. Item Send creation still needs Share Item
@@ -167,7 +218,7 @@ SDK single-blob Azure PUT คงตาม source; ยังไม่รับร
 Send recipient/file download and native
 Send/Share surfaces, Share feature-flag/Premium authority, billing,
 VFO1/access request, partial-edit/performance and physical/pixels/a11y/live/full
-parity remain open. User monitor executable identification is still pending.
+parity remain open. The user-launched executable and current DISPLAY2 persistence are identified; close/reopen acceptance remains pending.
 
 
 Share via link / Send — implementation in progress
@@ -240,7 +291,7 @@ Audit: bun checks/row-modal-transfer-verify.js; evidence: checks/row-modal-trans
 Picker responses are injected at the IO boundary; no real account or system clipboard.
 Physical picker/Azure/live validation,
 Share/Send, full billing flags, VFO1/access request, partial-edit/performance and
-physical/pixels/a11y/full parity remain open. User monitor executable is still unknown.
+physical/pixels/a11y/full parity remain open. The user-launched executable is identified; close/reopen acceptance remains pending.
 
 
 More options native core — implemented and verified:
@@ -538,7 +589,7 @@ Ownership acceptance event queue — verified checkpoint:
 - Current exhaustive regressions pass: transfer 172 cases/84 prototype items/24
   files/448 HTTPS and Leave 96 cases/88 HTTPS. Remaining follow-up: endpoint override
   UI/broader event kinds and physical/pixels/a11y/live parity. Full goal
-  remains active. Monitor reopening awaits the actual executable path used.
+  remains active. Monitor reopening awaits close/reopen acceptance on the identified executable.
 
 Implementation plan and retained scope:
 1. ownership_events.rs/organizations.rs/server_cache.rs — no native queue/useEvents

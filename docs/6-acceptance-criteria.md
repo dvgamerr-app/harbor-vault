@@ -613,6 +613,20 @@ Feature: Startup route ไม่ใช่ authentication
       | บัญชีที่จำไว้หายและไม่มีบัญชี server เหลือ | ไป local Unlock ถ้ามีไฟล์; ไม่สร้างคลังใหม่อัตโนมัติ |
       | settings เสีย/unknown fields/version/เกินขนาด | แจ้งข้อผิดพลาดและไม่ overwrite ไฟล์เดิม |
       | เขียน settings ไม่ได้หลัง unlock | vault ยังเปิดได้และแจ้งว่าไม่สามารถจำ identity ได้ |
+
+  Scenario Outline: จำตัวเลือกหน้า Login โดยไม่ทำลายไฟล์เดิม
+    Given ไฟล์ sign-in preferences <condition>
+    When เปิดหน้า Login หรือพยายามบันทึกตัวเลือกใหม่
+    Then แสดง notice ว่าอ่านหรือบันทึกตัวเลือกไม่ได้ โดยแอปยังใช้งานได้
+    And ไม่เขียนทับไฟล์เดิมหรือ pending ที่มีอยู่
+    And ไม่บันทึก master password หรือ OTP ลง sign-in preferences
+
+    Examples:
+      | condition |
+      | มี JSON เสียหรือ unknown fields |
+      | ใหญ่กว่า 4096 bytes |
+      | อ่านไม่ได้ |
+      | มี login.pending ค้างอยู่ |
 ```
 
 ## AC-native-saved-account-picker
@@ -4863,7 +4877,7 @@ Favorite metadata checkpoint — 2026-12-09
 | ผลบันทึก | failed write ไม่อ้างสำเร็จ; write สำเร็จแต่ Sync ล้มเหลวบอกผลตามจริงและให้ Sync ก่อนลองใหม่; refreshed flag ไม่ตรงก็รายงาน error |
 | ข้อมูล | SDK เทียบกุญแจ/ข้อมูลครบ 8 ชนิด × 12 matrices; SSH metadata/attachment/folder/history คงเดิม; URI checksum ที่สร้างใหม่ต้องถูกต้อง |
 | ตรวจแล้ว | source 269; native 15 processes/27 Button callbacks/195 backend-direct calls/215 HTTPS writes; local 5; gates 6/6; tests เดิม 29 |
-| ยังไม่ครบ | row More options, VFO1/access request, Send, physical/pixels/a11y/live/full parity; ปัญหาจำจอยังรอระบุ executable ที่ผู้ใช้เปิด |
+| ยังไม่ครบ | row More options, VFO1/access request, Send, physical/pixels/a11y/live/full parity; ระบุ executable และ current persistence แล้ว แต่ยังรอ close/reopen acceptance |
 
 ตรวจด้วย bun checks/favorite-verify.js; backend-direct worker กับ rendered detail callbacks แยกหลักฐานกัน และไม่แตะบัญชี/clipboard จริง.
 
@@ -4972,17 +4986,17 @@ Row More options checkpoint — 2026-12-09
 | Picker จาก modal | เลือกไฟล์/Cancel/error/late-close/Lock/account 6 processes ผ่าน; เปลี่ยนบัญชีขณะ dialog เปิดถูกบล็อก; audit: bun checks/row-picker-verify.js; หลักฐาน checks/row-picker-result.json |
 | Modal transfers | Upload progress/Cancel ระหว่าง worker แสดงแล้ว; upload/download 14 processes, SDK 124 checks, 28 HTTPS mutations; audit: bun checks/row-modal-transfer-verify.js; legacy Fix ตรวจแยกด้านล่าง; physical/Azure/live ยังไม่รับรอง |
 | Legacy Fix จาก modal | 9 native processes/77 SDK checks ผ่านทั้ง proof/personal blob/failure/Lock; เก็บไฟล์เก่าจน upload ใหม่สำเร็จ; audit: bun checks/row-modal-fix-verify.js |
-| Send policy backend | Session/Desktop API และ encrypted cache marker 13 พร้อม; source/SDK/native 555, invalid 5, cache 8, gates 6/6; crypto core ตรวจแยกแล้ว; ยังไม่มี Send writes/UI/feature flag/Premium authority; audit: bun checks/send-policy-verify.js |
+| Send policy backend | Session/Desktop API และ encrypted cache marker 13 พร้อม; source/SDK/native 555, invalid 5, cache 8, gates 6/6; crypto core ตรวจแยกแล้ว; Send writes/native core UI ตรวจแยกแล้ว; Item Share อยู่นอก scope ตามคำสั่งผู้ใช้; audit: bun checks/send-policy-verify.js |
 | Send crypto core | Native ↔ SDK 78, invalid 84, file decrypt 12, password proof 26 และ preserve auth 78 ผ่าน; crypto รองรับ Item 8 ชนิด แต่สิทธิ์ Share ต้องตรวจแยก; audit: bun checks/send-crypto-verify.js |
 | Send inventory | Sync/cache/read APIs พร้อม; marker 14 เปิด marker 13 เดิมโดยไม่ rewrite; healthy 80/failure 40, Sync 14/cache 20/Desktop 36/identity 14, gates 6/6/tests 29 ใน inventory checkpoint; mutations ตรวจแยกด้านล่าง; audit: bun checks/send-inventory-verify.js |
-| Send mutation backend | Text create/Edit existing/confirmed Delete/remove auth พร้อม; HTTPS 114/66 mutations, SDK 34/source 69/guards 76/cache 8, gates 6/6/tests 29; File upload/retry ตรวจแยกแล้ว; recipient/download/UI ยังไม่มี; audit: bun checks/send-mutation-verify.js |
+| Send mutation backend | Text create/Edit existing/confirmed Delete/remove auth พร้อม; HTTPS 114/66 mutations, SDK 34/source 69/guards 76/cache 8, gates 6/6/tests 29; File upload/retry ตรวจแยกแล้ว; native Send core UI ตรวจแยกแล้ว; Item Share ถูกตัดออกตามคำสั่งผู้ใช้; live ยังไม่รับรอง; audit: bun checks/send-mutation-verify.js |
 | Send deletion retry | confirmed attempted failures เก็บใน encrypted marker 15; full Sync retry success/404 clear, failure คงคิวและรายงาน; 27 scenarios/33 processes/DELETE 14, regression 122, gates 6/6/tests 29; audit: bun checks/send-delete-retry-verify.js |
-| File Send upload | Desktop/Session create + Direct/Azure, rollback/queue, key/URL guards และ accepted notices พร้อม; 93 scenarios/SDK file decrypt 49, regression 122+27, gates 6/6/tests 29; recipient/download/UI และ Azure >256 MiB ยังไม่รับรอง; audit: bun checks/send-file-upload-verify.js |
+| File Send upload | Desktop/Session create + Direct/Azure, rollback/queue, key/URL guards และ accepted notices พร้อม; 93 scenarios/SDK file decrypt 49, regression 122+27, gates 6/6/tests 29; native Send core UI ตรวจแยกแล้ว; Item Share ถูกตัดออกตามคำสั่งผู้ใช้; live/Azure >256 MiB ยังไม่รับรอง; audit: bun checks/send-file-upload-verify.js |
 | Corrupt | แสดงเฉพาะ lifecycle ที่ metadata อนุญาตโดยไม่ให้สิทธิ์อ่าน secret |
 | Stale menu | ระหว่าง Sync/หลัง Lock/เปลี่ยนบัญชี callback เก่าไม่ส่ง write |
 | หลักฐาน | source 283; native 20; menu 50/Button 47; HTTPS writes 21; local 24; gates 6/6 และ tests เดิม 29 |
 | ข้อที่ยังค้าง | Share/Send, billing flags, VFO1/access request, physical transfers, personal partial-edit, performance และ physical/right-click/pixels/a11y/live/full parity |
-| จอ/ตำแหน่ง | move/reopen แบบ isolated ผ่าน แต่ยังไม่ทราบ executable ที่ผู้ใช้เปิด; ยังไม่ปิดปัญหาจอ 2 |
+| จอ/ตำแหน่ง | ระบุ target/debug/harbor-vault.exe และยืนยัน X/Y/W/H ที่บันทึกตรงกับหน้าต่างจริงบน DISPLAY2; ยังรอผลปิดแล้วเปิดใหม่ |
 
 ตรวจด้วย bun checks/row-menu-verify.js; clipboard/HTTPS ใช้ fixture แยกจากบัญชีจริง.
 
@@ -5477,5 +5491,78 @@ SDK single-blob Azure PUT คงตาม source; ยังไม่รับร
 หรือไฟล์จริง 500 MiB. ยังไม่มี recipient/download/native Send/Share UI/live acceptance.
 
 Evidence uses owned loopback HTTPS and simulated TransferControl signals. Size cap
-boundaries are checked without allocating a 500 MiB file. Native Send/Share forms,
-recipient/file download, physical input/pixels/a11y/live and full parity remain open.
+boundaries are checked without allocating a 500 MiB file. Native Send core forms
+are checked below; Item Share, physical input/pixels/a11y/live and full parity remain open.
+
+## Native Send UI
+
+| ผลตรวจ | ขอบเขต |
+|---|---|
+| ผ่าน | rendered Button callbacks/worker 16 จุด, HTTPS 10 requests และ File upload 1 ครั้ง |
+| วิธี | private native desktop, typed Input/Select/file hooks และ clipboard จำลอง |
+| ยังไม่รับรอง | physical input, OS picker/clipboard, ทุก policy/error path, locale sorting, pixel/a11y/live และ Item Share |
+
+```gherkin
+@FR-send-link-share @AC-send-create-policy
+Feature: หน้า Send native เชื่อมกับ vault ของบัญชีปัจจุบัน
+  Scenario: สร้าง Text Send ที่มีรหัสป้องกัน
+    Given บัญชีปลดล็อกและ policy อนุญาต Text Send
+    When เปิด Send แล้วกรอกชื่อและข้อความ เลือก Password และกด Generate password
+    And กด Save แล้ว Copy link จากรายละเอียด
+    Then worker ส่งชื่อและข้อความที่เข้ารหัสพร้อม password proof
+    And แสดงรายละเอียดที่ server ยืนยันกลับมา
+    And ลิงก์ใช้ endpoint ของบัญชีและเก็บ secret ใน URL fragment
+
+  Scenario: สร้าง File Send
+    Given บัญชีมี Premium และ policy อนุญาต File Send
+    When เลือกไฟล์ กรอกชื่อ และกด Save
+    Then ส่ง fileLength ตาม ciphertext และ upload ไฟล์ที่เข้ารหัส
+    And แสดงรายละเอียดเมื่อ server ยืนยันสำเร็จ
+
+  Scenario: แก้ไขโดยเก็บรหัสเดิม
+    Given Send เดิมมี password protection
+    When กด Edit เปลี่ยนชื่อ แล้ว Save
+    Then request ไม่ส่ง password ใหม่และ server เก็บ proof เดิม
+
+  @AC-send-delete-cancel @AC-send-remove-auth
+  Scenario Outline: ยืนยันก่อนเปลี่ยนการเข้าถึง
+    Given เปิดรายละเอียด Send ของบัญชีปัจจุบัน
+    When กด <action> แล้ว Cancel
+    Then ไม่มีคำขอเปลี่ยนแปลงถูกส่ง
+    When กด <action> อีกครั้งแล้ว Confirm
+    Then worker ส่งคำขอและอัปเดตรายการจากผล server
+    Examples:
+      | action |
+      | Remove authentication |
+      | Delete |
+
+  Scenario: เก็บหรือทิ้ง draft และป้องกัน callback เก่า
+    Given กำลังแก้ไข Send ที่ยังไม่ Save
+    When กด Close แล้ว Keep editing
+    Then ฟอร์มคงค่าที่แก้ไว้
+    When กด Close แล้ว Discard
+    Then ปิดและล้างฟอร์ม และ callback Save ของฟอร์มเก่าส่งงานไม่ได้
+    When เปิด draft ใหม่แล้ว Lock
+    Then ล้างฟอร์มและ callback Save ที่เก็บไว้ส่งงานไม่ได้
+```
+
+## AC-native-no-item-sharing
+
+Feature: vault ส่วนตัว · MVP: native · Latest: Updated
+
+หลักฐาน: คำสั่งผู้ใช้ 2026-12-09; override ฟีเจอร์ Item Share ของต้นแบบ
+
+```gherkin
+@FR-native-no-item-sharing @AC-native-no-item-sharing
+Feature: ไม่มีการแชร์รายการรหัสผ่านใน vault ให้บุคคลอื่น
+  Scenario: ไม่เสนอหรือสร้างลิงก์แชร์ credential
+    Given ปลดล็อก vault ที่มีรายการ Login
+    When เปิดเมนูรายการ
+    Then ไม่มี Share via link และไม่มี API สร้าง Item Send จากรายการ
+
+  Scenario: ไม่ขยายการเข้าถึง Item Send เดิม
+    Given server มี Item Send ที่สร้างไว้ก่อน
+    When ขอ Copy link หรือ Edit หรือ Remove authentication
+    Then ปฏิเสธก่อนส่งคำขอเครือข่าย
+    And UI ไม่แสดงเนื้อหารายการและให้ลบ Item Send เดิมได้เท่านั้น
+```

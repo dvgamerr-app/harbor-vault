@@ -1,5 +1,87 @@
 # Ownership transfer and Collections — native checkpoint, 2026-12-08
 
+Current desktop checkpoint, 2026-12-09
+
+Resumed main build, 18:50: file replacement access succeeded after the user's
+game update. cargo build --bin harbor-vault --locked --offline exited 0 (1m14s).
+Main binary: target/debug/harbor-vault.exe, timestamp 18:50:37, 105939456 bytes.
+This includes the Item Share withdrawal and sign-in preference error handling.
+Log: target/resumed-main-build.log. The old 12:05 build/file-lock limitation below
+is historical. No normal app launch, live login or monitor acceptance is claimed.
+
+Latest user instruction: continue coding without executable builds; use cargo check.
+Sign-in preferences: missing file remains distinct from IO/JSON/size/pending errors.
+GPUI displays restore/save notices; save refuses corrupt or existing pending data,
+creates the pending file exclusively, flushes it, then replaces the valid old file.
+The JSON schema and non-secret fields are unchanged. Existing unrelated changes
+to sign-in preferences remain in place. cargo check --all-targets --all-features
+--locked --offline passed (target/login-prefs-check.log); upstream proc-macro-error2
+future-incompatibility warning remains. No new test cases or executable build;
+runtime persistence failure cases are not claimed as verified.
+
+Focused monitor close/reopen check, 2026-12-09: two owned GPUI processes passed.
+The first native window moved to DISPLAY2 at x=2589, y=-100, w=1196, h=868,
+then closed through WM_CLOSE and the application's existing accepted-close hook.
+The settings and the second process's native GetWindowRect/monitor matched exactly.
+Both processes exited 0. window_state.rs and window_placement.rs were byte-identical
+to shipping sources; the diagnostic snapshot disables browser registration, agents,
+shared unlock and OS clipboard and uses synthetic vault/isolated app-data paths.
+Evidence: target/send-ui-check-20261209/placement-owned-1796800212117/result.json.
+The user's settings remained DISPLAY1 (1112,349,1196,832). This rules out an
+unconditional restore reset in this isolated flow, not the user's reported failure.
+Shipping-executable/user-launch close/reopen acceptance remains open.
+
+Post-withdrawal shipping check: target/debug/harbor-vault-gpui.exe --self-test
+completed with exit 0. Encrypted persistence/wrong-password/tamper rejection,
+server KDF/cipher vectors, passkey and in-process SSH checks pass on this binary.
+Evidence: target/send-ui-check-20261209/current-gpui-self-test.log.
+This is synthetic core verification; it does not prove GUI sign-in, live-server
+acceptance or monitor close/reopen. OS pipe integration was not run.
+
+Latest read-only window/build diagnosis, 2026-12-09: no harbor process is running.
+The shared settings currently contain DISPLAY1 at x=1112, y=349, w=1196, h=832.
+This does not establish what caused the change from the previously observed DISPLAY2.
+Windows Restart Manager identifies UAGame.exe (PID 191368, parent GameLoader.exe
+PID 190012) as holding target/debug/harbor-vault.exe. Neither process was stopped.
+The main executable remains the 12:05:48 build; harbor-vault-gpui.exe is the newer
+13:52:56 build. The lock explains the failed main-executable replacement, not the
+monitor restore complaint. Close/reopen on monitor 2 remains unverified.
+
+User scope correction, 2026-12-09: Item Share was unwanted and has been withdrawn.
+The new UI, item-create API and configuration loader were removed. Item Send links,
+edits and auth removal are denied; existing Item Sends can only be deleted in the UI.
+The earlier 5 API/9 UI checks used synthetic accounts and loopback HTTPS only;
+they are withdrawn-feature evidence, not current acceptance or real-vault sharing.
+
+The user's cargo run produced target/debug/harbor-vault.exe at 12:05:48 and
+opened process 194308 at 12:05:51. Read-only GetWindowRect/MonitorFromWindow/
+GetMonitorInfoW inspection found DISPLAY2, x=2581, y=171, width=1196, height=868.
+LOCALAPPDATA/Harbor Vault/harbor.window-settings matches that monitor and all four
+coordinates. This supersedes historical notes below saying the executable is unknown.
+It proves current placement persistence; user close/reopen acceptance remains open.
+No window move, resize, close or normal app launch was performed by this check.
+
+Current executable --self-test passed (OS pipe integration was not requested/run).
+Existing tests passed: library 12, desktop integration 10, structured integration 7.
+The combined cargo test command hit Windows error 32 because the main executable
+was open; the two integration executables built by that attempt at 12:07:29–30
+were run directly, and cargo test --lib passed separately. No tests were added.
+Logs: target/send-ui-check-20261209/{self-test,tests-lib,tests-desktop,tests-structured}.log.
+Clippy (all targets/features), cargo fmt --check and cargo doc --no-deps passed.
+No second build of all shipping bins was attempted while the user's app was open.
+
+Native Send UI passed 16 assertions through rendered Button callbacks and real
+workers: Text/File creation, encrypted Text payload/password proof, account-scoped
+link fragment, edit preserving password, confirmed auth removal/delete, dirty
+Keep editing/Discard, and stale callbacks after discard/Lock. The private desktop
+made 10 owned HTTPS requests including one encrypted file upload. Inputs, Selects
+and file selection use typed hooks; clipboard uses an owned sink. Browser host,
+SSH transport and shared unlock are disabled only in the diagnostic snapshot.
+Evidence: target/send-ui-check-20261209/result.json; run: bun target/send-ui-check-20261209/verify.js.
+No physical pointer/keyboard, native picker, real clipboard, live account, full
+policy/error matrix, locale sorting or full visual/accessibility pass is claimed.
+Historical checks/ references below are checkpoint records; that directory is absent.
+
 Send backend — implemented checkpoint, 2026-12-09
 
 Session/Desktop expose typed send_policy_options for an unlocked server account.
@@ -7559,3 +7641,10 @@ tests, all-bin build and rustdoc. Eight owned helper sources were hashed/removed
 the fake server stopped, and final production hashes match the probe sources.
 `checks/tde-choice-result.json` consolidates this checkpoint. Existing vendor
 deprecation/cfg and proc-macro-error2 future-compatibility warnings remain.
+
+Retraction check: existing encrypted Item Send still decodes, but Desktop link, edit
+and auth-removal routes all reject with Vault item sharing is disabled (3/3).
+Endpoint for the check was closed loopback; no network request was needed.
+Result: target/send-ui-check-20261209/no-share-check/result.json.
+Retraction passed all-target/all-feature Clippy and harbor-vault-gpui shipping build;
+the new build is target/debug/harbor-vault-gpui.exe. No vault/account data was deleted.

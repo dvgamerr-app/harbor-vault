@@ -194,6 +194,8 @@ flowchart LR
 | N-check | ../src/self_check.rs | diagnostics ที่มีอยู่ |
 | N-window | ../src/window_placement.rs | Windows restore monitor/relative geometry; missing/disconnected monitor หรือ unreachable titlebar ใช้จอหลัก; ไม่มี forced monitor 2 |
 | N-gpui | ../src/gpui_preview.rs | native GPUI startup, ฟอร์มจริง, worker, draft guard และ SSH approval modal |
+| N-send-ui | ../src/gpui_send.rs; ../src/gpui_send_form.rs | native Send list/filter/search และ drawer พร้อม Text/File workers, confirmation, draft/account/generation/Lock guards และ account-scoped link |
+| S-item-share | apps/desktop/src/app/tools/share-item/desktop-share-item.presenter.ts; share-item-desktop.component.ts และ .html; libs/tools/share/src/services/share-link.service.ts; components/share-item-form/share-item-form.component.ts และ .html | entry/proof/Premium/Send Controls, email verification, 1h–30d, one-time, active links และลบลิงก์โดยตรง |
 | S-auth-visibility | libs/auth/src/angular/login/login.component.html; libs/auth/src/angular/input-password/input-password.component.html; libs/components/src/form-field/password-input-toggle.directive.ts | suffix eye, click toggle, label และ initial masked state |
 | S-editor-visibility | libs/vault/src/cipher-form/components/login-details-section/login-details-section.component.html; card-details-section/card-details-section.component.html; identity/identity.component.html | password/TOTP/card/identity sensitive inputs ใช้ password toggle suffix; viewHiddenFields จำกัด Login/TOTP |
 | N-editor-visibility | ../src/gpui_preview.rs | typed secret targets, shared eye suffix/label focus; mask-only mutation, busy/unlocked/source/clone permission guards และ missing old TOTP guard |

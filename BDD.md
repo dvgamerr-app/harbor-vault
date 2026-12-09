@@ -1043,5 +1043,90 @@ SDK single-blob Azure PUT คงตาม source; ยังไม่รับร
 หรือไฟล์จริง 500 MiB. ยังไม่มี recipient/download/native Send/Share UI/live acceptance.
 
 Evidence uses owned loopback HTTPS and simulated TransferControl signals. Size cap
-boundaries are checked without allocating a 500 MiB file. Native Send/Share forms,
-recipient/file download, physical input/pixels/a11y/live and full parity remain open.
+boundaries are checked without allocating a 500 MiB file. Native Send core forms
+are checked below; Item Share, physical input/pixels/a11y/live and full parity remain open.
+
+## Native Send UI
+
+| ผลตรวจ | ขอบเขต |
+|---|---|
+| ผ่าน | rendered Button callbacks/worker 16 จุด, HTTPS 10 requests และ File upload 1 ครั้ง |
+| วิธี | private native desktop, typed Input/Select/file hooks และ clipboard จำลอง |
+| ยังไม่รับรอง | physical input, OS picker/clipboard, ทุก policy/error path, locale sorting, pixel/a11y/live และ Item Share |
+
+```gherkin
+@FR-send-link-share @AC-send-create-policy
+Feature: หน้า Send native เชื่อมกับ vault ของบัญชีปัจจุบัน
+  Scenario: สร้าง Text Send ที่มีรหัสป้องกัน
+    Given บัญชีปลดล็อกและ policy อนุญาต Text Send
+    When เปิด Send แล้วกรอกชื่อและข้อความ เลือก Password และกด Generate password
+    And กด Save แล้ว Copy link จากรายละเอียด
+    Then worker ส่งชื่อและข้อความที่เข้ารหัสพร้อม password proof
+    And แสดงรายละเอียดที่ server ยืนยันกลับมา
+    And ลิงก์ใช้ endpoint ของบัญชีและเก็บ secret ใน URL fragment
+
+  Scenario: สร้าง File Send
+    Given บัญชีมี Premium และ policy อนุญาต File Send
+    When เลือกไฟล์ กรอกชื่อ และกด Save
+    Then ส่ง fileLength ตาม ciphertext และ upload ไฟล์ที่เข้ารหัส
+    And แสดงรายละเอียดเมื่อ server ยืนยันสำเร็จ
+
+  Scenario: แก้ไขโดยเก็บรหัสเดิม
+    Given Send เดิมมี password protection
+    When กด Edit เปลี่ยนชื่อ แล้ว Save
+    Then request ไม่ส่ง password ใหม่และ server เก็บ proof เดิม
+
+  @AC-send-delete-cancel @AC-send-remove-auth
+  Scenario Outline: ยืนยันก่อนเปลี่ยนการเข้าถึง
+    Given เปิดรายละเอียด Send ของบัญชีปัจจุบัน
+    When กด <action> แล้ว Cancel
+    Then ไม่มีคำขอเปลี่ยนแปลงถูกส่ง
+    When กด <action> อีกครั้งแล้ว Confirm
+    Then worker ส่งคำขอและอัปเดตรายการจากผล server
+    Examples:
+      | action |
+      | Remove authentication |
+      | Delete |
+
+  Scenario: เก็บหรือทิ้ง draft และป้องกัน callback เก่า
+    Given กำลังแก้ไข Send ที่ยังไม่ Save
+    When กด Close แล้ว Keep editing
+    Then ฟอร์มคงค่าที่แก้ไว้
+    When กด Close แล้ว Discard
+    Then ปิดและล้างฟอร์ม และ callback Save ของฟอร์มเก่าส่งงานไม่ได้
+    When เปิด draft ใหม่แล้ว Lock
+    Then ล้างฟอร์มและ callback Save ที่เก็บไว้ส่งงานไม่ได้
+```
+
+## AC-native-no-item-sharing
+
+Feature: vault ส่วนตัว · MVP: native · Latest: Updated
+
+หลักฐาน: คำสั่งผู้ใช้ 2026-12-09; override ฟีเจอร์ Item Share ของต้นแบบ
+
+```gherkin
+@FR-native-no-item-sharing @AC-native-no-item-sharing
+Feature: ไม่มีการแชร์รายการรหัสผ่านใน vault ให้บุคคลอื่น
+  Scenario: ไม่เสนอหรือสร้างลิงก์แชร์ credential
+    Given ปลดล็อก vault ที่มีรายการ Login
+    When เปิดเมนูรายการ
+    Then ไม่มี Share via link และไม่มี API สร้าง Item Send จากรายการ
+
+  Scenario: ไม่ขยายการเข้าถึง Item Send เดิม
+    Given server มี Item Send ที่สร้างไว้ก่อน
+    When ขอ Copy link หรือ Edit หรือ Remove authentication
+    Then ปฏิเสธก่อนส่งคำขอเครือข่าย
+    And UI ไม่แสดงเนื้อหารายการและให้ลบ Item Send เดิมได้เท่านั้น
+```
+
+Sign-in preferences — 2026-12-09
+
+```gherkin
+Scenario: รายงาน sign-in settings เสียโดยไม่เขียนทับ
+  Given sign-in preferences เสีย เกิน 4096 bytes อ่านไม่ได้ หรือมี login.pending
+  When เปิดหน้า Login หรือบันทึกตัวเลือกใหม่
+  Then แสดง notice และเก็บไฟล์เดิมกับ pending ไว้
+  And แอปยังใช้งานได้โดยไม่คืนหรือเก็บ master password/OTP
+```
+
+สถานะ: cargo check ทุก target/feature ผ่าน; ยังไม่ได้ตรวจ runtime ของพฤติกรรมนี้

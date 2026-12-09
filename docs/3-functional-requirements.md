@@ -72,7 +72,7 @@ Feature: วงจร Desktop · MVP: ต้นแบบ / MVP1 ตามแถ�
 | FR-export-csv | เจ้าของ local vault | เลือก Bitwarden (.csv) ใน Export vault และกรอก master password | สร้าง personal Login/Note CSV ใหม่ตาม source; แจ้ง omitted types/history/passkeys และ text-only fields ก่อนส่งออก | locked/password ผิด/cancel ก่อน commit ไม่สร้างไฟล์; ไม่ทับไฟล์เดิม; partial write แจ้งชัด | S-export-csv, N-export-csv | source 5 cases byte-for-byte/core และ native worker/format snapshot ผ่าน; CSV import เพิ่มใน FR-import-csv; personal server export เชื่อมใน FR-server-export แล้ว; OS picker interaction/physical keyboard/visual/a11y ยังไม่รับรอง |
 | FR-transfer-json-core | เจ้าของ local vault | backend รับ personal Bitwarden JSON ที่ไม่เข้ารหัส | stage ครบก่อน atomic commit; IDs ใหม่และ folder relationships; export 8 ชนิด ไม่รวม Trash | encrypted/org/reprompt/unsupported key/duplicate folder names/malformed data ไม่เขียนบางส่วน; export ไม่ทับไฟล์เดิม | S-transfer-json, N-transfer-json | core/source และ native tool flows ดู VERIFICATION.md; history เพิ่มใน FR-item-password-history; provider use, keyboard/visual/a11y ยังไม่ครบ |
 | FR-item-password-history | เจ้าของรายการที่เปิดดูรหัสได้ | เปลี่ยน Login password หรือ named Hidden field ที่มีค่าเดิม | เก็บค่าเดิมล่าสุดก่อนสูงสุด 5; เปิด Password history เพื่อดูวันที่/Copy/Close | viewPassword/reprompt/Lock ต้องไม่ข้ามสิทธิ์; save ล้มเหลวไม่เปลี่ยนประวัติ | S-item-password-history, N-item-password-history | local และ server backend พร้อม GPUI dialog เชื่อมแล้ว; source 5 cases/core checks ผ่าน; native/keyboard/visual/clipboard acceptance ดู VERIFICATION.md |
-| FR-send-link-share | เจ้าของบัญชี | policy อนุญาต Send ชนิดนั้น | สร้างแก้ไข copy link ลบ หรือ remove auth | delete/remove auth ต้อง confirm; unsaved edits มี guard | S-send | policy/crypto/inventory และ Text create/Edit/Delete/remove-auth backend แล้ว; File upload/retry backend ตรวจแล้ว; recipient/download/UI ยังไม่มี |
+| FR-send-link-share | เจ้าของบัญชี | กรอก Text/File เอง | Send เดิมสำหรับ Text/File | ไม่รับรายการใน vault เป็นเนื้อหาแชร์; Item Send เดิมเป็น delete-only | S-send, N-send-ui | Item Share ถูกตัดออกตามคำสั่งผู้ใช้ |
 | FR-ssh-request-authorize | SSH client และผู้ใช้ | เปิด agent; key อยู่ใน active vault | list keys หรือ sign หลัง unlock/authorization | ปฏิเสธ timeout หรือ key คนละบัญชีไม่ sign | S-ssh, S-ssh-approval, S-ssh-form, S-ssh-view, N-agent, N-gpui | GPUI private/public/fingerprint และ clipboard import มี; key ใหม่เป็น OpenSSH Ed25519 และตรวจด้วย ssh-keygen; Windows sign/verify รอบก่อนผ่านด้วยข้อมูลทิ้ง; remote SSH, RSA/ECDSA/encrypted import, triggered unlock, forwarding และ remembered approvals ยังไม่รับรอง |
 | FR-passkey-ceremony-complete | OS และผู้ใช้ | provider พร้อมและบัญชีมีสิทธิ์ | credential ถูกบันทึกหรือ assertion ถูกส่งกลับ | cancel/abort/timeout ไม่สร้าง credential ค้าง | S-fido, S-settings | crypto core เท่านั้น; OS integration ยังไม่มี |
 | FR-desktop-integration-settings | ผู้ใช้ | platform flag และสิทธิ์รองรับ | ตั้ง integration และ shortcut ตาม policy | ไม่โฆษณาว่าพร้อมเมื่อ platform ไม่รองรับ | S-settings, S-main | SSH toggle มี; browser bridge/autotype/biometrics ยังไม่มี |
@@ -213,7 +213,7 @@ Favorite metadata checkpoint — 2026-12-09
 | ผลบันทึก | failed write ไม่อ้างสำเร็จ; write สำเร็จแต่ Sync ล้มเหลวบอกผลตามจริงและให้ Sync ก่อนลองใหม่; refreshed flag ไม่ตรงก็รายงาน error |
 | ข้อมูล | SDK เทียบกุญแจ/ข้อมูลครบ 8 ชนิด × 12 matrices; SSH metadata/attachment/folder/history คงเดิม; URI checksum ที่สร้างใหม่ต้องถูกต้อง |
 | ตรวจแล้ว | source 269; native 15 processes/27 Button callbacks/195 backend-direct calls/215 HTTPS writes; local 5; gates 6/6; tests เดิม 29 |
-| ยังไม่ครบ | row More options, VFO1/access request, Send, physical/pixels/a11y/live/full parity; ปัญหาจำจอยังรอระบุ executable ที่ผู้ใช้เปิด |
+| ยังไม่ครบ | row More options, VFO1/access request, Send, physical/pixels/a11y/live/full parity; ระบุ executable และ current persistence แล้ว แต่ยังรอ close/reopen acceptance |
 
 ตรวจด้วย bun checks/favorite-verify.js; backend-direct worker กับ rendered detail callbacks แยกหลักฐานกัน และไม่แตะบัญชี/clipboard จริง.
 
@@ -243,16 +243,20 @@ Row More options checkpoint — 2026-12-09
 | Modal transfers | Upload progress/Cancel ระหว่าง worker แสดงแล้ว; upload/download 14 processes, SDK 124 checks, 28 HTTPS mutations; audit: bun checks/row-modal-transfer-verify.js; legacy Fix ตรวจแยกด้านล่าง; physical/Azure/live ยังไม่รับรอง |
 | Legacy Fix จาก modal | 9 native processes/77 SDK checks ผ่านทั้ง proof/personal blob/failure/Lock; เก็บไฟล์เก่าจน upload ใหม่สำเร็จ; audit: bun checks/row-modal-fix-verify.js |
 | Share source | source 32768 visibility/4 reveal/8 kinds stripping/4 proof/1 desktop presenter ผ่าน; Item Send ใช้ email auth และ Premium/feature flag/policy; native ยังไม่ implement; audit: bun checks/send-source.js |
-| Send policy backend | Session/Desktop API และ encrypted cache marker 13 พร้อม; source/SDK/native 555, invalid 5, cache 8, gates 6/6; crypto core ตรวจแยกแล้ว; ยังไม่มี Send writes/UI/feature flag/Premium authority; audit: bun checks/send-policy-verify.js |
+| Send policy backend | Session/Desktop API และ encrypted cache marker 13 พร้อม; source/SDK/native 555, invalid 5, cache 8, gates 6/6; crypto core ตรวจแยกแล้ว; Send writes/native core UI ตรวจแยกแล้ว; Item Share อยู่นอก scope ตามคำสั่งผู้ใช้; audit: bun checks/send-policy-verify.js |
 | Send crypto core | Native ↔ SDK 78, invalid 84, file decrypt 12, password proof 26 และ preserve auth 78 ผ่าน; crypto รองรับ Item 8 ชนิด แต่สิทธิ์ Share ต้องตรวจแยก; audit: bun checks/send-crypto-verify.js |
 | Send inventory | Sync/cache/read APIs พร้อม; marker 14 เปิด marker 13 เดิมโดยไม่ rewrite; healthy 80/failure 40, Sync 14/cache 20/Desktop 36/identity 14, gates 6/6/tests 29 ใน inventory checkpoint; mutations ตรวจแยกด้านล่าง; audit: bun checks/send-inventory-verify.js |
-| Send mutation backend | Text create/Edit existing/confirmed Delete/remove auth พร้อม; HTTPS 114/66 mutations, SDK 34/source 69/guards 76/cache 8, gates 6/6/tests 29; File upload/retry ตรวจแยกแล้ว; recipient/download/UI ยังไม่มี; audit: bun checks/send-mutation-verify.js |
+| Send mutation backend | Text create/Edit existing/confirmed Delete/remove auth พร้อม; HTTPS 114/66 mutations, SDK 34/source 69/guards 76/cache 8, gates 6/6/tests 29; File upload/retry ตรวจแยกแล้ว; native Send core UI ตรวจแยกแล้ว; Item Share ถูกตัดออกตามคำสั่งผู้ใช้; live ยังไม่รับรอง; audit: bun checks/send-mutation-verify.js |
 | Send deletion retry | confirmed attempted failures เก็บใน encrypted marker 15; full Sync retry success/404 clear, failure คงคิวและรายงาน; 27 scenarios/33 processes/DELETE 14, regression 122, gates 6/6/tests 29; audit: bun checks/send-delete-retry-verify.js |
-| File Send upload | Desktop/Session create + Direct/Azure, rollback/queue, key/URL guards และ accepted notices พร้อม; 93 scenarios/SDK file decrypt 49, regression 122+27, gates 6/6/tests 29; recipient/download/UI และ Azure >256 MiB ยังไม่รับรอง; audit: bun checks/send-file-upload-verify.js |
+| File Send upload | Desktop/Session create + Direct/Azure, rollback/queue, key/URL guards และ accepted notices พร้อม; 93 scenarios/SDK file decrypt 49, regression 122+27, gates 6/6/tests 29; native Send core UI ตรวจแยกแล้ว; Item Share ถูกตัดออกตามคำสั่งผู้ใช้; live/Azure >256 MiB ยังไม่รับรอง; audit: bun checks/send-file-upload-verify.js |
 | Corrupt | แสดงเฉพาะ lifecycle ที่ metadata อนุญาตโดยไม่ให้สิทธิ์อ่าน secret |
 | Stale menu | ระหว่าง Sync/หลัง Lock/เปลี่ยนบัญชี callback เก่าไม่ส่ง write |
 | หลักฐาน | source 283; native 20; menu 50/Button 47; HTTPS writes 21; local 24; gates 6/6 และ tests เดิม 29 |
 | ข้อที่ยังค้าง | Share/Send, billing flags, VFO1/access request, physical transfers, personal partial-edit, performance และ physical/right-click/pixels/a11y/live/full parity |
-| จอ/ตำแหน่ง | move/reopen แบบ isolated ผ่าน แต่ยังไม่ทราบ executable ที่ผู้ใช้เปิด; ยังไม่ปิดปัญหาจอ 2 |
+| จอ/ตำแหน่ง | ระบุ target/debug/harbor-vault.exe และยืนยัน X/Y/W/H ที่บันทึกตรงกับหน้าต่างจริงบน DISPLAY2; ยังรอผลปิดแล้วเปิดใหม่ |
 
 ตรวจด้วย bun checks/row-menu-verify.js; clipboard/HTTPS ใช้ fixture แยกจากบัญชีจริง.
+
+| Requirement เพิ่มจากผู้ใช้ | Actor | เงื่อนไข | ผลลัพธ์ | Error/ข้อยกเว้น | หลักฐาน | สถานะ |
+|---|---|---|---|---|---|---|
+| FR-native-no-item-sharing | เจ้าของ vault | ใช้รายการที่มี user/pass | ไม่มี Share via link หรือ API สร้าง Item Send จาก vault | Copy/Edit/remove-auth ของ Item Send ถูกปฏิเสธ; ลบของเดิมได้ | ผู้ใช้ 2026-12-09 | override ต้นแบบ Item Share |
