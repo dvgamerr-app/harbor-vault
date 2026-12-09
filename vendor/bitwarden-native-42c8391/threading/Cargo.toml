@@ -1,0 +1,9 @@
+[package]
+name = "harbor-native-threading"
+version = "0.1.0"
+edition = "2024"
+[lib]
+path = "lib.rs"
+[dependencies]
+bitwarden-threading-base = { package = "bitwarden-threading", version = "=4.0.0" }
+tokio = { workspace = true }

@@ -1,0 +1,44 @@
+[package]
+name = "bitwarden-ipc"
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license = "GPL-3.0-only OR LicenseRef-Bitwarden-SDK"
+keywords.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+async-trait = { workspace = true }
+bitwarden-error = { workspace = true }
+bitwarden-random = { workspace = true, features = ["snow"] }
+bitwarden-threading = { workspace = true }
+ciborium = { workspace = true }
+erased-serde = ">=0.4.6, <0.5"
+rand = { workspace = true }
+serde = { workspace = true }
+serde_bytes = { workspace = true }
+serde_json = { workspace = true }
+snow = { version = "0.10.0", default-features = false, features = [
+    "default-resolver",
+    "default-resolver-crypto",
+    "risky-raw-split",
+    "use-p256",
+] }
+thiserror = { workspace = true }
+tokio = { features = ["sync", "time", "rt"], workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+web-time = "1.1.0"
+zeroize = { workspace = true, features = ["zeroize_derive"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("wasm", "uniffi"))'] }
+
+[lints.clippy]
+# Preserve the pinned SDK callback API and its upstream lint policy.
+result_unit_err = "allow"

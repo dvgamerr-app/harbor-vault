@@ -1,0 +1,69 @@
+{
+  "revision": "42c83915711d555a032d577a8f6b05f1efafde8a",
+  "nativeOnly": true,
+  "protocolSourcesUnchangedBeyondFfiGating": true,
+  "changes": [
+    {
+      "path": "crates/bitwarden-ipc/src/broadcast.rs",
+      "originalSha256": "fa1ff96f72d979b71f79b73abb2e24ec7e5044950cee4bf793b986b51ba7c21f",
+      "nativeSha256": "2266dbeb99bbe9f8b3d7586cdac1876c4079e4eae468e3ca0d30a0a3f9045c19"
+    },
+    {
+      "path": "crates/bitwarden-ipc/src/discover/mod.rs",
+      "originalSha256": "c42b190527379b995d7711b74fd4ad010cc10893f7aa90226579f8910c8fadd4",
+      "nativeSha256": "220f2c70d611e5cbc1911e91837270cf195e54ab340b992864c1fe299c8a1aaf"
+    },
+    {
+      "path": "crates/bitwarden-ipc/src/endpoint.rs",
+      "originalSha256": "583de2f45297ec26262553fbcb5415bc02fe8afc8e73a3b78f427cb8f36ce4ef",
+      "nativeSha256": "528dbf71d2737b440046d551b73516b7924b3a9cf2b0d5f6eb1c7eebab01d170"
+    },
+    {
+      "path": "crates/bitwarden-ipc/src/error.rs",
+      "originalSha256": "3d86431469d46aec7fb486f17561483ebe425e47d4428ba8df305b71a12f3d38",
+      "nativeSha256": "aed38d08e5e50fee83cc75eb9093fc330f8ef4ff5fe54c3c8e7788210cae1765"
+    },
+    {
+      "path": "crates/bitwarden-ipc/src/lib.rs",
+      "originalSha256": "0cb8a9575d1c155f4253946f553564e04ae2ccade7d91b50a3eae46aeacda608",
+      "nativeSha256": "ec30d1a07b7fda31a2119f706f7f12c0050fe2d2226eb6b61ddbf497a40364b6"
+    },
+    {
+      "path": "crates/bitwarden-ipc/src/message.rs",
+      "originalSha256": "e0b7aad93f31c6252fe3901633717695456950ce863a1d1eedba36002668224c",
+      "nativeSha256": "62b33d1696bb35c37e905b2e9cd7e102aeb989f00f9424f14075a34269d6d8db"
+    },
+    {
+      "path": "crates/bitwarden-ipc/src/traits/communication_backend.rs",
+      "originalSha256": "259dd9f049949ccb8b85c6a2eeb807df626ab9bc794bf4672cecd9993ae2fe4a",
+      "nativeSha256": "6380186d64a1f15240040554537ef6fa6c58c04477826b09b00d0a9915aa2b16"
+    },
+    {
+      "path": "crates/bitwarden-ipc/src/wasm/ipc_client.rs",
+      "originalSha256": "d2d7ba266c7de63ce6cb648df7576039dce5cca2c9ed1f44b3788b168a9b1c01",
+      "nativeSha256": "584c81bba07f309447b919deb6211dfb36a601963f4a239a3080a910172e007f"
+    },
+    {
+      "path": "crates/bitwarden-shared-unlock/src/lib.rs",
+      "originalSha256": "bbd23e22f5270d4c02e93c96950015b54933e40e7f7d5da7168f4edfbc6872cd",
+      "nativeSha256": "7f019379cb4b590cd731e06ef331e5990f1ef9ef654a98170cd685d4ef6532c5"
+    },
+    {
+      "path": "crates/bitwarden-shared-unlock/src/wasm/biometrics.rs",
+      "originalSha256": "bdcb43cb2f642aabd94f509519a4a80320eb3c875e9ed837bde509a03e579b26",
+      "nativeSha256": "a269242d9522f3f42d3bc1f76756cb72b4be92786a9df4bdccfa10a993bbb8b6"
+    },
+    {
+      "path": "crates/bitwarden-shared-unlock/src/wasm/peer.rs",
+      "originalSha256": "f4c1445a52045e41c0f23e77133680502ac1ea614322cb5f6a68a198d358e37b",
+      "nativeSha256": "36f1f6913fb758ea78b7a908a1c7f45b713f2923ab2bfcb5f45a56deea62a9f6"
+    }
+  ],
+  "manifestChanges": [
+    "Native-only feature surface; native FFI export annotations gated out",
+    "Public native transport/Noise exports without enabling plaintext test-support",
+    "Unused WASM bindings omitted from native manifests",
+    "Pinned native spawn wrapper delegates to existing threading types and tokio",
+    "Existing published SDK types and a separate experimental dependency lock"
+  ]
+}
