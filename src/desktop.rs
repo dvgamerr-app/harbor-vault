@@ -1877,7 +1877,7 @@ impl DesktopVault {
     ///
     /// # Errors
     /// Rejects local/locked accounts, missing Send identities and corrupt content.
-    pub fn send_link(&self, id: &str) -> Result<Zeroizing<String>> {
+    pub fn send_link(&self, id: &str) -> Result<zeroize::Zeroizing<String>> {
         match &self.opened {
             Some(OpenVault::Server(session)) => session.send_link(id),
             _ => anyhow::bail!("Unlock a server account to use Send"),

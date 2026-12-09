@@ -3317,6 +3317,7 @@ impl VaultUi {
             || window.has_active_dialog(cx)
             || self.delete_confirmation.is_some()
             || self.archive_confirmation.is_some()
+            || self.send.is_open()
             || self.background_sync_checked.elapsed()
                 < harbor_vault::background_sync::CHECK_INTERVAL
         {
@@ -3452,6 +3453,9 @@ impl VaultUi {
                     .transfer
                     .as_ref()
                     .and_then(|control| control.upload_progress());
+                if matches!(job.kind, JobKind::FileSend) && self.send.progress_changed(progress) {
+                    cx.notify();
+                }
                 if self.opened
                     && matches!(job.kind, JobKind::UploadAttachment)
                     && self.attachment_picker.progress != progress
@@ -5314,6 +5318,7 @@ impl VaultUi {
                                         cx.notify();
                                     })),
                             )
+                            .child(self.send_navigation(cx))
                             .child(
                                 div()
                                     .px_4()
@@ -5325,7 +5330,6 @@ impl VaultUi {
                             )
                             .children(
                                 [
-                                    "Send",
                                     "Generator",
                                     "Generator history",
                                     "Import data",
@@ -5624,11 +5628,13 @@ impl VaultUi {
                                             this.error.clear();
                                             this.status.clear();
                                             // A self-hosted address that answered before needs no new check.
-                                            let remembered = harbor_vault::login_prefs::load(&this.path)
-                                                .ok()
-                                                .flatten()
-                                                .map(|p| p.address)
-                                                .unwrap_or_default();
+                                            let remembered = match harbor_vault::login_prefs::load(&this.path) {
+                                                Ok(prefs) => prefs.map(|p| p.address).unwrap_or_default(),
+                                                Err(error) => {
+                                                    this.preference_notice = format!("Cannot restore sign-in choice: {error:#}");
+                                                    String::new()
+                                                }
+                                            };
                                             this.host_ready = choice == "Self-hosted" && !remembered.is_empty();
                                             if this.host_ready {
                                                 this.address.update(cx, |state, cx| {
@@ -7065,10 +7071,6 @@ impl VaultUi {
                                 action(SharedString::from(format!("custom-copy-{index}")), "Copy")
                                     .h(px(32.))
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                            if page == "Send" {
-                                                this.open_send_page(window, cx);
-                                                return;
-                                            }
                                         if this.job.is_some()
                                             || this.selected.as_deref() != Some(copy_id.as_str())
                                         {
@@ -10633,7 +10635,7 @@ impl VaultUi {
             _ => card.child(div().text_xl().child("Harbor Vault"))
                 .child("An independent native password manager.")
                 .child("Interface based on the Bitwarden Desktop design and source components. Inter is licensed under the SIL Open Font License.")
-                .child(div().text_color(rgb(MUTED)).child("Available: local encrypted vault, personal server sign-in, item editing, favorites, trash and password generation. SSO, organizations, offline write queues, Send and import/export remain pending."))
+                .child(div().text_color(rgb(MUTED)).child("Manage local and server vaults, organize items, generate passwords, and import or export vault data."))
                 .into_any_element(),
         }
     }
@@ -12318,6 +12320,8 @@ impl Render for VaultUi {
                                 } else {
                                     self.table(cx).into_any_element()
                                 }
+                            } else if self.page == "Send" {
+                                self.send_page(cx)
                             } else if self.page == "My folders" {
                                 self.folders_page(cx).into_any_element()
                             } else {
@@ -12330,7 +12334,10 @@ impl Render for VaultUi {
                             },
                         ))
                         .child(div().px_8().pb_3().child(self.messages()))
-                        .when(details_open, |el| el.child(self.floating_details(cx))),
+                        .when(details_open, |el| el.child(self.floating_details(cx)))
+                        .when(self.page == "Send" && self.send.is_open(), |el| {
+                            el.child(self.send_drawer(cx))
+                        }),
                 )
                 .into_any_element()
         };
@@ -12437,6 +12444,8 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                 KeyBinding::new("escape", CancelAttachmentUpload, Some("HarborAttachmentUpload")),
                 KeyBinding::new("escape", ClosePasswordHistory, Some("HarborPasswordHistory")),
                 KeyBinding::new("escape", CloseGeneratedHistory, Some("HarborGeneratedHistory")),
+                KeyBinding::new("ctrl-enter", SubmitSend, Some("HarborSend")),
+                KeyBinding::new("escape", CancelSend, Some("HarborSend")),
                 KeyBinding::new("escape", CloseDetails, Some("HarborVault")),
             ]);
             #[cfg(target_os = "windows")]
@@ -12504,9 +12513,10 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                     window.on_window_should_close(cx, move |window, cx| {
                         let should_close = weak
                             .update(cx, |this, cx| {
+                                if this.block_send_close(cx) { cx.notify(); return false; }
                                 if let Some(control)=this.job.as_ref().and_then(|job|job.transfer.as_ref())
                                     && !control.cancel() {
-                                    this.error=match this.job.as_ref().map(|job|job.kind){Some(JobKind::ChangeSubmit|JobKind::ChangeConfirm)=>"Wait for the password update to finish before closing the window.",Some(JobKind::AnswerLoginApproval)=>"Wait for the login request response to finish before closing the window.",Some(JobKind::SsoUnlock|JobKind::SsoDeviceCheck|JobKind::SsoResume|JobKind::SsoWait|JobKind::SsoComplete)=>"Wait for the account encryption update to finish before closing the window.",Some(JobKind::TransferOwnership|JobKind::LeaveOwnership)=>"Wait for the organization operation to finish before closing the window.",Some(JobKind::UploadAttachment|JobKind::FixAttachment|JobKind::DeleteAttachment|JobKind::DownloadAttachment)=>"Wait for the attachment operation to finish before closing the window.",_=>"Wait for import/export to finish before closing the window."}.into();
+                                    this.error=match this.job.as_ref().map(|job|job.kind){Some(JobKind::ChangeSubmit|JobKind::ChangeConfirm)=>"Wait for the password update to finish before closing the window.",Some(JobKind::AnswerLoginApproval)=>"Wait for the login request response to finish before closing the window.",Some(JobKind::SsoUnlock|JobKind::SsoDeviceCheck|JobKind::SsoResume|JobKind::SsoWait|JobKind::SsoComplete)=>"Wait for the account encryption update to finish before closing the window.",Some(JobKind::TransferOwnership|JobKind::LeaveOwnership)=>"Wait for the organization operation to finish before closing the window.",Some(JobKind::UploadAttachment|JobKind::FixAttachment|JobKind::DeleteAttachment|JobKind::DownloadAttachment)=>"Wait for the attachment operation to finish before closing the window.",Some(JobKind::SaveSend|JobKind::FileSend|JobKind::DeleteSend|JobKind::RemoveSendAuth)=>"Wait for the Send operation to finish before closing the window.",_=>"Wait for import/export to finish before closing the window."}.into();
                                     this.notify_folder_dialog(cx);cx.notify();return false;
                                 }
                                 if this.editor.as_ref().is_some_and(|editor| editor.dirty(cx))

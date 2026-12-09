@@ -13,7 +13,8 @@ pub fn normalize(value: &str) -> String {
         .collect()
 }
 
-pub(crate) fn whitespace(ch: char) -> bool {
+/// ECMAScript whitespace used by source-compatible search and native form parsing.
+pub fn whitespace(ch: char) -> bool {
     matches!(ch, '\u{9}'..='\u{d}' | ' ' | '\u{a0}' | '\u{1680}' |
         '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' |
         '\u{205f}' | '\u{3000}' | '\u{feff}')

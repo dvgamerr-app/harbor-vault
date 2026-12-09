@@ -27,14 +27,35 @@ impl Session {
     /// Rejects unavailable/corrupt Sends, missing access IDs and unsupported endpoint metadata.
     pub fn send_link(&self, id: &str) -> Result<zeroize::Zeroizing<String>> {
         let view = self.send_view(id)?;
-        let access = view.access_id.as_deref().context("Send access identifier is unavailable")?;
-        ensure!(!access.is_empty() && access.len() <= 128 && access.bytes().all(|byte|byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'), "Invalid Send access identifier");
+        ensure!(
+            !matches!(view.draft.content, send::Content::Item(_)),
+            "Vault item sharing is disabled"
+        );
+        let access = view
+            .access_id
+            .as_deref()
+            .context("Send access identifier is unavailable")?;
+        ensure!(
+            !access.is_empty()
+                && access.len() <= 128
+                && access
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_'),
+            "Invalid Send access identifier"
+        );
         let base = match self.endpoints.api.as_str() {
             "https://api.bitwarden.com" => "https://send.bitwarden.com/#".to_owned(),
             "https://api.bitwarden.eu" => "https://vault.bitwarden.eu/#/send/".to_owned(),
-            api => format!("{}/#/send/",api.strip_suffix("/api").context("Send web vault endpoint is unavailable")?),
+            api => format!(
+                "{}/#/send/",
+                api.strip_suffix("/api")
+                    .context("Send web vault endpoint is unavailable")?
+            ),
         };
-        Ok(zeroize::Zeroizing::new(format!("{base}{access}/{}",view.key.url_key().as_str())))
+        Ok(zeroize::Zeroizing::new(format!(
+            "{base}{access}/{}",
+            view.key.url_key().as_str()
+        )))
     }
 
     pub(super) fn retry_pending_send_deletions(&mut self) -> Result<()> {
@@ -248,6 +269,10 @@ impl Session {
         control: &TransferControl,
     ) -> Result<send::Mutation> {
         control.check()?;
+        ensure!(
+            !matches!(draft.content, send::Content::Item(_)),
+            "Vault item sharing is disabled"
+        );
         let id = canonical_id(id)?;
         let existing = self.send_view(&id)?;
         ensure!(
@@ -361,6 +386,10 @@ impl Session {
         ensure!(confirmed, "Confirm removing Send authentication first");
         let id = canonical_id(id)?;
         let existing = self.send_view(&id)?;
+        ensure!(
+            !matches!(existing.draft.content, send::Content::Item(_)),
+            "Vault item sharing is disabled"
+        );
         let policy = self.send_policy_options()?;
         ensure!(
             !policy.disabled
