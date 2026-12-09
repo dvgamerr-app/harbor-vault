@@ -1,0 +1,197 @@
+{
+  "version": 1,
+  "values": [
+    {
+      "name": "SSH failure",
+      "group": "SSH",
+      "value": 5,
+      "source": "desktop_native/ssh_agent/src/server/protocol.rs::FAILURE"
+    },
+    {
+      "name": "SSH success",
+      "group": "SSH",
+      "value": 6,
+      "source": "protocol.rs::SUCCESS"
+    },
+    {
+      "name": "SSH identities request",
+      "group": "SSH",
+      "value": 11,
+      "source": "protocol.rs::REQUEST_IDENTITIES"
+    },
+    {
+      "name": "SSH identities answer",
+      "group": "SSH",
+      "value": 12,
+      "source": "protocol.rs::IDENTITIES_ANSWER"
+    },
+    {
+      "name": "SSH sign request",
+      "group": "SSH",
+      "value": 13,
+      "source": "protocol.rs::SIGN_REQUEST"
+    },
+    {
+      "name": "SSH sign response",
+      "group": "SSH",
+      "value": 14,
+      "source": "protocol.rs::SIGN_RESPONSE"
+    },
+    {
+      "name": "SSH extension",
+      "group": "SSH",
+      "value": 27,
+      "source": "protocol.rs::EXTENSION"
+    },
+    {
+      "name": "length prefix",
+      "group": "SSH",
+      "value": 4,
+      "source": "protocol.rs::frame"
+    },
+    {
+      "name": "approval timeout",
+      "group": "SSH",
+      "value": 60,
+      "source": "ssh-agent.service.ts::SSH_VAULT_UNLOCK_REQUEST_TIMEOUT; same duration applied to per-request approval"
+    },
+    {
+      "name": "passkey algorithm",
+      "group": "passkey",
+      "value": -7,
+      "source": "windows_plugin_authenticator/src/lib.rs::register"
+    },
+    {
+      "name": "P-256 coordinate bytes",
+      "group": "passkey",
+      "value": 32,
+      "source": "fido2-authenticator.service.ts::generateAuthData"
+    },
+    {
+      "name": "initial signature counter",
+      "group": "passkey",
+      "value": 0,
+      "source": "fido2-authenticator.service.ts::generateCredential"
+    },
+    {
+      "name": "zero counter remains zero",
+      "group": "passkey",
+      "value": true,
+      "source": "fido2-authenticator.service.ts lines 339-340"
+    },
+    {
+      "name": "assertion hash",
+      "group": "passkey",
+      "value": "SHA-256",
+      "source": "fido2-authenticator.service.ts::generateSignature"
+    },
+    {
+      "name": "positive counter increment",
+      "group": "passkey",
+      "value": 1,
+      "source": "fido2-authenticator.service.ts lines 339-340"
+    },
+    {
+      "name": "local KDF iterations",
+      "group": "storage",
+      "value": 600000,
+      "estimated": true
+    },
+    {
+      "name": "salt bytes",
+      "group": "storage",
+      "value": 16,
+      "estimated": true
+    },
+    {
+      "name": "GCM nonce bytes",
+      "group": "storage",
+      "value": 12,
+      "estimated": true
+    },
+    {
+      "name": "master password minimum",
+      "group": "storage",
+      "value": 12,
+      "estimated": true
+    },
+    {
+      "name": "vault byte limit",
+      "group": "storage",
+      "value": 33554432,
+      "estimated": true
+    },
+    {
+      "name": "auto lock seconds",
+      "group": "security",
+      "value": 300,
+      "estimated": true
+    },
+    {
+      "name": "frame byte limit",
+      "group": "SSH",
+      "value": 262144,
+      "estimated": true
+    },
+    {
+      "name": "approval queue capacity",
+      "group": "SSH",
+      "value": 8,
+      "estimated": true
+    },
+    {
+      "name": "idle seconds",
+      "group": "SSH",
+      "value": 120,
+      "estimated": true
+    },
+    {
+      "name": "body timeout seconds",
+      "group": "SSH",
+      "value": 10,
+      "estimated": true
+    },
+    {
+      "name": "screenshot frame count",
+      "group": "capture",
+      "value": 120,
+      "estimated": true
+    },
+    {
+      "name": "default password length",
+      "group": "generator",
+      "value": 24,
+      "estimated": true
+    },
+    {
+      "name": "minimum generator length",
+      "group": "generator",
+      "value": 16,
+      "estimated": true
+    },
+    {
+      "name": "maximum generator length",
+      "group": "generator",
+      "value": 64,
+      "estimated": true
+    },
+    {
+      "name": "OS passkey provider connected",
+      "group": "passkey",
+      "value": false,
+      "estimated": true
+    },
+    {
+      "name": "server sync connected",
+      "group": "storage",
+      "value": false,
+      "estimated": true
+    },
+    {
+      "name": "forwarding enabled",
+      "group": "SSH",
+      "value": false,
+      "estimated": true
+    }
+  ]
+}
