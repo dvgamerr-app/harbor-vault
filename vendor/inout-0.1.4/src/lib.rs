@@ -2,6 +2,7 @@
 //! buffer-to-buffer modes of operation.
 
 #![no_std]
+#![allow(warnings)] // vendored third-party crate
 #![doc(
     html_logo_url = "https://raw.githubusercontent.com/RustCrypto/media/8f1a9894/logo.svg",
     html_favicon_url = "https://raw.githubusercontent.com/RustCrypto/media/8f1a9894/logo.svg",

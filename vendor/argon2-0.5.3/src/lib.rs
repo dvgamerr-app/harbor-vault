@@ -1,4 +1,5 @@
 #![no_std]
+#![allow(warnings)] // vendored third-party crate
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![doc = include_str!("../README.md")]
 #![doc(

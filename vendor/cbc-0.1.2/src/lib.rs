@@ -87,6 +87,7 @@
 //! [1]: https://en.wikipedia.org/wiki/Block_cipher_mode_of_operation#CBC
 
 #![no_std]
+#![allow(warnings)] // vendored third-party crate
 #![doc(
     html_logo_url = "https://raw.githubusercontent.com/RustCrypto/media/26acc39f/logo.svg",
     html_favicon_url = "https://raw.githubusercontent.com/RustCrypto/media/26acc39f/logo.svg",
