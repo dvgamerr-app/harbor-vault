@@ -29,6 +29,21 @@ pub fn request_password_hint(address: &str, email: &str) -> Result<()> {
     Ok(())
 }
 
+/// Checks that a server answers its public config endpoint; sends no credentials.
+pub fn probe_server(address: &str) -> Result<()> {
+    let endpoints = Endpoints::new(address)?;
+    let response = Session::client()?
+        .get(format!("{}/config", endpoints.api))
+        .send()
+        .context("Cannot reach this server. Check the address and your connection")?;
+    ensure!(
+        response.status().is_success(),
+        "This address is not a Bitwarden-compatible server (HTTP {})",
+        response.status()
+    );
+    Ok(())
+}
+
 /// Builds the source recovery URL without sending credentials or tokens to a browser.
 pub fn recovery_url(address: &str) -> Result<String> {
     let endpoints = Endpoints::new(address)?;

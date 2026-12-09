@@ -150,6 +150,7 @@ enum JobKind {
     ResendLoginCode,
     SelectLoginMethod,
     PasswordHint,
+    ProbeServer,
     SignupLoad,
     SignupStart,
     SignupVerify,
@@ -1289,6 +1290,8 @@ struct VaultUi {
     account_scan: Option<Receiver<Result<AccountScan>>>,
     accounts_reload: bool,
     restore_pending: bool,
+    prefs_loaded: bool,
+    host_ready: bool,
     preference_notice: String,
     server_choice: &'static str,
     local_exists: bool,
@@ -2291,6 +2294,15 @@ impl VaultUi {
         };
         let local_exists = path.exists();
         let account_scan = Some(saved_account_scan(path.clone()));
+        let (prefs, login_preference_notice) = match harbor_vault::login_prefs::load(&path) {
+            Ok(prefs) => (prefs, String::new()),
+            Err(error) => (None, format!("Cannot restore sign-in choice: {error:#}")),
+        };
+        let server_choice = prefs
+            .as_ref()
+            .map_or("Bitwarden US", |p| server_choice_of(&p.server_choice));
+        let prefs_address = prefs.as_ref().map(|p| p.address.clone()).unwrap_or_default();
+        let prefs_email = prefs.as_ref().map(|p| p.email.clone()).unwrap_or_default();
         let agent = std::sync::Arc::new(std::sync::Mutex::new(agent::State::default()));
         let (approval_tx, approvals) = tokio::sync::mpsc::channel(8);
         agent::spawn(agent.clone(), approval_tx);
@@ -2556,7 +2568,7 @@ impl VaultUi {
             opened: false,
             online_account: None,
             remote: false,
-            server_mode: false,
+            server_mode: prefs.as_ref().is_some_and(|p| p.server_mode),
             saved_mode: false,
             auth_route: AuthRoute::Credentials,
             signup_view: None,
@@ -2584,9 +2596,11 @@ impl VaultUi {
             account_errors: Vec::new(),
             account_scan,
             accounts_reload: false,
-            restore_pending: true,
-            preference_notice: String::new(),
-            server_choice: "Bitwarden US",
+            restore_pending: prefs.as_ref().is_none_or(|p| p.server_mode),
+            prefs_loaded: prefs.is_some(),
+            host_ready: server_choice == "Self-hosted" && !prefs_address.is_empty(),
+            preference_notice: login_preference_notice,
+            server_choice,
             local_exists,
             job: None,
             filter: Filter::All,
@@ -2647,13 +2661,25 @@ impl VaultUi {
             search_debounce: None,
             parsed_search: Default::default(),
             search,
-            email: input(window, cx, "Email", false),
+            email: {
+                let email = input(window, cx, "Email", false);
+                if !prefs_email.is_empty() {
+                    email.update(cx, |state, cx| state.set_value(prefs_email.clone(), window, cx));
+                }
+                email
+            },
             master: input(window, cx, "Master password", true),
             confirm: input(window, cx, "Confirm master password", true),
             master_visible: false,
             confirm_visible: false,
             otp: input(window, cx, "Authenticator code (optional)", true),
-            address: input(window, cx, "https://vault.example.com", false),
+            address: {
+                let address = input(window, cx, "https://vault.example.com", false);
+                if !prefs_address.is_empty() {
+                    address.update(cx, |state, cx| state.set_value(prefs_address.clone(), window, cx));
+                }
+                address
+            },
             reprompt: input(window, cx, "Master password", true),
             reprompt_visible: false,
             reprompt_focus: cx.focus_handle(),
@@ -3058,12 +3084,12 @@ impl VaultUi {
                         Some(ActiveAccount::Saved(account)) => {
                             self.choose_saved(&account, window, cx)
                         }
-                        Some(ActiveAccount::Local {}) => {
+                        Some(ActiveAccount::Local {}) if !self.prefs_loaded => {
                             self.server_mode = false;
                             self.saved_mode = false;
                             self.clear_passwords(window, cx);
                         }
-                        None => {}
+                        _ => {}
                     }
                 }
             }
@@ -3105,6 +3131,7 @@ impl VaultUi {
             "Bitwarden EU" => "Bitwarden EU",
             _ => "Self-hosted",
         };
+        self.host_ready = self.server_choice == "Self-hosted";
         self.email.update(cx, |state, cx| {
             state.set_value(account.email.clone(), window, cx)
         });
@@ -3631,6 +3658,19 @@ impl VaultUi {
                         self.clear_passwords(window, cx);
                         self.email.update(cx, |state, cx| state.focus(window, cx));
                     }
+                    if matches!(job.kind, JobKind::ProbeServer) {
+                        self.host_ready = true;
+                        self.save_login_prefs(cx);
+                        self.email.update(cx, |state, cx| state.focus(window, cx));
+                    }
+                    if self.opened
+                        && matches!(
+                            job.kind,
+                            JobKind::Open | JobKind::CompleteLogin | JobKind::UnlockSaved
+                        )
+                    {
+                        self.save_login_prefs(cx);
+                    }
                     if matches!(job.kind, JobKind::VerifyBatch)
                         && let Some(batch) = &mut self.item_batch
                     {
@@ -3715,6 +3755,7 @@ impl VaultUi {
                         JobKind::PasswordHint => {
                             "We've sent you an email with your master password hint."
                         }
+                        JobKind::ProbeServer => "Server connected. Enter your email and password.",
                         JobKind::SignupLoad | JobKind::SignupBack => "",
                         JobKind::ChangeBack => "",
                         JobKind::SsoStart
@@ -4222,8 +4263,19 @@ impl VaultUi {
         self.bind_auth_inputs(window, cx);
     }
 
+    /// One Sign in button: an account already cached on this device unlocks locally
+    /// (background sync refreshes it); any other account signs in online.
     fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_credentials(self.saved_mode, window, cx);
+        let cached = self.server_mode
+            && server::Endpoints::new(&self.server_address(cx))
+                .and_then(|endpoints| {
+                    server::SavedAccount::from_endpoints(
+                        &endpoints,
+                        self.email.read(cx).value().trim(),
+                    )
+                })
+                .is_ok_and(|account| self.saved_accounts.contains(&account));
+        self.open_credentials(self.saved_mode || cached, window, cx);
     }
 
     fn open_credentials(&mut self, saved: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -5545,18 +5597,47 @@ impl VaultUi {
             .flex_col()
             .gap_3()
             .child(
-                div().flex().gap_2().children(
+                div().flex().p(px(3.)).gap(px(3.)).rounded_lg().bg(rgb(0xf1f3f8)).children(
                     ["Bitwarden US", "Bitwarden EU", "Self-hosted"]
                         .into_iter()
                         .map(|choice| {
-                            action(choice, choice)
-                                .disabled(busy || self.saved_mode)
-                                .when(self.server_choice == choice, |el| {
-                                    el.bg(rgb(design::BRAND_SOFT))
+                            let selected = self.server_choice == choice;
+                            div()
+                                .id(choice)
+                                .flex_1()
+                                .py(px(6.))
+                                .rounded_md()
+                                .flex()
+                                .justify_center()
+                                .text_sm()
+                                .when(!busy && !self.saved_mode, |el| el.cursor_pointer())
+                                .text_color(rgb(if selected { design::BODY } else { MUTED }))
+                                .when(selected, |el| {
+                                    el.bg(rgb(0xffffff))
+                                        .shadow_sm()
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
                                 })
+                                .child(choice)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if this.job.is_none() && !this.saved_mode {
+                                        if this.server_choice != choice {
+                                            this.error.clear();
+                                            this.status.clear();
+                                            // A self-hosted address that answered before needs no new check.
+                                            let remembered = harbor_vault::login_prefs::load(&this.path)
+                                                .ok()
+                                                .flatten()
+                                                .map(|p| p.address)
+                                                .unwrap_or_default();
+                                            this.host_ready = choice == "Self-hosted" && !remembered.is_empty();
+                                            if this.host_ready {
+                                                this.address.update(cx, |state, cx| {
+                                                    state.set_value(remembered, window, cx)
+                                                });
+                                            }
+                                        }
                                         this.server_choice = choice;
+                                        this.save_login_prefs(cx);
                                         if this.auth_route == AuthRoute::Signup {
                                             this.show_signup(window, cx);
                                         }
@@ -5567,8 +5648,58 @@ impl VaultUi {
                 ),
             )
             .when(self.server_choice == "Self-hosted", |el| {
-                el.child(field("Server URL", &self.address, busy || self.saved_mode))
+                el.child(field(
+                    "Server URL",
+                    &self.address,
+                    busy || self.saved_mode || self.host_ready,
+                ))
             })
+    }
+
+    /// Hosted Bitwarden needs no check; a self-hosted address must have answered once.
+    fn server_ready(&self) -> bool {
+        self.server_choice != "Self-hosted" || self.host_ready || self.saved_mode
+    }
+
+    fn save_login_prefs(&mut self, cx: &App) {
+        let previous = match harbor_vault::login_prefs::load(&self.path) {
+            Ok(previous) => previous.unwrap_or_default(),
+            Err(error) => {
+                self.preference_notice = format!("Cannot remember sign-in choice: {error:#}");
+                return;
+            }
+        };
+        let prefs = harbor_vault::login_prefs::LoginPrefs {
+            server_mode: self.server_mode,
+            server_choice: self.server_choice.to_owned(),
+            address: if self.server_choice == "Self-hosted" && self.host_ready {
+                self.address.read(cx).value().trim().to_owned()
+            } else {
+                previous.address
+            },
+            email: if self.server_mode && self.opened {
+                self.email.read(cx).value().trim().to_owned()
+            } else {
+                previous.email
+            },
+        };
+        if let Err(error) = harbor_vault::login_prefs::save(&self.path, &prefs) {
+            self.preference_notice = format!("Cannot remember sign-in choice: {error:#}");
+        }
+    }
+
+    fn connect_server(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        if self.job.is_some() || self.opened || !self.server_mode {
+            return;
+        }
+        let address = self.server_address(cx);
+        self.error.clear();
+        self.status = "Connecting…".into();
+        self.start_job(
+            JobKind::ProbeServer,
+            move |backend| backend.probe_server(&address),
+            cx,
+        );
     }
 
     fn password_hint_card(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -5805,45 +5936,62 @@ impl VaultUi {
             return self.online_lock_card(account.clone(), cx);
         }
         let busy = self.job.is_some();
+        let ready = !self.server_mode || self.server_ready();
         div().size_full().bg(rgb(design::BACKGROUND)).flex().items_center().justify_center()
-            .child(div().id("sign-in").w(px(496.)).max_h_full().overflow_y_scroll().p_8().bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded_2xl()
+            .child(div().id("sign-in").w(px(496.)).min_h(px(540.)).max_h_full().overflow_y_scroll().p_8().bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded_2xl()
                 .flex().flex_col().gap_4()
-                .child(div().text_3xl().child("Harbor Vault"))
-                .child(div().text_color(rgb(MUTED)).child("Password Manager"))
+                .child(div().flex().items_start().justify_between().gap_3()
+                    .child(div().flex().flex_col().gap_1()
+                        .child(div().text_3xl().child("Harbor Vault"))
+                        .child(div().text_sm().text_color(rgb(MUTED)).child(if self.server_mode && self.saved_mode { "Unlock your saved account" }
+                            else if self.server_mode { "Sign in to your server account" }
+                            else if self.local_exists { "Unlock your local vault" } else { "Create a local vault on this device" })))
+                    // Label on the left, square switch on the right: knob left = Local vault, right = Server account.
+                    .child(div().id("mode-toggle").flex_none().mt(px(6.)).flex().items_center().gap_2().cursor_pointer()
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if this.job.is_none() {
+                                this.status.clear();
+                                this.restore_pending=false; this.server_mode = !this.server_mode; this.saved_mode=false; this.error.clear(); this.clear_passwords(window, cx);
+                                this.save_login_prefs(cx);
+                            }
+                            cx.notify();
+                        }))
+                        .child(div().w(px(104.)).flex().justify_end().text_sm().font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(rgb(if self.server_mode { 0x2e9e6f } else { 0x4a5578 }))
+                            .child(if self.server_mode { "Server account" } else { "Local vault" }))
+                        .child(div().w(px(52.)).h(px(28.)).p(px(3.)).rounded_md().flex().items_center()
+                            .bg(rgb(if self.server_mode { 0x40bc88 } else { 0xccd0e2 }))
+                            .when(self.server_mode, |el| el.justify_end())
+                            .child(div().size(px(22.)).rounded_sm().bg(rgb(0xffffff)).shadow_sm()))))
                 .when(!self.saved_accounts.is_empty()||!self.account_sessions.inactive_unlocked().is_empty()||self.local_exists,|el|el.child(self.account_switcher(false,cx)))
-                .child(action("refresh-accounts",if self.account_scan.is_some(){"Checking saved accounts…"}else{"Refresh saved accounts"}).disabled(self.account_scan.is_some()).on_click(cx.listener(|this,_,_,cx|{this.refresh_accounts();cx.notify();})))
                 .children(self.account_errors.iter().map(|error|div().text_sm().text_color(rgb(0xa13333)).child(error.clone())))
-                .child(div().flex().gap_2().children([(false, "Local vault"), (true, "Server account")]
-                    .into_iter().map(|(server, label)| action(label, label).on_click(cx.listener(move |this, _, window, cx| {
-                        if this.job.is_none() {
-                            if this.server_mode!=server || this.saved_mode {this.status.clear();}
-                            this.restore_pending=false; this.server_mode = server; this.saved_mode=false; this.error.clear(); this.clear_passwords(window, cx);
-                        }
-                        cx.notify();
-                    })))))
-                .child(div().text_xl().child(if self.server_mode && self.saved_mode {"Unlock saved account"}else if self.server_mode { "Connect your account" }
-                    else if self.local_exists { "Unlock your vault" } else { "Create a local vault" }))
-                .when(self.server_mode, |el| el
-                    .child(self.server_environment_controls(cx))
-                    .child(field("Email", &self.email, busy||self.saved_mode)))
-                .child(self.auth_password_field(false, cx))
+                .when(self.server_mode && !self.saved_mode, |el| el.child(self.server_environment_controls(cx)))
+                .when(self.server_mode && ready && self.server_choice == "Self-hosted" && !self.saved_mode, |el| el.child(
+                    div().flex().justify_end().child(text_link("change-server", "Change server")
+                        .on_click(cx.listener(|this, _, _, cx| { if this.job.is_none() { this.host_ready = false; this.error.clear(); this.status.clear(); } cx.notify(); })))))
+                .when(self.server_mode && !ready, |el| el.child(primary_action("connect-server", if busy { "Connecting…" } else { "Connect" }).disabled(busy)
+                    .on_click(cx.listener(|this, _, window, cx| this.connect_server(window, cx)))))
+                .when(self.server_mode && ready, |el| el.child(field("Email", &self.email, busy||self.saved_mode)))
+                .when(ready, |el| el.child(self.auth_password_field(false, cx)))
                 .when(!self.server_mode && !self.local_exists, |el| el.child(self.auth_password_field(true, cx)))
-                .when(self.server_mode,|el|el.child(action("password-hint","Get master password hint").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.show_password_hint(window,cx)))))
-                .when(self.server_mode&&!self.saved_mode,|el|el.child(action("create-account","Create account").link().disabled(busy).on_click(cx.listener(|this,_,window,cx|this.show_signup(window,cx)))))
-                .when(self.server_mode&&!self.saved_mode,|el|el.child(action("sso-login","Use single sign-on").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.start_sso_ui(window,cx)))))
-                .when(self.device_login_available(cx),|el|el.child(action("device-login","Log in with device").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.start_device_login_ui(window,cx)))))
-                .child(primary_action("unlock", if busy { "Working…" } else if self.server_mode&&self.saved_mode {"Unlock saved vault"}else if self.server_mode { "Sign in and sync" }
-                    else if self.local_exists { "Unlock vault" } else { "Create vault" }).disabled(busy).on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx))))
-                .when(self.server_mode&&!self.saved_mode, |el| el.child(action("unlock-saved", "Unlock saved vault").disabled(busy)
-                    .on_click(cx.listener(|this, _, window, cx| this.open_credentials(true,window,cx)))))
-                .when(self.server_mode&&self.saved_mode,|el|el.child(action("online-account","Sign in online instead").disabled(busy).on_click(cx.listener(|this,_,window,cx| {
-                    if this.job.is_none(){this.restore_pending=false;this.saved_mode=false;this.clear_passwords(window,cx);this.error.clear();this.status.clear();}
-                    cx.notify();
-                }))))
-                .when(busy, |el| el.child(action("cancel-job", "Cancel session").on_click(cx.listener(|this, _, window, cx| this.lock(window, cx)))))
-                .child(div().text_sm().text_color(rgb(MUTED)).child(if self.server_mode {
-                    "Sign in and complete verification online first. Lock keeps an encrypted account cache; Unlock saved vault works locally with your master password. Sync requires a connection."
-                } else { "Encrypted harbor.vault beside the executable. Keep a backup; the master password cannot be recovered." }))
+                .when(ready, |el| el.child(primary_action("unlock", if busy { "Working…" } else if self.server_mode { "Sign in" }
+                    else if self.local_exists { "Unlock" } else { "Create vault" }).disabled(busy).on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx)))))
+                .when(busy, |el| el.child(div().flex().justify_center().child(text_link("cancel-job", "Cancel")
+                    .on_click(cx.listener(|this, _, window, cx| this.lock(window, cx))))))
+                .when(self.server_mode && ready && !busy, |el| el.child(div().flex().flex_wrap().justify_center().gap_4()
+                    .when(self.saved_mode, |el| el.child(text_link("online-account", "Sign in online instead").on_click(cx.listener(|this,_,window,cx| {
+                        if this.job.is_none(){this.restore_pending=false;this.saved_mode=false;this.clear_passwords(window,cx);this.error.clear();this.status.clear();}
+                        cx.notify();
+                    }))))
+                    .when(!self.saved_mode, |el| el
+                        .child(text_link("password-hint", "Forgot password?").on_click(cx.listener(|this,_,window,cx|this.show_password_hint(window,cx))))
+                        .child(text_link("sso-login", "Single sign-on").on_click(cx.listener(|this,_,window,cx|this.start_sso_ui(window,cx)))))
+                    .when(self.device_login_available(cx), |el| el.child(text_link("device-login", "Log in with device").on_click(cx.listener(|this,_,window,cx|this.start_device_login_ui(window,cx)))))))
+                .when(self.server_mode && ready && !busy && !self.saved_mode, |el| el.child(div().flex().justify_center().gap_1().text_sm()
+                    .child(div().text_color(rgb(MUTED)).child("No account?"))
+                    .child(text_link("create-account", "Create account").on_click(cx.listener(|this,_,window,cx|this.show_signup(window,cx))))))
+                .when(!self.server_mode && !self.local_exists, |el| el.child(div().text_sm().text_color(rgb(MUTED))
+                    .child("The master password cannot be recovered. Keep a backup of harbor.vault.")))
                 .child(self.messages())
                 .when(self.agent.lock().expect("Agent state poisoned").enabled,|el|el.child(
                     action("disable-locked-ssh","Disable SSH agent").on_click(cx.listener(|this,_,_,cx|this.set_agent_enabled(false,cx)))))).into_any_element()
@@ -7878,6 +8026,22 @@ fn action(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button
         .child(div().text_color(rgb(design::BODY)).child(label))
         .h(px(40.))
         .text_sm()
+}
+fn text_link(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .text_sm()
+        .text_color(rgb(design::BRAND))
+        .cursor_pointer()
+        .child(label)
+}
+/// Maps a remembered or saved server address onto one of the sign-in choices.
+fn server_choice_of(address: &str) -> &'static str {
+    match address {
+        "Bitwarden US" => "Bitwarden US",
+        "Bitwarden EU" => "Bitwarden EU",
+        _ => "Self-hosted",
+    }
 }
 fn primary_action(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
     let id: SharedString = id.into();

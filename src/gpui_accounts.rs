@@ -182,11 +182,27 @@ impl VaultUi {
             None => {
                 self.server_mode = true;
                 self.saved_mode = false;
-                self.server_choice = "Bitwarden US";
+                // Keep the server the user picked last instead of resetting to US.
+                let remembered = match harbor_vault::login_prefs::load(&self.path) {
+                    Ok(prefs) => prefs.unwrap_or_default(),
+                    Err(error) => {
+                        self.preference_notice =
+                            format!("Cannot restore sign-in choice: {error:#}");
+                        harbor_vault::login_prefs::LoginPrefs::default()
+                    }
+                };
+                self.server_choice = if remembered.server_choice.is_empty() {
+                    "Bitwarden US"
+                } else {
+                    super::server_choice_of(&remembered.server_choice)
+                };
+                self.host_ready =
+                    self.server_choice == "Self-hosted" && !remembered.address.is_empty();
                 self.email
                     .update(cx, |state, cx| state.set_value("", window, cx));
-                self.address
-                    .update(cx, |state, cx| state.set_value("", window, cx));
+                self.address.update(cx, |state, cx| {
+                    state.set_value(remembered.address, window, cx)
+                });
             }
         }
     }

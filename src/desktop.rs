@@ -339,6 +339,14 @@ impl DesktopVault {
         crate::auth_help::request_password_hint(address, email)
     }
 
+    /// Checks that a self-hosted server is reachable before asking for credentials.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid address, an unreachable host or a non-Bitwarden answer.
+    pub fn probe_server(&self, address: &str) -> Result<()> {
+        crate::auth_help::probe_server(address)
+    }
+
     /// Starts the source registration service only while sign-in has no active challenge.
     ///
     /// # Errors

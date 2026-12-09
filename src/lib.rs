@@ -6,6 +6,7 @@ pub mod advanced_search;
 pub mod agent;
 pub mod assignment;
 pub mod auth_help;
+pub mod login_prefs;
 pub mod auth_requests;
 mod authenticated_account;
 pub mod background_sync;
