@@ -1,6 +1,141 @@
 # Ownership transfer and Collections — native checkpoint, 2026-12-08
 
+## Desktop parity follow-up — 2026-12-23
+
+"Live" ในตารางนี้หมายถึง Vaultwarden 1.38.0 แบบ local ที่ใช้แล้วทิ้ง ไม่ใช่
+Bitwarden cloud. GPUI ตรวจด้วย isolated harness ที่เรียก handler โดยตรง ไม่มีการคลิกจริง.
+egui reference ไม่ได้ features ชุดนี้.
+
+| ขอบเขต | ผลและข้อจำกัด |
+|---|---|
+| Sign-in / register | client version 2026.12.0; registration รับ token แบบ plain text; แก้การอ่าน Premium; V1 และ V2 account ผ่าน live สำหรับ main vault operations |
+| Shared unlock | persisted Lock ที่ค้าง (held) ถูก relock หลัง restart/rebind แล้ว แทนข้อจำกัดในบันทึกก่อนหน้า |
+| SSH (`src/ssh_keys.rs`) | RSA/ECDSA keys และ import แบบมี passphrase; agent forwarding ยังปฏิเสธ; legacy PEM ไม่รองรับ |
+| Session timeout (`src/session_timeout.rs`, `src/system_events.rs`) | Never, on restart, idle, sleep, lock, action Lock/Log out และ organization policy รวมบัญชี server; ไม่ได้สั่ง sleep/lock จริง; maximum-timeout policy ตรวจด้วยการ inject ผ่าน proxy เท่านั้น |
+| Two-step | WebAuthn (`src/webauthn_login.rs`) ใน password, SSO และ device login ตรวจด้วย software key เท่านั้น ไม่มี key จริงหรือ Windows dialog; Duo ไม่รองรับและแจ้งเหตุผล (ต้องลงทะเบียน `bitwarden://` callback) |
+| TLS / device login | ใช้ OS trust roots ร่วมกับ bundled roots; Login with device ผ่าน end to end |
+| Generator | email forwarders 6 services (`src/forwarders.rs`) กับ mock server เท่านั้น; organization generator policy |
+| Push (`src/notifications.rs`) | ผ่าน live; offline write queue ไม่มีในต้นแบบ จึงไม่นับเป็นงานค้าง |
+| Transfer | import เข้าบัญชี server (`src/server/import.rs`), ZIP พร้อม attachments, account-restricted export; ยังไม่ตรวจกับ official clients |
+| Quick unlock (`src/pin_unlock.rs`, `src/biometric_unlock.rs`) | บัญชี server ที่บันทึกไว้เท่านั้น; PIN ผ่าน live; Windows Hello ไม่เคยแสดง prompt เพราะเครื่องตรวจรายงานว่าไม่มี; local vault ไม่รองรับ |
+| Tray (`src/tray.rs`, `src/gpui_tray.rs`) | minimize/close/start to tray ปิดเป็นค่าเริ่มต้น; เปิดแอปซ้ำขณะมี tray จะแสดงหน้าต่างเดิม; harness แยกผ่าน 15 จุด แต่ใช้ stub ของหน้าหลัก; start at login (HKCU Run), checkbox ใน Settings, SSH approval ดึงหน้าต่างกลับ และ Explorer restart จริงยังไม่ได้รัน; ต้นแบบรวมเป็นตัวเลือกเดียว "Keep running in the background" |
+| Installer (`installer/`) | ผ่าน 13 จุดในโฟลเดอร์และ registry key ทดสอบ: ติดตั้ง, อัปเกรด, ปฏิเสธขณะแอปเปิด, ถอนโดยคงไฟล์คลังและ registration ของแอปอื่น; exe ที่ติดตั้งรันแค่ `--help`; ไม่ลงนาม และยังไม่ได้ลองหน้าจอติดตั้งหรือเครื่องอื่น |
+| Organizations | collections, permissions, policies, attachments, member removal ผ่าน live: V1 50 และ V2 52 checks; ไม่รวม export/max-timeout policies, ownership transfer, providers, custom roles, groups |
+
+นอก scope/เลื่อน (อ้างต้นแบบ bitwarden-clients `51b9d34dd2`): desktop app ไม่มี UI
+ของ PAM/access request และไม่มี manual key rotation จึงไม่ทำ; มีเฉพาะ automatic
+V1 → V2 upgrade หลัง flag `force-upgrade-v2-encryption` ที่ปิดเป็นค่าเริ่มต้น จึงเลื่อนไว้.
+Item Share ยังถูกตัดออกตามคำสั่งผู้ใช้.
+
+สคริปต์ `checks/*.js` และไฟล์ผล `checks/*.json` ที่เอกสารอ้างถึงไม่อยู่ใน repository นี้
+ผลที่บันทึกไว้จึงรันซ้ำจาก repository ไม่ได้.
+
+## App-wide UI audit — 2026-12-10
+
+| Files | Old → new |
+|---|---|
+| `gpui_preview.rs`, `gpui_creation.rs` | Eight quick-create buttons → one primary Add for the selected item type plus a guarded type menu; scrolling Save/Cancel → pinned footer; Close/Escape preserves dirty drafts until Keep editing/Discard; repeated editor titles → one title with the item type |
+| `gpui_preview.rs`, auth modules | Mouse-only region/mode links → native Buttons; connected server → compact host/change row; long authentication cards → tracked scroll with a visible scrollbar; password setup/change → inline busy indicator |
+| `gpui_send.rs`, `gpui_send_form.rs` | Fixed toolbar and unbounded names → wrapping toolbar and bounded names with tooltips; action wall → Edit/Copy plus More; redundant read-only Cancel and unusable password controls removed; local/blocked/error empty states explain the next action |
+| `gpui_preview.rs` | Duplicate dialog/underlay feedback → feedback in the active surface; duplicated Generator heading/history row → compact mode/result/actions/options; unavailable-feature lists removed from Settings |
+| `gpui_vault_scope.rs`, `gpui_ownership.rs`, `design.rs` | Long organization labels/actions → bounded names or wrapping actions; missing loader/inbox/warning assets → bundled assets; shared input, dropdown, spacing and type tokens retained |
+| `egui_reference.rs` | Save/Cancel scrolling with long forms → fixed actions below the form; undersized Copy → standard button target; About → short reference-edition description |
+
+Source review covered every GPUI page and supporting UI module: credentials,
+verification/recovery, Signup, SSO/device/key connector/initial password,
+Vault/search/scopes/folders, all item types, custom/date/URI/SSH fields,
+attachments, copy/action menus, batch/assignment/ownership and destructive/proof
+dialogs, Send, Generator/history, transfer, Settings/capture and About. The
+retained egui reference was reviewed separately; it does not gain native-only
+features in this change.
+
+Native layout evidence: 84 seeded cases at 1180×680 and 11 at 1400×900,
+plus the built egui sample screenshot. Long auth forms were also scrolled to
+their submit/back controls; long editors retain Save/Cancel at the viewport
+bottom. Actual window-message callbacks passed for Keep editing, Escape's dirty
+draft guard and Discard. Source/context guards for account, item, generation,
+permissions and destructive confirmation remain in place. Some protected/server
+variants were reviewed in source rather than exercised against a real account.
+
+All seven final gates passed: changed UI format, strict all-target/all-feature
+Clippy, all 29 existing tests, all-bin build, rustdoc, the patched dependency's
+future lint and whitespace. Evidence: `target/ui-audit-gates/result.json`,
+`target/ui-audit-matrix.json`, `target/ui-audit-images`.
+The isolated fixture blocks remote jobs, browser registration, SSH/IPC and system
+clipboard IO. Physical keyboard/screen-reader certification, real OS pickers and
+live server transactions were not performed; the attempted synthetic Tab/Space
+capture is not counted as a keyboard pass. No new committed tests or dependencies
+were added for this audit.
+
+## Item details and account UX — 2026-12-10
+
+| File | Old → new |
+|---|---|
+| `src/gpui_item_details.rs`, `src/gpui_preview.rs` | Separate value/action cards and bottom action wall → grouped credential rows, inline Show/Copy, compact TOTP, direct URI launch, pinned Edit/Favorite/More/Close and one drawer feedback location |
+| `src/gpui_accounts.rs`, `src/design.rs` | Separate identity/Lock/Switch/Sign out stack → bounded account trigger with direct account entries, standalone Lock and confirmed Sign out in the menu; long identities truncate with full tooltip |
+| `src/gpui_attachment_upload.rs`, `src/gpui_attachments.rs` | Choose then Upload plus idle Cancel → Upload file starts a validated selection and immediately submits once; failed files remain available for Retry/Change/Cancel; blocked accounts show the reason without an empty form |
+| `src/gpui_preview.rs`, `src/gpui_ownership.rs` | Superseded single-item archive/delete UI state removed; the existing row-menu handlers provide lifecycle confirmation and current-account/permission checks |
+| `Cargo.toml`, `vendor/proc-macro-error2-2.0.1` | Registry dependency → project-local compatibility patch; the only upstream source change is `pub extern crate proc_macro`; original tests/licenses retained and global cache unchanged |
+
+Owned native checks passed in two processes at 1180×780 and 1400×780. Seven
+target guard cases, username copy, automatic upload dispatch exactly once,
+retained file after the local rejection worker, Cancel and stale-item picker
+results passed. The auto-submit probe uses an explicit fixture permission hook;
+it does not certify a real server upload. Eight rendered-button callbacks were
+exercised through window messages: Show/Hide, password/TOTP/username Copy, Edit,
+Close and the account menu. Long account text and single Copy feedback were
+visually rechecked after correction. No real account, network, registry, SSH/IPC
+endpoint or system clipboard was used. Physical keyboard/a11y and live-server
+acceptance were not performed.
+
+Evidence: `target/ux-runtime/result-details-1180.json`,
+`target/ux-runtime/result-accounts-1400.json`, `target/ux-details-1180.png`,
+`target/ux-copy-feedback-1180.png`, `target/ux-menu-click-1180.png` and
+`target/ux-accounts-1400.png`. Temporary example source was removed.
+
+All seven final gates pass: changed-file format, strict all-target/all-feature
+Clippy, 29 existing tests, all-bin/all-feature build, rustdoc, the original
+`pub_use_of_private_extern_crate` lint denied on the patched crate, and diff
+whitespace. Logs: `target/ux-gates/result.json`. Both native executable names
+were rebuilt, including `target/debug/harbor-vault.exe`; E0365 and the prior
+future-incompatibility summary are absent from current build/Clippy output.
+
+The initial extra lint command, `cargo rustc -p proc-macro-error2`, hit Cargo's
+resolver panic: `did not find features ... NormalOrDev ... activated_features`.
+Full output is retained in `target/ux-gates/future-lint-cargo-package-panic.log`.
+Direct `--manifest-path` compilation passed with the lint denied; offline
+resolution first lacked upstream `trybuild` metadata, so the successful check
+used normal registry resolution. No test or application gate was weakened.
+
+## Shared form styles — 2026-12-10
+
+Shared logical-pixel spacing and typography now reach all 20 native UI modules
+and the egui reference. Source assertions confirm one Input constructor and one
+Select constructor behind the shared helpers, no remaining native text-size/gap
+shorthands, and no browser-registration status in the global messages area.
+Browser status is confined to App preferences, including pending/error states.
+
+Passed: changed-UI-file rustfmt check, strict all-target/all-feature Clippy,
+all 29 existing tests, all-bin/all-feature build, rustdoc and git diff --check.
+An isolated GPUI gallery built from the production helper bodies was rendered
+and visually inspected: text, masked, disabled, search, select and auto-growing
+multiline controls. Image: target/ui-polish-native.png. The temporary example
+source was removed; shipping binaries are target/debug/harbor-vault.exe and
+target/debug/harbor-vault-gpui.exe. No live account or vault was opened.
+Full-page screenshots for every route and physical keyboard/a11y acceptance
+were not performed. The existing proc-macro-error2 future-compatibility warning
+remains.
+
 Current desktop checkpoint, 2026-12-09
+
+Current source follow-up: both newly added preference restore callers (Add account
+and server selection) now report load errors rather than using .ok(). Existing
+region/self-hosted restore behavior is preserved. The shared environment selector
+uses focusable GPUI Buttons, with the original click handler and disabled guard,
+instead of mouse-only divs. This reaches Login, Signup and Password hint.
+cargo check --all-targets --all-features --locked --offline passed after the changes:
+target/login-region-check.log. No executable rebuild, vault access, runtime or
+physical keyboard/pixel acceptance was performed for this source follow-up.
 
 Resumed main build, 18:50: file replacement access succeeded after the user's
 game update. cargo build --bin harbor-vault --locked --offline exited 0 (1m14s).

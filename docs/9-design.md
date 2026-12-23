@@ -1,6 +1,40 @@
 [← กลับ index](0-index.md)
 
+| App-wide UX | Current behavior |
+|---|---|
+| Create | Add follows the selected item type; other types use the adjacent menu. Policies and stale-context checks still apply. |
+| Edit | One typed title, independently scrolling fields, pinned Save/Cancel; Close/Escape asks before discarding changes. |
+| Authentication | Native keyboard-capable buttons for mode/region/links, compact connected host row, tracked scrollbars for long forms. |
+| Send | Bounded names/tooltips, wrapping toolbar, contextual empty/error states, Edit/Copy directly and secondary actions under More. |
+| Feedback | Status/error appears in the active drawer/dialog once; browser integration remains in App preferences. |
+| Generator / Settings | Compact generator actions and one heading; settings show available controls without future-feature lists. |
+| Verification | 84 native cases at minimum size, 11 at normal size; 29 existing tests and strict build/Clippy gates. See VERIFICATION.md for limits. |
+
 # ดีไซน์ Bitwarden สำหรับ native
+
+| ระบบระยะและตัวอักษร | ค่ากลางใน `src/design.rs` |
+|---|---|
+| Spacing | 4 / 8 / 12 / 16 / 24 / 32 logical px; label ถึงช่อง 8px, ช่องในฟอร์ม 16px |
+| Input / Search / Select | สูงอย่างน้อย 40px, padding แนวนอน 12px, แนวตั้ง 8px, radius 8px; ช่องหลายบรรทัดขยายได้ |
+| Typography | Inter; caption 12px, label 13px medium, body/input 14px, section 16px, subheading 20px, heading 24px, title 28px |
+| ครอบคลุม | GPUI ทุกหน้าและ dialog รวม auth/SSO/Signup, editor/date/custom fields, Generator, Send, folders, transfer และ Settings; reference ใช้ขนาดกลางเดียวกัน |
+| Browser integration | แสดงสถานะเฉพาะ Settings → App preferences; ไม่แสดงซ้ำในข้อความทุกหน้า |
+
+| Item details / บัญชี | UX ปัจจุบัน |
+|---|---|
+| คำสั่งหลัก | Edit / Favorite / More / Close อยู่บนหัว drawer ที่ไม่เลื่อน; Clone, Archive, Collections และลบใช้เมนูที่ตรวจสิทธิ์/ยืนยันเดิม |
+| ค่าที่ใช้บ่อย | Username / Password รวมเป็นกลุ่ม; Copy และ Show/Hide อยู่ในแถวเดียวกับค่า; TOTP รวมรหัส เวลาคงเหลือ และ Copy; Website เปิดได้จากปุ่มในแถวผ่าน URI allowlist |
+| ลดข้อมูลซ้ำ | Folder เป็น metadata ใต้ชื่อ; ตัดชุดปุ่มท้ายรายละเอียด; ผล Copy/error แสดงใน drawer; ไม่ตั้ง Working ซ้ำเป็น global status |
+| แนบไฟล์ | Upload file → เลือกไฟล์ → ตรวจขนาด/สิทธิ์แล้วส่งทันที; failed upload คงไฟล์ให้ Retry/Change/Cancel; ระหว่างงานมี progress/Cancel; ไม่มีสิทธิ์แสดงเหตุผลโดยไม่เปิดฟอร์มว่าง |
+| Sidebar | แถว avatar/email/server เปิดรายชื่อบัญชีโดยตรง; Lock เป็นปุ่มแยกคลิกเดียว; Sign out อยู่ในเมนูและต้องยืนยันก่อนลบ saved vault |
+| ป้องกัน callback เก่า | Copy/Reveal/Edit/URI ตรวจ selected ID/account/generation และสิทธิ์ปัจจุบัน; picker ตรวจ context/account/generation เดิมก่อน auto-submit |
+
+
+ตัวเลือก US/EU/Self-hosted ใน Login, Signup และ Password hint ใช้ปุ่ม GPUI
+แบบ segmented ร่วมกัน: มี Tab focus, Enter/Space ใช้ click handler เดียวกับเมาส์
+และ disabled ระหว่าง worker หรือ saved-account mode. การคืน region/address ใน
+Add account และการเลือก server ต้องแจ้ง read error ของ sign-in settings ด้วย.
+ตรวจ native pixels ของ auth แล้วใน app-wide audit; physical keyboard/screen reader ยังไม่รับรอง.
 
 | Scope ผู้ใช้ | ข้อกำหนด |
 |---|---|

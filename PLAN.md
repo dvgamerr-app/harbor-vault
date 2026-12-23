@@ -1,5 +1,22 @@
 # Native desktop parity — in progress
 
+## สถานะ 2026-12-23
+
+แทนข้อความ "ยังขาด/ยังไม่แก้" ในบันทึกเก่าด้านล่างเฉพาะรายการนี้; รายละเอียดและ
+ข้อจำกัดการตรวจอยู่ใน [VERIFICATION.md](VERIFICATION.md#desktop-parity-follow-up--2026-12-23).
+
+- เพิ่มแล้ว: SSH RSA/ECDSA และ passphrase import, session timeout ครบชนิดรวม policy,
+  WebAuthn two-step, email forwarders, organization generator policy, push,
+  server import/ZIP/account-restricted export, PIN/Windows Hello unlock,
+  Windows tray และ start at login
+- แก้แล้ว: held Lock หลัง restart/rebind ถูก relock
+- นอก scope/เลื่อน: PAM/access request, manual key rotation, V1 → V2 auto-upgrade,
+  autotype และ global shortcut ของ autotype
+- installer: NSIS แบบไม่ลงนาม ต่อผู้ใช้ (`installer/`)
+- รอเจ้าของ: updater, signing certificate, ชื่อแอป, `bitwarden://`
+  registration (รวม Duo), website passkey provider, ทดสอบ macOS, บัญชีทดสอบ
+  Bitwarden cloud และ SSO
+
 Current follow-up: preserve the newly added Add account/region preference restore,
 but report read errors in both callers instead of converting them through .ok().
 Invalid settings leave the app usable with empty/default choices and a notice;

@@ -1130,3 +1130,81 @@ Scenario: รายงาน sign-in settings เสียโดยไม่เ�
 ```
 
 สถานะ: cargo check ทุก target/feature ผ่าน; ยังไม่ได้ตรวจ runtime ของพฤติกรรมนี้
+
+```gherkin
+Scenario: เลือก environment ด้วยคีย์บอร์ด
+  Given หน้า Login, Signup หรือ Password hint ว่างจาก worker
+  When Tab ไปยัง US/EU/Self-hosted แล้วกด Enter หรือ Space
+  Then เรียก handler เดียวกับการคลิกและคงรูปแบบ segmented
+  And ปุ่ม disabled ระหว่าง worker หรือ saved-account mode
+
+Scenario: คืน sign-in choice จาก Add account และตัวเลือก server
+  Given sign-in settings อ่านไม่ได้หรือมี pending
+  When Add account หรือเลือก server
+  Then แสดง notice และยังให้ตั้ง environment ด้วยตนเอง
+  And ไม่เขียนทับ settings เดิมหรือ pending
+```
+
+การเปลี่ยนปุ่มและ caller รอบนี้ผ่าน cargo check; ยังไม่ใช่ runtime/physical acceptance
+
+## ความสามารถเพิ่ม 2026-12-23
+
+```gherkin
+Scenario: Lock ที่ค้างยังมีผลหลัง restart หรือ rebind
+  Given บันทึก Lock ของบัญชีแล้วแต่ session ยังไม่ได้รับ
+  When runtime เริ่มหรือ bind ใหม่
+  Then สั่ง relock และยังไม่แชร์ unlock ของบัญชีนั้นจนกว่า Lock ถูกใช้
+
+Scenario: Import SSH key ที่มี passphrase
+  Given private key เป็น OpenSSH หรือ PKCS#8 PEM ชนิด Ed25519, RSA หรือ ECDSA
+  When import โดย passphrase ขาดหรือผิด
+  Then ขอ passphrase และไม่บันทึก key
+  When passphrase ถูกต้อง
+  Then เก็บเป็น OpenSSH private key ใน vault
+
+Scenario: Timeout จาก event ของระบบและ organization policy
+  Given บัญชีเลือก timeout on idle, on sleep หรือ on system lock บน Windows
+  When ระบบแจ้ง event ที่ตรงกัน
+  Then ทำ action Lock หรือ Log out ตามค่าที่มีผล
+  And maximum-timeout policy จำกัดค่าที่เลือกได้
+
+Scenario: Two-step ด้วย security key หรือ Duo
+  Given server ขอ two-step
+  When เลือก WebAuthn บน Windows แล้วยกเลิกหรือ authenticator ล้มเหลว
+  Then ไม่เข้า vault และลองใหม่ได้
+  When บัญชีต้องใช้ Duo
+  Then แจ้งว่าไม่รองรับพร้อมเหตุผล
+
+Scenario: Push เป็นเพียงตัวกระตุ้น
+  Given บัญชี server ปลดล็อกและฟัง notification
+  When server ส่ง notification
+  Then ทำ Sync, Log out หรือแสดง login request ตามชนิด โดยไม่เชื่อเนื้อหาเป็นข้อมูล vault
+  And Lock หรือ Sign out หยุด listener
+
+Scenario: PIN unlock
+  Given เปิด PIN ของบัญชี server ที่บันทึกไว้
+  When ใส่ PIN ผิดครบ 5 ครั้ง
+  Then ลบ PIN unlock และต้องใช้ master password
+  And organization policy ที่ห้าม PIN ลบข้อมูล PIN และปิดตัวเลือก
+  And local vault ใช้ PIN หรือ Windows Hello ไม่ได้
+
+Scenario: Tray บน Windows
+  Given เปิด Close to tray
+  When ปิดหน้าต่าง
+  Then หน้าต่างซ่อนโดย session timeout ยังทำงาน และ tray มี Show, Lock, Exit
+  And เปิดแอปซ้ำแล้วแสดงหน้าต่างเดิม
+  And Exit ขณะมี draft ที่ยังไม่บันทึกแสดงหน้าต่างและไม่ปิดแอป
+
+Scenario: Email forwarder
+  Given ตั้งค่า forwarding service ครบ
+  When กด Generate
+  Then ขอ alias ใหม่จาก service หรือแสดง error โดยไม่อ้างว่าสำเร็จ
+
+Scenario: Import ZIP เข้าบัญชี server
+  Given บัญชี server ปลดล็อก
+  When ZIP มี entry ไม่ปลอดภัยหรือไม่ผูกกับรายการ
+  Then ปฏิเสธก่อนเปลี่ยน vault
+  And ความล้มเหลวภายหลังรายงานผลบางส่วน
+```
+
+ผลตรวจและข้อจำกัดดู [VERIFICATION.md](VERIFICATION.md#desktop-parity-follow-up--2026-12-23)

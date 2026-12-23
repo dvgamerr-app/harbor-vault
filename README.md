@@ -1,5 +1,21 @@
 # Harbor Vault — native desktop work in progress
 
+สถานะ 2026-12-23: บันทึก checkpoint ด้านล่างเป็นประวัติ ณ วันที่ระบุ. ความสามารถที่เพิ่ม
+ภายหลังและข้อจำกัดการตรวจดู [VERIFICATION.md](VERIFICATION.md#desktop-parity-follow-up--2026-12-23);
+งานที่รอเจ้าของดู [PLAN.md](PLAN.md#สถานะ-2026-12-23).
+
+## Windows installer
+
+ต้องมี Windows SDK และ NSIS 3:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File installer/build.ps1
+```
+
+ได้ `target/release/harbor-vault-<version>-setup.exe` แบบไม่ลงนาม (Windows อาจเตือน) ติดตั้งเฉพาะผู้ใช้ปัจจุบันที่
+`%LOCALAPPDATA%\Programs\Harbor Vault`. คลังเก็บข้างไฟล์แอป จึงไม่รวมกับคลังของ build ใน `target/`
+และการอัปเกรดหรือถอนการติดตั้งไม่ลบไฟล์คลัง.
+
 Send backend — implemented checkpoint, 2026-12-09
 
 Session/Desktop expose typed send_policy_options for an unlocked server account.

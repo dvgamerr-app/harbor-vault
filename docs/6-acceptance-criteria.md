@@ -148,7 +148,7 @@ Feature: Native V2 cryptographic codec
 
 หลักฐาน codec ข้าม SDK ดู `checks/v2-crypto-20261207/roundtrip-result.json`;
 session/HTTPS/SDK ดู `checks/v2-integration-20261207/source-flow-result.json`;
-organizations/PAM, key rotation, V2-specific 2FA, Signup OS link delivery และ live/native visual audit ยังไม่ครบ
+organizations/PAM, key rotation (สองข้อนี้อยู่นอก scope ตั้งแต่ 2026-12-23), V2-specific 2FA, Signup OS link delivery และ live/native visual audit ยังไม่ครบ
 
 ## AC-native-overlay-navigation
 
@@ -292,9 +292,9 @@ Feature: Passport และ License · MVP: native personal vault · Latest: New
 
 ```gherkin
 Feature: เอกสารส่วนตัวในคลัง
-  Scenario Outline: สร้างและเปิดกลับด้วยฟิลด์ตรงต้นแบบ
-    Given local หรือ personal vault เปิดแล้ว
-    When สร้าง <type> และบันทึก
+  Scenario Outline: แก้ไขและเปิดกลับด้วยฟิลด์ตรงต้นแบบ
+    Given คลัง local มี <type> อยู่แล้ว (เมนูเพิ่มรายการไม่มีชนิดนี้ ดู AC-item-types)
+    When แก้ไข <type> และบันทึก
     Then ฟอร์มมี <fields> ฟิลด์ตามลำดับต้นแบบ
     And <identifiers> เริ่ม masked และใช้ eye แยกช่อง
     And เลขเอกสารยังเป็น string และคงศูนย์นำหน้า
@@ -378,6 +378,17 @@ Feature: Subtitle ใต้ชื่อรายการ
     And การ scroll คลัง 501 รายการและเปิด drawer ยังไม่ทำให้แถวซ้อนกัน
 ```
 
+## AC-item-types
+
+```gherkin
+Feature: ประเภทรายการที่แสดง
+  Scenario: แสดงเฉพาะประเภทเดียวกับ Bitwarden client
+    Given เปิดบัญชี server หรือคลัง local
+    When ดูตัวกรองประเภทหรือเมนูเพิ่มรายการ
+    Then มีเฉพาะ Login, Card, Identity, Secure note และ SSH key
+    And รายการประเภทอื่นที่มีอยู่แล้วยังอยู่ใน All items
+```
+
 ## AC-bank-account
 
 Feature: Bank account · MVP: native personal vault · Latest: New
@@ -387,13 +398,13 @@ Feature: Bank account · MVP: native personal vault · Latest: New
 ```gherkin
 Feature: Bank account ตามต้นแบบ Bitwarden
   Scenario: เพิ่มรายการและเปิดกลับจาก encrypted vault
-    Given คลัง local หรือ personal server เปิดใช้งานแล้ว
-    When สร้าง Bank account และกรอกครบ 10 ช่องตามลำดับต้นแบบ
+    Given คลัง local มี Bank account อยู่แล้ว (เมนูเพิ่มรายการไม่มีชนิดนี้ ดู AC-item-types)
+    When แก้ไข Bank account และกรอกครบ 10 ช่องตามลำดับต้นแบบ
     Then Account type มี empty choice และ Checking/Savings/Certificate of deposit/Line of credit/Investment/brokerage/Money market/Other
     And เลขบัญชี PIN SWIFT code และ IBAN เริ่ม masked และ toggle แยกกัน
     And PIN คงเฉพาะเลข ASCII รวม leading zero
     And Save และเปิดกลับคืนค่าทั้ง 10 ช่องโดยไม่เก็บ plaintext ใน vault file
-    And Bank name เป็น model summary และ Bank accounts filter เลือกชนิดนี้
+    And Bank name เป็น model summary
     And ตารางใช้ประเภทบัญชีและเลขท้ายตาม AC-native-table-subtitles
 
   Scenario: รักษาข้อมูล server และสิทธิ์เดิม
@@ -661,7 +672,7 @@ Feature: saved account ต้องยืนยันแยกตาม server
 
 Feature: SSH key form และรายละเอียด · MVP: GPUI · Latest: New
 
-หลักฐาน: S-ssh-form, S-ssh-view, N-agent, N-gpui; สถานะ: ตรวจ native UI และ OpenSSH tools ในรอบนี้; RSA/ECDSA/encrypted import ยังไม่รองรับ
+หลักฐาน: S-ssh-form, S-ssh-view, N-agent, N-gpui; สถานะ: ตรวจ native UI และ OpenSSH tools ในรอบนี้; RSA/ECDSA/encrypted import เพิ่มภายหลัง 2026-12-23 (ดู ../BDD.md); legacy PEM ไม่รองรับ
 
 ```gherkin
 @FR-native-design-align @FR-ssh-request-authorize @AC-native-ssh-key-fields
@@ -1063,6 +1074,12 @@ Feature: เปิดและเลือกหน้า
 ```
 
 ## AC-auth-environment-change
+
+เกณฑ์ native เพิ่มเติม: Tab เข้าถึง US/EU/Self-hosted และ Enter/Space เรียก
+handler เดียวกับการคลิก; ระหว่าง worker หรือ saved-account mode เปลี่ยนไม่ได้.
+Add account/เลือก server ที่อ่าน sign-in settings ไม่ได้ต้องมี notice และไม่
+เขียนทับไฟล์เสียหรือ pending; การเลือก environment ด้วยตนเองยังใช้งานได้.
+รอบนี้ตรวจ compile เท่านั้น ยังไม่รับรอง physical keyboard หรือ pixels.
 
 Feature: เลือกเซิร์ฟเวอร์ · MVP: ต้นแบบ · Latest: New
 
@@ -3641,11 +3658,11 @@ Feature: Minimize when copying to clipboard
 
 ```gherkin
 @AC-native-session-timeout @FR-native-session-timeout @FR-session-end-safely
-Feature: Numeric session timeout สำหรับ local vault
+Feature: Session timeout
   Scenario: Presets, Custom และ persistence
     Given local vault ไม่มี session settings
     When เปิด Security
-    Then default 5 minutes โดยไม่สร้างไฟล์จากการอ่าน และมี numeric source presets กับ Custom
+    Then default 5 minutes โดยไม่สร้างไฟล์จากการอ่าน และมี numeric source presets, Custom และตัวเลือก idle/sleep/system lock/restart/Never (OS events เฉพาะ Windows)
     When เลือก Custom
     Then เติม Hours/Minutes จากค่าที่ใช้อยู่และไม่บันทึกซ้ำเมื่อค่าไม่เปลี่ยน
     When กรอก 0 ชั่วโมง 7 นาที
@@ -3659,16 +3676,16 @@ Feature: Numeric session timeout สำหรับ local vault
     Then ยังไม่ auto-lock ตาม source focus rule
     When view เปลี่ยนเป็น inactive หลัง idle ครบเวลา
     Then Lock session และปิด Settings พร้อมล้างข้อมูลที่ต้องล้าง
-    And preset Immediately ใช้ idle boundary 0 เฉพาะ inactive view
+    And ค่า 0 (Immediately) จาก settings เก่าใช้ idle boundary 0 เฉพาะ inactive view แต่ไม่เสนอให้เลือกใหม่
   Scenario: Scope และ failure
     Given session settings เสีย/เกินขนาด/มีบัญชีซ้ำ/pending write
     When อ่านหรือบันทึก
     Then ใช้ default พร้อมแจ้งเตือนเมื่ออ่านไม่ได้ หรือคงค่าเดิมเมื่อ save fail โดยไม่ overwrite
     And ไม่เปลี่ยน vault/clipboard/startup preference bytes จากการตั้ง timeout
     Given เปิด server account
-    Then แสดง 5 minutes และปิด controls จนรองรับ organization policy
+    Then ใช้ค่าของบัญชีนั้นเอง โดยมี action Lock หรือ Log out และ organization maximum-timeout policy จำกัดตัวเลือก
     And ไม่ใช้ session setting ของ local vault กับ server
-    And Never/OS-event modes/Logout action ยังไม่แสดงเป็น control ที่ใช้ได้
+    And การเลือก Never หรือ Log out ต้องยืนยันก่อนบันทึก
     And select/custom fields/Close เข้าถึงได้บน monitor 2 ที่ขนาดปกติและขั้นต่ำ
 ```
 
@@ -4174,7 +4191,7 @@ Feature: ยืนยันด้วย Yubico OTP security key
 ```
 
 ขอบเขต: HTTPS fake และ native key dispatch/mask configuration; hardware YubiKey/OS input/NFC,
-pixels/a11y, Duo/WebAuthn, recovery/SSO ยังไม่รับรอง; Windows remember ดู AC-native-remember-device.
+pixels/a11y, recovery/SSO ยังไม่รับรอง; WebAuthn เพิ่มภายหลัง (ตรวจด้วย software key เท่านั้น), Duo ไม่รองรับ; Windows remember ดู AC-native-remember-device.
 
 ## AC-native-remember-device
 
@@ -4437,7 +4454,7 @@ Feature: อ่าน organization keys โดยไม่ปะปนบัญ�
     Then Delete/Restore ใช้ permissions.delete/restore แยกจาก edit ทั้ง single และ batch โดยค่าที่ขาดห้ามใช้ personal fallback
     And partialData หรือ key ที่ไม่พร้อมต้องไม่ให้สิทธิ์ action หรือ TOTP
     And organizationUseTotp ให้สิทธิ์ TOTP โดยไม่ต้อง personal premium แต่ยังต้องผ่าน viewPassword/reprompt
-    And premiumPersonally หรือ premiumFromOrganization รวมเป็น effective premium โดย flags ใหม่ที่มีอยู่ override legacy premium
+    And premium (ชื่อบน API; ใช้ premiumPersonally แทนเมื่อ server ส่งมา) หรือ premiumFromOrganization รวมเป็น effective premium
     And full org Archive/Unarchive และ My folder ใช้ user-field endpoints โดยคง ciphertext/owner/collections แม้ edit/viewPassword=false
     And ownership transfer/collection assignment ผ่าน integration แยกแล้ว; legacy keyless file migration และ PAM-restricted rows ยังไม่ครบ
   Scenario: Org Sync และ vault scopes
@@ -5565,4 +5582,17 @@ Feature: ไม่มีการแชร์รายการรหัสผ�
     When ขอ Copy link หรือ Edit หรือ Remove authentication
     Then ปฏิเสธก่อนส่งคำขอเครือข่าย
     And UI ไม่แสดงเนื้อหารายการและให้ลบ Item Send เดิมได้เท่านั้น
+```
+
+## AC-note-markdown
+
+```gherkin
+Feature: Secure note แบบ Markdown
+  Scenario: อ่านและแก้ไขเต็ม panel
+    Given เปิด Secure note
+    When ดูรายละเอียดหรือกด Edit
+    Then แผงครอบพื้นที่รายการทั้งหมด และเนื้อหายาวเลื่อนได้ในช่อง note
+    And หน้ารายละเอียดแสดง Markdown ส่วนหน้า Edit และปุ่ม Copy ใช้ข้อความต้นฉบับ
+    And ลิงก์ที่ไม่ใช่ http, https หรือ mailto, รูปจากอินเทอร์เน็ต และ HTML แสดงเป็นข้อความ
+    And note ที่ใหญ่กว่า 32 KiB แสดงเป็นข้อความธรรมดา
 ```

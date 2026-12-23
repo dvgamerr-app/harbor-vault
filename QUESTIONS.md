@@ -5,9 +5,8 @@
 ## 1. เซิร์ฟเวอร์และบัญชี
 
 - ต้องการใช้กับ Vaultwarden server ใด (URL และเวอร์ชันถ้าทราบ)?
-- ต้องรองรับ Bitwarden cloud ด้วยไหม?
 - วิธีเข้าบัญชีที่ใช้จริงคือรหัสผ่าน + TOTP, SSO, อนุมัติจากอุปกรณ์อื่น หรืออะไร?
-- มีเซิร์ฟเวอร์ทดสอบกับบัญชีทิ้งได้หรือไม่? ส่งข้อมูลลับผ่านช่องทางปลอดภัยแยกจากไฟล์นี้
+- มีบัญชีทดสอบ Bitwarden cloud และ SSO หรือไม่? ส่งข้อมูลลับผ่านช่องทางปลอดภัยแยกจากไฟล์นี้ (Vaultwarden ตรวจด้วย server local แบบใช้แล้วทิ้งแล้ว)
 
 คำตอบ: ผู้ใช้ยืนยันว่าต้องเชื่อมต่อ server เดิมและ self-hosted ได้ โดยใช้ Rust native; เพิ่มตัวเลือก Bitwarden US/EU และ Vaultwarden HTTPS แล้ว ยังไม่มี URL หรือบัญชีทดสอบจริง
 
@@ -23,51 +22,43 @@
 - มีบัญชี Apple Developer และทีมที่จะลงนาม Credential Provider extension หรือไม่?
 - Windows ต้องการติดตั้งเป็น MSIX/Appx ผ่านทางใด และมีใบรับรองลงนามหรือไม่?
 - Windows และ macOS เวอร์ชันต่ำสุดที่ใช้งานจริงคืออะไร?
+- installer แบบ NSIS ต่อผู้ใช้ใช้ได้หรือต้องการแบบอื่น และต้องการ updater แบบใด และอนุญาตให้ลงทะเบียน `bitwarden://` หรือไม่? (Duo ต้องใช้)
 
 คำตอบ:
 
 ## 4. SSH agent
 
 - ใช้ Windows OpenSSH, Git Bash, WSL, macOS Terminal หรือเครื่องมือใดบ้าง?
-- กุญแจที่มีอยู่เป็น Ed25519, RSA หรือ ECDSA?
 - ใช้ ssh -A / agent forwarding และ Git commit signing หรือไม่?
 - ต้องการอนุมัติทุกครั้ง หรือจำการอนุมัติไว้จนล็อกคลัง?
 
 คำตอบ:
 
-## 5. การย้ายข้อมูลและแพลตฟอร์มทดสอบ
+## 5. แพลตฟอร์มทดสอบ
 
-- มีข้อมูลเดิมในเซิร์ฟเวอร์ที่จะ sync โดยตรง หรือจำเป็นต้อง import ไฟล์ด้วย?
 - มี Mac สำหรับทดสอบ extension และเว็บไซต์จริงหรือไม่?
-- ต้องการหน้าตาใกล้ต้นทาง หรือยอมรับหน้าตาใหม่แบบ native นี้?
 
 คำตอบ:
 
-# สถานะปัจจุบัน
+# สถานะปัจจุบัน (2026-12-23)
 
-นี่เป็นการเริ่มสร้างตามคำขอ “อะไรทำได้ก็ทำไปก่อน” ยังไม่ใช่แอปที่เทียบเท่า desktop ต้นทางทั้งหมด
+ยังไม่ใช่แอปที่เทียบเท่า desktop ต้นทางทั้งหมด รายละเอียดและข้อจำกัดการตรวจอยู่ใน
+[VERIFICATION.md](VERIFICATION.md#desktop-parity-follow-up--2026-12-23)
+และ [ความสามารถและช่องว่าง](docs/3-functional-requirements.md)
 
 ทำแล้ว:
-- หน้าต่าง Rust/egui ที่ build เป็น executable ได้
-- คลังข้อมูล local เข้ารหัส AES-256-GCM ใช้ PBKDF2-HMAC-SHA256 600,000 รอบ
-- เพิ่ม/แก้ไขข้อมูล login, note, card, identity และ SSH key; ค้นหา favorite ย้ายถังขยะ/คืนค่า
-- เก็บ card และ identity เป็นชื่อกับข้อมูลลับ/โน้ต ยังไม่ใช่ structured fields ครบแบบต้นทาง
-- สร้างรหัสผ่าน สร้าง/นำเข้า Ed25519 OpenSSH key แบบไม่เข้ารหัส
-- SSH agent มี Windows named pipe และ Unix socket ขออนุมัติทีละครั้งก่อนเซ็น
-- ล็อกคลังแล้วเอากุญแจออกจาก agent; ตรวจซ้ำหลังอนุมัติ ป้องกันการเซ็นหลังล็อก
-- ตรวจ session binding ของ host แบบ Ed25519/RSA-SHA2/ECDSA P-256/P-384; ปฏิเสธ forwarding และ host certificate
-- Rust passkey core: ES256, COSE public key, attestation none, ตรวจ RP/exclusion, assertion DER และ counter ตามต้นทาง; เรียกตรวจได้ใน self-check เท่านั้น
+- native GPUI (egui เป็น reference), คลัง local เข้ารหัส และบัญชี Bitwarden/Vaultwarden หลายบัญชี
+- organizations/collections, attachments, TOTP, Send, import/export, SSH agent (Ed25519/RSA/ECDSA)
+- password/SSO/device login, two-step รวม WebAuthn, session timeout, PIN/Windows Hello unlock, push
 
 ยังต้องทำ:
 - **Passkey ของเว็บไซต์บน Windows/macOS ยังใช้ไม่ได้**: ยังไม่มี Windows COM authenticator adapter/แพ็กเกจลงทะเบียน และ macOS signed extension/IPC
-- ไม่มี OS user verification/Windows Hello/Touch ID; core ไม่อ้างว่าผ่าน UV และไม่อ้างว่า sync แล้ว
-- ตรวจความเข้ากันได้กับบัญชี Bitwarden/Vaultwarden จริง (เพิ่ม password/TOTP login, PBKDF2/Argon2id, token refresh, personal vault sync และ login/note/Ed25519 editing แล้ว)
-- SSH user key แบบ RSA/ECDSA, encrypted private-key import, forwarding, peer-process identity และการจำอนุมัติ
-- SSO/2FA นอกเหนือ TOTP, บัญชีหลายบัญชี, organizations/collections, shared folders, attachment, TOTP, Send, import/export, tray, global shortcuts, updater และ installers
-- clipboard timeout, OS screen-lock/suspend integration, OS secure memory และ security review
-- ทดสอบ macOS จริงและเทียบ runtime ต้นทาง; target ที่ให้มาเป็น installer source ไม่มี original executable ให้รัน
+- passkey core ยังไม่มี OS user verification และไม่อ้างว่า sync แล้ว
+- Duo, legacy PEM SSH key, SSH agent forwarding, peer-process identity และการจำอนุมัติ SSH
+- updater และการลงนาม; มี installer แบบไม่ลงนามแล้ว ([installer/build.ps1](installer/build.ps1)) (tray บน Windows มีแล้ว; autotype และ global shortcut ของมันอยู่หลัง flag ที่ต้นแบบปิดไว้ จึงเลื่อน)
+- OS secure memory และ security review
+- ตรวจกับ Bitwarden cloud, SSO จริง และ official clients; ทดสอบ macOS จริงและเทียบ runtime ต้นทาง
 
 ยังไม่ควรย้ายข้อมูลจริงทั้งหมดเข้ารุ่นนี้ เก็บสำรองข้อมูลเดิมไว้ก่อน
 
-
-Windows transport verification: named-pipe client connection returned Access is denied (os error 5) in this environment. Actual Windows OpenSSH compatibility remains unverified. See VERIFICATION.md; the OS diagnostic is retained as --self-test --self-test-pipe.
+Windows OpenSSH: บันทึกรอบแรกพบ named-pipe Access is denied (os error 5); รอบหลังบันทึกว่า local list/sign/verify ผ่าน (ดู docs/3 และ VERIFICATION.md)

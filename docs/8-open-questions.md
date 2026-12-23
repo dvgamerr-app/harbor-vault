@@ -26,8 +26,8 @@ Feature: การรับรองต้นแบบ · MVP: parity · Latest:
 | หัวข้อ | รายละเอียด |
 |---|---|
 | สถานะ | Open |
-| ขาด | บัญชีทดสอบ nonprod และกรณี 2FA |
-| ผลต่อการรับงาน | ยังไม่มีผลจริงของ login, refresh, sync และ CRUD |
+| ขาด | บัญชีทดสอบ Bitwarden cloud และ SSO |
+| ผลต่อการรับงาน | login/sync/CRUD ผ่าน Vaultwarden 1.38.0 local แบบใช้แล้วทิ้ง (2026-12-23); ยังไม่มีผลจาก Bitwarden cloud และ SSO จริง |
 | Block | FR-auth-password-login, FR-auth-challenge-complete, FR-vault-sync-refresh |
 | ตอบขั้นต่ำ | ช่องทางจัดเตรียมบัญชีทดสอบและข้อมูล disposable โดยไม่ส่ง secret ในเอกสาร |
 | Owner | ผู้ดูแลบัญชี |
@@ -48,6 +48,21 @@ Feature: การรับรองต้นแบบ · MVP: parity · Latest:
 | Owner | ผู้ดูแลเครื่อง |
 | ต้องการภายใน | ก่อนรับรอง SSH/passkey |
 | เปิดเมื่อ | 2026-12-05 |
+
+### OQ-owner-release-inputs
+
+Feature: การส่งมอบ · MVP: parity · Latest: New
+
+| หัวข้อ | รายละเอียด |
+|---|---|
+| สถานะ | Open |
+| ขาด | updater, signing certificate, ชื่อแอป, การลงทะเบียน `bitwarden://`, website passkey provider, การทดสอบ macOS |
+| ผลต่อการรับงาน | มี NSIS installer แบบไม่ลงนาม; ยังส่งมอบ package ที่ลงนามไม่ได้ และ Duo ใช้ไม่ได้ |
+| Block | DEP-platform-packaging, FR-passkey-ceremony-complete |
+| ตอบขั้นต่ำ | การตัดสินใจและสิทธิ์/ใบรับรองของแต่ละข้อ |
+| Owner | เจ้าของโครงการ |
+| ต้องการภายใน | ก่อน release |
+| เปิดเมื่อ | 2026-12-23 |
 
 ## Resolved
 
