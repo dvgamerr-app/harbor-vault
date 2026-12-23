@@ -87,6 +87,13 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globali
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# GPUI lays out every frame on the CPU; unoptimized builds drop to about 26 fps.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
 [patch.crates-io]
 proc-macro-error2 = { path = "vendor/proc-macro-error2-2.0.1" }
 zxcvbn = { path = "vendor/zxcvbn-3.1.1" }
