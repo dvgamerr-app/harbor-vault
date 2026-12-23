@@ -3,7 +3,6 @@ use super::{
     AuthRoute, CancelSso, INK, JobKind, LINE, MUTED, VaultUi, action, field, input, primary_action,
 };
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
-use gpui_component::scroll::ScrollableElement;
 use gpui_component::{
     Disableable, StyledExt, WindowExt, button::ButtonVariants, checkbox::Checkbox,
     dialog::DialogButtonProps,
@@ -55,7 +54,7 @@ impl VaultUi {
                     )
                     .child(account.email.clone())
                     .child("Connect to your organization to unlock. Network access is required.")
-                    .child(self.quick_unlock_controls(cx))
+                    .children(self.quick_unlock_controls(cx))
                     .child(
                         primary_action("reconnect-key-connector", "Unlock")
                             .disabled(busy)
@@ -436,11 +435,9 @@ impl VaultUi {
         let mut card = div()
             .id("sso-login-card")
             .w(px(496.))
-            .max_h_full()
-            .relative()
+            .min_h_0()
             .track_scroll(&self.auth_scroll)
             .overflow_y_scroll()
-            .vertical_scrollbar(&self.auth_scroll)
             .p(px(design::SPACE_8))
             .bg(rgb(0xffffff))
             .border_1()
@@ -904,7 +901,7 @@ impl VaultUi {
                 this.cancel_sso_ui(window, cx);
                 cx.stop_propagation();
             }))
-            .child(card)
+            .child(self.auth_card(card))
             .into_any_element()
     }
     fn check_sso_device(&mut self, cx: &mut Context<Self>) {

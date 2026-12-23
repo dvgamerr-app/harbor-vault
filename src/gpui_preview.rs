@@ -14,7 +14,7 @@ use gpui_component::{
     menu::ContextMenuExt,
     popover::Popover,
     radio::Radio,
-    scroll::{ScrollableElement, Scrollbar, ScrollbarShow},
+    scroll::{Scrollbar, ScrollbarShow},
     select::{SearchableVec, Select, SelectItem, SelectState},
     tab::{Tab, TabBar},
 };
@@ -1201,6 +1201,7 @@ struct VaultUi {
     folder_reveal_focus: Option<usize>,
     folders_open: bool,
     account_menu_open: bool,
+    auth_options_open: bool,
     expanded_folder_options: std::collections::HashSet<String>,
     folder_option_search: Entity<InputState>,
     folder_keyboard: Entity<FolderKeyboard>,
@@ -2503,6 +2504,7 @@ impl VaultUi {
             folder_reveal_focus: None,
             folders_open: false,
             account_menu_open: false,
+            auth_options_open: false,
             expanded_folder_options: Default::default(),
             folder_option_search,
             folder_keyboard,
@@ -3103,9 +3105,7 @@ impl VaultUi {
             )
         });
         self.error.clear();
-        self.status =
-            "Enter this saved account's master password. Unlock does not connect to the server."
-                .into();
+        self.status.clear();
         let address = account.address.clone();
         let email = account.email.clone();
         let control = std::sync::Arc::new(harbor_vault::login_challenge::LoginControl::default());
@@ -5661,7 +5661,7 @@ impl VaultUi {
         div().size_full().bg(rgb(design::BACKGROUND)).flex().items_center().justify_center()
             .key_context("HarborPasswordHint")
             .on_action(cx.listener(|this,_:&CancelPasswordHint,window,cx|{this.cancel_password_hint(window,cx);cx.stop_propagation();}))
-            .child(div().id("password-hint").w(px(496.)).max_h_full().relative().track_scroll(&self.auth_scroll).overflow_y_scroll().vertical_scrollbar(&self.auth_scroll).p(px(design::SPACE_8)).bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS)).flex().flex_col().gap(px(design::SPACE_4))
+            .child(self.auth_card(div().id("password-hint").w(px(496.)).min_h_0().track_scroll(&self.auth_scroll).overflow_y_scroll().p(px(design::SPACE_8)).bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS)).flex().flex_col().gap(px(design::SPACE_4))
                 .child(div().text_size(px(design::FONT_TITLE)).font_weight(gpui::FontWeight::SEMIBOLD).child("Harbor Vault"))
                 .child(div().text_size(px(design::FONT_SUBHEADING)).font_weight(gpui::FontWeight::SEMIBOLD).child("Request password hint"))
                 .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Enter your account email address and your password hint will be sent to you"))
@@ -5669,7 +5669,7 @@ impl VaultUi {
                 .child(field("Account email",&self.email,busy))
                 .child(primary_action("request-password-hint",if busy{"Working…"}else{"Request hint"}).disabled(busy).on_click(cx.listener(|this,_,window,cx|this.request_password_hint(window,cx))))
                 .child(action("cancel-password-hint","Cancel").on_click(cx.listener(|this,_,window,cx|this.cancel_password_hint(window,cx))))
-                .child(self.messages()))
+                .child(self.messages())))
     }
 
     fn login_verification(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -5707,49 +5707,48 @@ impl VaultUi {
                 cx.stop_propagation();
             }))
             .child(
-                div()
-                    .id("login-verification")
-                    .w(px(496.))
-                    .max_h_full()
-                    .relative()
-                    .track_scroll(&self.auth_scroll)
-                    .overflow_y_scroll()
-                    .vertical_scrollbar(&self.auth_scroll)
-                    .p(px(design::SPACE_8))
-                    .bg(rgb(0xffffff))
-                    .border_1()
-                    .border_color(rgb(LINE))
-                    .rounded(px(design::PANEL_RADIUS))
-                    .flex()
-                    .flex_col()
-                    .gap(px(design::SPACE_4))
-                    .child(
-                        div()
-                            .text_size(px(design::FONT_TITLE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Harbor Vault"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(design::FONT_SUBHEADING))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(if device {
-                                "Verify your device"
-                            } else {
-                                "Two-step login"
-                            }),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(design::FONT_BODY))
-                            .text_color(rgb(MUTED))
-                            .child(description),
-                    )
-                    .when(!webauthn, |el| {
-                        el.child(field("Verification code", &self.otp, busy))
-                    })
-                    .when(!device, |el| {
-                        el.child(
+                self.auth_card(
+                    div()
+                        .id("login-verification")
+                        .w(px(496.))
+                        .min_h_0()
+                        .track_scroll(&self.auth_scroll)
+                        .overflow_y_scroll()
+                        .p(px(design::SPACE_8))
+                        .bg(rgb(0xffffff))
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .rounded(px(design::PANEL_RADIUS))
+                        .flex()
+                        .flex_col()
+                        .gap(px(design::SPACE_4))
+                        .child(
+                            div()
+                                .text_size(px(design::FONT_TITLE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child("Harbor Vault"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(design::FONT_SUBHEADING))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .child(if device {
+                                    "Verify your device"
+                                } else {
+                                    "Two-step login"
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(design::FONT_BODY))
+                                .text_color(rgb(MUTED))
+                                .child(description),
+                        )
+                        .when(!webauthn, |el| {
+                            el.child(field("Verification code", &self.otp, busy))
+                        })
+                        .when(!device, |el| {
+                            el.child(
                             Checkbox::new("remember-login-device")
                                 .min_h(px(32.))
                                 .items_center()
@@ -5765,56 +5764,65 @@ impl VaultUi {
                                     }
                                 })),
                         )
-                    })
-                    .when(!device && !cfg!(target_os = "windows"), |el| {
-                        el.child(
-                            div()
-                                .text_size(px(design::FONT_BODY))
-                                .text_color(rgb(MUTED))
-                                .child("Remembering this device is unavailable on this platform."),
+                        })
+                        .when(!device && !cfg!(target_os = "windows"), |el| {
+                            el.child(
+                                div()
+                                    .text_size(px(design::FONT_BODY))
+                                    .text_color(rgb(MUTED))
+                                    .child(
+                                        "Remembering this device is unavailable on this platform.",
+                                    ),
+                            )
+                        })
+                        .when(device || email, |el| {
+                            el.child(
+                                action("resend-login-code", "Resend code")
+                                    .disabled(busy)
+                                    .on_click(
+                                        cx.listener(|this, _, _, cx| this.resend_login_code(cx)),
+                                    ),
+                            )
+                        })
+                        .child(
+                            primary_action(
+                                "complete-login",
+                                if busy {
+                                    "Working…"
+                                } else {
+                                    "Continue logging in"
+                                },
+                            )
+                            .disabled(busy || (!webauthn && self.otp.read(cx).value().is_empty()))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.submit_login_code(window, cx)
+                                }),
+                            ),
                         )
-                    })
-                    .when(device || email, |el| {
-                        el.child(
-                            action("resend-login-code", "Resend code")
-                                .disabled(busy)
-                                .on_click(cx.listener(|this, _, _, cx| this.resend_login_code(cx))),
-                        )
-                    })
-                    .child(
-                        primary_action(
-                            "complete-login",
-                            if busy {
-                                "Working…"
-                            } else {
-                                "Continue logging in"
-                            },
-                        )
-                        .disabled(busy || (!webauthn && self.otp.read(cx).value().is_empty()))
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.submit_login_code(window, cx)),
-                        ),
-                    )
-                    .when(!device && self.login_methods.len() > 1, |el| {
-                        el.child(
-                            action("select-login-method", "Select another method")
-                                .disabled(busy)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.show_login_methods(window, cx)
-                                })),
-                        )
-                    })
-                    .when(!device, |el| {
-                        el.child(
-                            action("recover-two-factor", "Use your recovery code")
-                                .disabled(busy)
-                                .on_click(cx.listener(|this, _, _, cx| this.open_recovery(cx))),
-                        )
-                    })
-                    .child(action("cancel-login", "Back").on_click(
-                        cx.listener(|this, _, window, cx| this.cancel_pending_login(window, cx)),
-                    ))
-                    .child(self.messages()),
+                        .when(!device && self.login_methods.len() > 1, |el| {
+                            el.child(
+                                action("select-login-method", "Select another method")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.show_login_methods(window, cx)
+                                    })),
+                            )
+                        })
+                        .when(!device, |el| {
+                            el.child(
+                                action("recover-two-factor", "Use your recovery code")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, _, cx| this.open_recovery(cx))),
+                            )
+                        })
+                        .child(action("cancel-login", "Back").on_click(
+                            cx.listener(|this, _, window, cx| {
+                                this.cancel_pending_login(window, cx)
+                            }),
+                        ))
+                        .child(self.messages()),
+                ),
             )
     }
 
@@ -5881,6 +5889,23 @@ impl VaultUi {
                     })),
             )
         });
+    }
+
+    /// A card as tall as its content that scrolls only when the window is shorter. The scrollbar
+    /// stays outside: inside the scrolled content it adds the card's padding to the height.
+    fn auth_card(&self, card: impl IntoElement) -> impl IntoElement {
+        div()
+            .relative()
+            .max_h_full()
+            .flex()
+            .flex_col()
+            .child(card)
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .child(Scrollbar::vertical(&self.auth_scroll)),
+            )
     }
 
     fn vault_mode_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -5964,45 +5989,60 @@ impl VaultUi {
         }
         let busy = self.job.is_some();
         let ready = !self.server_mode || self.server_ready();
+        // A remembered vault needs only its password; everything else is behind the account menu.
+        let known = if self.server_mode {
+            self.saved_mode
+        } else {
+            self.local_exists
+        };
+        let agent_on = self.agent.lock().expect("Agent state poisoned").enabled;
+        let options = (self.server_mode && ready) || agent_on;
+        let accounts = !self.saved_accounts.is_empty()
+            || !self.account_sessions.inactive_unlocked().is_empty()
+            || self.local_exists;
         div().size_full().bg(rgb(design::BACKGROUND)).flex().items_center().justify_center()
-            .child(div().id("sign-in").w(px(496.)).min_h(px(540.)).max_h_full().relative().track_scroll(&self.auth_scroll).overflow_y_scroll().vertical_scrollbar(&self.auth_scroll).p(px(design::SPACE_8)).bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS))
-                .flex().flex_col().gap(px(design::SPACE_4))
+            .child(self.auth_card(div().id("sign-in").w(px(496.)).min_h_0().track_scroll(&self.auth_scroll).overflow_y_scroll().p(px(design::SPACE_8)).bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS))
+                .flex().flex_col().gap(px(design::SPACE_3))
                 .child(div().flex().flex_col().gap(px(design::SPACE_1))
-                    .child(div().text_size(px(design::FONT_TITLE)).font_weight(gpui::FontWeight::SEMIBOLD).child("Harbor Vault"))
-                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(if self.server_mode && self.saved_mode { "Unlock your saved account" }
+                    .child(div().flex().items_center().justify_between()
+                        .child(div().text_size(px(design::FONT_TITLE)).font_weight(gpui::FontWeight::SEMIBOLD).child("Harbor Vault"))
+                        .when(!known && accounts, |el| el.child(self.account_switcher(false, cx))))
+                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(if self.server_mode && self.saved_mode { "Unlock your saved account. Works offline." }
                         else if self.server_mode { "Sign in to your server account" }
                         else if self.local_exists { "Unlock your local vault" } else { "Create a local vault on this device" })))
-                .child(self.vault_mode_controls(cx))
-                .when(!self.saved_accounts.is_empty()||!self.account_sessions.inactive_unlocked().is_empty()||self.local_exists,|el|el.child(self.account_switcher(false,cx)))
+                .when(!known, |el| el.child(self.vault_mode_controls(cx)))
+                .when(known && accounts,|el|el.child(self.account_switcher(false,cx)))
                 .children(self.account_errors.iter().map(|error|div().text_size(px(design::FONT_BODY)).text_color(rgb(0xa13333)).child(error.clone())))
                 .when(self.server_mode && !self.saved_mode, |el| el.child(self.server_environment_controls(cx)))
                 .when(self.server_mode && !ready, |el| el.child(primary_action("connect-server", if busy { "Connecting…" } else { "Connect" }).disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.connect_server(window, cx)))))
-                .when(self.server_mode && ready, |el| el.child(field("Email", &self.email, busy||self.saved_mode)))
+                .when(self.server_mode && ready && !known, |el| el.child(field("Email", &self.email, busy)))
                 .when(ready, |el| el.child(self.auth_password_field(false, cx)))
                 .when(!self.server_mode && !self.local_exists, |el| el.child(self.auth_password_field(true, cx)))
-                .when(ready, |el| el.child(primary_action("unlock", if busy { "Working…" } else if self.server_mode { "Sign in" }
-                    else if self.local_exists { "Unlock" } else { "Create vault" }).disabled(busy).on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx)))))
-                .when(self.server_mode && ready, |el| el.child(self.quick_unlock_controls(cx)))
+                .when(ready, |el| el.child(primary_action("unlock", if busy { "Working…" } else if known { "Unlock" }
+                    else if self.server_mode { "Sign in" } else { "Create vault" }).disabled(busy).on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx)))))
+                .when(self.server_mode && ready, |el| el.children(self.quick_unlock_controls(cx)))
                 .when(busy, |el| el.child(div().flex().justify_center().child(text_link("cancel-job", "Cancel")
                     .on_click(cx.listener(|this, _, window, cx| this.lock(window, cx))))))
-                .when(self.server_mode && ready && !busy, |el| el.child(div().flex().flex_wrap().justify_center().gap(px(design::SPACE_4))
-                    .when(self.saved_mode, |el| el.child(text_link("online-account", "Sign in online instead").on_click(cx.listener(|this,_,window,cx| {
+                .when(options && !busy, |el| el.child(div().flex().justify_center().child(
+                    text_link("auth-options", if self.auth_options_open { "Fewer options" } else { "More options" })
+                        .on_click(cx.listener(|this, _, _, cx| { this.auth_options_open = !this.auth_options_open; cx.notify(); })))))
+                .when(options && !busy && self.auth_options_open, |el| el.child(div().flex().flex_wrap().justify_center().gap_x(px(design::SPACE_4))
+                    .when(self.server_mode && self.saved_mode, |el| el.child(text_link("online-account", "Sign in online instead").on_click(cx.listener(|this,_,window,cx| {
                         if this.job.is_none(){this.restore_pending=false;this.saved_mode=false;this.clear_passwords(window,cx);this.error.clear();this.status.clear();}
                         cx.notify();
                     }))))
-                    .when(!self.saved_mode, |el| el
+                    .when(self.server_mode && ready && !self.saved_mode, |el| el
                         .child(text_link("password-hint", "Forgot password?").on_click(cx.listener(|this,_,window,cx|this.show_password_hint(window,cx))))
                         .child(text_link("sso-login", "Single sign-on").on_click(cx.listener(|this,_,window,cx|this.start_sso_ui(window,cx)))))
-                    .when(self.device_login_available(cx), |el| el.child(text_link("device-login", "Log in with device").on_click(cx.listener(|this,_,window,cx|this.start_device_login_ui(window,cx)))))))
-                .when(self.server_mode && ready && !busy && !self.saved_mode, |el| el.child(div().flex().justify_center().gap(px(design::SPACE_1)).text_size(px(design::FONT_BODY))
+                    .when(self.device_login_available(cx), |el| el.child(text_link("device-login", "Log in with device").on_click(cx.listener(|this,_,window,cx|this.start_device_login_ui(window,cx)))))
+                    .when(agent_on, |el| el.child(text_link("disable-locked-ssh", "Turn off SSH agent").on_click(cx.listener(|this,_,_,cx|this.set_agent_enabled(false,cx)))))))
+                .when(self.server_mode && ready && !busy && !self.saved_mode, |el| el.child(div().flex().items_center().justify_center().gap(px(design::SPACE_1)).text_size(px(design::FONT_BODY))
                     .child(div().text_color(rgb(MUTED)).child("No account?"))
                     .child(text_link("create-account", "Create account").on_click(cx.listener(|this,_,window,cx|this.show_signup(window,cx))))))
                 .when(!self.server_mode && !self.local_exists, |el| el.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED))
                     .child("The master password cannot be recovered. Keep a backup of harbor.vault.")))
-                .child(self.messages())
-                .when(self.agent.lock().expect("Agent state poisoned").enabled,|el|el.child(
-                    action("disable-locked-ssh","Disable SSH agent").on_click(cx.listener(|this,_,_,cx|this.set_agent_enabled(false,cx)))))).into_any_element()
+                .child(self.messages()))).into_any_element()
     }
 
     fn auth_password_field(&self, confirmation: bool, cx: &mut Context<Self>) -> impl IntoElement {

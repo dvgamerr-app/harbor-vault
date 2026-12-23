@@ -1,7 +1,6 @@
 //! Native known-device gate and fingerprint waiting view; approval IO runs in a worker.
 use super::{AuthRoute, CancelLogin, INK, JobKind, LINE, MUTED, VaultUi, action};
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
-use gpui_component::scroll::ScrollableElement;
 use gpui_component::{Disableable, button::ButtonVariants};
 use harbor_vault::{design, login_challenge::LoginControl, server};
 use std::sync::{
@@ -211,11 +210,9 @@ impl VaultUi {
                 this.cancel_pending_login(window, cx)
             }))
             .w(px(496.))
-            .max_h_full()
-            .relative()
+            .min_h_0()
             .track_scroll(&self.auth_scroll)
             .overflow_y_scroll()
-            .vertical_scrollbar(&self.auth_scroll)
             .p(px(design::SPACE_8))
             .bg(rgb(0xffffff))
             .border_1()
@@ -302,7 +299,7 @@ impl VaultUi {
             .flex()
             .items_center()
             .justify_center()
-            .child(card)
+            .child(self.auth_card(card))
             .into_any_element()
     }
 }

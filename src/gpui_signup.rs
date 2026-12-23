@@ -4,7 +4,6 @@ use super::{
     primary_action,
 };
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
-use gpui_component::scroll::ScrollableElement;
 use gpui_component::{
     Disableable, WindowExt, button::ButtonVariants, checkbox::Checkbox, dialog::DialogButtonProps,
 };
@@ -332,11 +331,9 @@ impl VaultUi {
         let mut card = div()
             .id("signup")
             .w(px(496.))
-            .max_h_full()
-            .relative()
+            .min_h_0()
             .track_scroll(&self.auth_scroll)
             .overflow_y_scroll()
-            .vertical_scrollbar(&self.auth_scroll)
             .p(px(design::SPACE_8))
             .bg(rgb(0xffffff))
             .border_1()
@@ -507,7 +504,7 @@ impl VaultUi {
             .flex()
             .items_center()
             .justify_center()
-            .child(card)
+            .child(self.auth_card(card))
             .into_any_element()
     }
 }

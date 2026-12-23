@@ -217,10 +217,10 @@ impl VaultUi {
     }
 
     /// Lock screen controls; the master password field stays beside them.
-    pub(super) fn quick_unlock_controls(&self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn quick_unlock_controls(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
         let view = div().flex().flex_col().gap(px(design::SPACE_2));
         if self.quick.account.is_none() || self.quick.account != self.quick_unlock_target(cx) {
-            return view;
+            return None;
         }
         let busy = self.job.is_some();
         let hello = self.quick.hello_available == Some(true);
@@ -233,43 +233,45 @@ impl VaultUi {
                 ))
             })
         };
-        view.when(
-            matches!(self.quick.pin, Ok(UnlockStatus::Available(_))),
-            |view| {
-                view.child(field("PIN", &self.quick.unlock_pin, busy))
-                    .child(
-                        action("unlock-pin", "Unlock with PIN")
+        Some(
+            view.when(
+                matches!(self.quick.pin, Ok(UnlockStatus::Available(_))),
+                |view| {
+                    view.child(field("PIN", &self.quick.unlock_pin, busy))
+                        .child(
+                            action("unlock-pin", "Unlock with PIN")
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.unlock_with_pin(window, cx)
+                                })),
+                        )
+                },
+            )
+            .when(
+                hello && matches!(self.quick.hello, Ok(UnlockStatus::Available(_))),
+                |view| {
+                    view.child(
+                        action("unlock-hello", "Unlock with Windows Hello")
                             .disabled(busy)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.unlock_with_pin(window, cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.unlock_with_hello(window, cx)
+                            })),
                     )
-            },
+                },
+            )
+            .when(needs_master(&self.quick.pin), |view| {
+                view.child(note(
+                    "Enter your master password once to use your PIN again after the restart.",
+                ))
+            })
+            .when(hello && needs_master(&self.quick.hello), |view| {
+                view.child(note(
+                    "Enter your master password once to use Windows Hello again after the restart.",
+                ))
+            })
+            .children(unreadable("PIN", &self.quick.pin))
+            .children(unreadable("Windows Hello", &self.quick.hello)),
         )
-        .when(
-            hello && matches!(self.quick.hello, Ok(UnlockStatus::Available(_))),
-            |view| {
-                view.child(
-                    action("unlock-hello", "Unlock with Windows Hello")
-                        .disabled(busy)
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.unlock_with_hello(window, cx)),
-                        ),
-                )
-            },
-        )
-        .when(needs_master(&self.quick.pin), |view| {
-            view.child(note(
-                "Enter your master password once to use your PIN again after the restart.",
-            ))
-        })
-        .when(hello && needs_master(&self.quick.hello), |view| {
-            view.child(note(
-                "Enter your master password once to use Windows Hello again after the restart.",
-            ))
-        })
-        .children(unreadable("PIN", &self.quick.pin))
-        .children(unreadable("Windows Hello", &self.quick.hello))
     }
 
     fn enable_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {

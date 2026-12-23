@@ -314,7 +314,27 @@ impl VaultUi {
 
     pub(super) fn account_switcher(&self, dark: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
-        let (title, host) = self.current_account_label(cx);
+        let (title, host) = if dark {
+            self.current_account_label(cx)
+        } else if self.server_mode {
+            (
+                self.email.read(cx).value().to_string(),
+                if self.server_choice == "Self-hosted" {
+                    self.address.read(cx).value().to_string()
+                } else {
+                    self.server_choice.to_owned()
+                },
+            )
+        } else {
+            ("Local vault".into(), "This device".into())
+        };
+        // The sign-in card names a remembered vault; before that there is none to name.
+        let chip = dark || self.saved_mode || (!self.server_mode && self.local_exists);
+        let width = if dark {
+            design::SIDEBAR_WIDTH - 2. * design::SPACE_3 - design::CONTROL_HEIGHT - design::SPACE_1
+        } else {
+            430.
+        };
         let initial = title
             .chars()
             .next()
@@ -332,22 +352,26 @@ impl VaultUi {
         }))
         .trigger(
             Button::new("switch-account")
-                .when(!dark, |button| button.label("Switch accounts"))
-                .when(dark, |button| {
+                .when(!chip, |button| {
                     button
-                        .custom(nav_style(cx))
+                        .link()
+                        .text_color(rgb(design::BRAND))
+                        .label("Use a saved account")
+                })
+                .when(chip, |button| {
+                    let button = if dark {
+                        button.custom(nav_style(cx))
+                    } else {
+                        button.outline()
+                    };
+                    button
                         .w_full()
                         .h(px(64.))
                         .px(px(design::SPACE_2))
                         .tooltip(format!("{title} · {host} · Account menu"))
                         .child(
                             div()
-                                .w(px(design::SIDEBAR_WIDTH
-                                    - 2. * design::SPACE_3
-                                    - design::CONTROL_HEIGHT
-                                    - design::SPACE_1
-                                    - 2. * design::SPACE_2
-                                    - 2.))
+                                .w(px(width - 2. * design::SPACE_2 - 2.))
                                 .min_w_0()
                                 .flex()
                                 .items_center()
@@ -358,6 +382,7 @@ impl VaultUi {
                                         .flex_none()
                                         .rounded_full()
                                         .bg(rgb(design::NAV_SELECTED))
+                                        .text_color(rgb(0xffffff))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -380,7 +405,11 @@ impl VaultUi {
                                             div()
                                                 .truncate()
                                                 .text_size(px(design::FONT_CAPTION))
-                                                .text_color(rgb(0xb4c2d4))
+                                                .text_color(rgb(if dark {
+                                                    0xb4c2d4
+                                                } else {
+                                                    MUTED
+                                                }))
                                                 .child(host),
                                         ),
                                 )

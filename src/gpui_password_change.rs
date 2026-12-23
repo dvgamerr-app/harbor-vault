@@ -4,7 +4,6 @@ use super::{
     field_with_input, input, primary_action, text_input, visibility_button,
 };
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
-use gpui_component::scroll::ScrollableElement;
 use gpui_component::{
     Disableable, WindowExt, button::ButtonVariants, checkbox::Checkbox, dialog::DialogButtonProps,
 };
@@ -236,7 +235,7 @@ impl VaultUi {
         };
         let busy = self.job.is_some();
         let updated = view.step == Step::Updated;
-        let mut card=div().id("password-change").w(px(496.)).max_h_full().relative().track_scroll(&self.auth_scroll).overflow_y_scroll().vertical_scrollbar(&self.auth_scroll).p(px(design::SPACE_8)).bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS)).flex().flex_col().gap(px(design::SPACE_4))
+        let mut card=div().id("password-change").w(px(496.)).min_h_0().track_scroll(&self.auth_scroll).overflow_y_scroll().p(px(design::SPACE_8)).bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS)).flex().flex_col().gap(px(design::SPACE_4))
             .child(div().text_size(px(design::FONT_TITLE)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(INK)).child("Harbor Vault"))
             .child(div().text_size(px(design::FONT_SUBHEADING)).font_weight(gpui::FontWeight::SEMIBOLD).child("Update master password"))
             .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(if view.reason==Reason::Administrator{"Change your master password to complete account recovery."}else{"Your master password does not meet this organization’s requirements. Change your master password to continue."}))
@@ -349,7 +348,7 @@ impl VaultUi {
             .flex()
             .items_center()
             .justify_center()
-            .child(card)
+            .child(self.auth_card(card))
             .into_any_element()
     }
 }
