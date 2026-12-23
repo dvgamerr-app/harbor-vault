@@ -3913,6 +3913,9 @@ impl VaultUi {
         self.vault_directory = backend.scope_directory();
         self.creation_options = backend.creation_options();
         self.vault_scope = self.vault_directory.reconcile(&self.vault_scope);
+        if matches!(self.filter, Filter::Kind(kind) if !self.vault_directory.shows_type(kind)) {
+            self.filter = Filter::All;
+        }
         self.reconcile_selection();
         if matches!(
             job.kind,

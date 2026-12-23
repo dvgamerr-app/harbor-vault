@@ -39,6 +39,14 @@ impl Kind {
         Self::Ssh,
         Self::Passkey,
     ];
+    /// Types offered in navigation and creation, matching the Bitwarden clients.
+    pub const OFFERED: [Self; 5] = [
+        Self::Login,
+        Self::Card,
+        Self::Identity,
+        Self::Note,
+        Self::Ssh,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Self::Login => "Login",

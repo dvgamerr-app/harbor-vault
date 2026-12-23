@@ -101,9 +101,9 @@ impl ScopeDirectory {
         !self.hidden_items.contains(id)
     }
 
-    /// Whether the source policy keeps this kind's navigation filter visible.
+    /// Whether this account offers this kind in navigation and creation.
     pub fn shows_type(&self, kind: crate::vault::Kind) -> bool {
-        !self.hidden_types.contains(&kind)
+        crate::vault::Kind::OFFERED.contains(&kind) && !self.hidden_types.contains(&kind)
     }
 
     pub(crate) fn apply_view_policy(
@@ -130,10 +130,11 @@ impl ScopeDirectory {
                 })
                 .map(|item| item.id.clone())
                 .collect();
-            self.hidden_types = crate::vault::Kind::ALL
-                .into_iter()
-                .filter(|kind| !view.shows_type(*kind))
-                .collect();
+            self.hidden_types.extend(
+                crate::vault::Kind::OFFERED
+                    .into_iter()
+                    .filter(|kind| !view.shows_type(*kind)),
+            );
             if matches!(view, crate::restrictions::ViewPolicy::Unavailable) {
                 self.view_notice =
                     Some("Vault visibility rules could not be read. Sync and try again.");

@@ -209,7 +209,10 @@ impl VaultUi {
                             Kind::DriversLicense,
                             Kind::Passport,
                             Kind::Ssh,
-                        ] {
+                        ]
+                        .into_iter()
+                        .filter(|kind| this.vault_directory.shows_type(*kind))
+                        {
                             let owner = owner.clone();
                             let account = account.clone();
                             menu = menu.item(
