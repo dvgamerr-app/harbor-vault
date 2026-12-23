@@ -37,6 +37,25 @@ impl TrayUi {
         this
     }
 
+    /// Public keys the SSH agent may list before the vault is opened.
+    pub(super) fn known_keys(&mut self) -> Vec<Vec<u8>> {
+        let Some(path) = self.path.as_ref().filter(|_| self.options.ssh_agent) else {
+            return Vec::new();
+        };
+        agent::load_known(path).unwrap_or_else(|error| {
+            self.error = format!("SSH agent: {error:#}");
+            Vec::new()
+        })
+    }
+
+    pub(super) fn remember_keys(&mut self, known: &[Vec<u8>]) {
+        if let Some(path) = &self.path
+            && let Err(error) = agent::save_known(path, known)
+        {
+            self.error = format!("SSH agent: {error:#}");
+        }
+    }
+
     /// Applies "start to tray" once, after the window has its saved placement.
     pub(super) fn hide_at_start(&self) {
         if self.options.start_to_tray
@@ -48,7 +67,9 @@ impl TrayUi {
 
     /// Handles a close request; true when the window went to the tray instead.
     pub(super) fn hide_on_close(&mut self) -> bool {
-        !self.exiting && self.options.close_to_tray && self.icon.as_ref().is_some_and(Tray::hide)
+        !self.exiting
+            && (self.options.close_to_tray || self.options.ssh_agent)
+            && self.icon.as_ref().is_some_and(Tray::hide)
     }
 
     /// Finishes a close request: an exit that was refused must show why.
@@ -61,6 +82,19 @@ impl TrayUi {
         {
             icon.reveal();
         }
+    }
+
+    /// Whether the SSH agent was left on.
+    pub(super) fn keeps_agent(&self) -> bool {
+        self.options.ssh_agent
+    }
+
+    pub(super) fn keep_agent(&mut self, enabled: bool, window: &Window) -> Result<()> {
+        let options = Options {
+            ssh_agent: enabled,
+            ..self.options
+        };
+        self.change(options, window)
     }
 
     pub(super) fn reveal_hidden(&self) {

@@ -172,11 +172,12 @@ impl VaultUi {
             _ => panel.child(div().text_size(px(design::FONT_SECTION)).font_weight(gpui::FontWeight::SEMIBOLD).child("SSH agent"))
                 .child(detail("STATUS", self.agent_status.clone()))
                 .child(action("toggle-ssh", if self.agent.lock().expect("Agent state poisoned").enabled { "Disable SSH agent" } else { "Enable SSH agent" })
-                    .disabled(self.job.is_some()).on_click(cx.listener(|this, _, _, cx| {
-                        let enabled = this.agent.lock().expect("Agent state poisoned").enabled; this.set_agent_enabled(!enabled, cx);
+                    .disabled(self.job.is_some()).on_click(cx.listener(|this, _, window, cx| {
+                        let enabled = this.agent.lock().expect("Agent state poisoned").enabled; this.set_agent_enabled(!enabled, window, cx);
                     })))
                 .child(detail("AGENT ENDPOINT", agent::endpoint()))
                 .child("Ed25519, RSA and ECDSA · ask before every signature · 60 second approval window. Lock or a vault operation removes keys and cancels pending approvals.")
+                .child("SSH asks you to unlock a locked vault. While the agent is on, closing the window keeps the app in the tray; choose Exit there to quit.")
         };
         // Browser registration status belongs to app settings, not to every page.
         let panel = panel.when(self.settings_tab == APP, |panel| {

@@ -2386,16 +2386,18 @@ Feature: อนุมัติ SSH ใน native · MVP: GPUI · Latest: New
 
 ```gherkin
 @FR-ssh-request-authorize @AC-ssh-native-approve-once
-Feature: อนุมัติการเซ็นทีละครั้ง
+Feature: อนุมัติกุญแจต่อ server จนกว่าจะล็อก
   Scenario: อนุมัติ key ของ vault ที่เปิดอยู่
     Given เปิด vault และเปิด SSH agent ใน Settings
     And key เป็น Ed25519 ที่ไม่อยู่ใน Trash และไม่ต้อง reprompt หรือซ่อน private value
     When OpenSSH ขอเซ็น payload
     Then focus หน้าต่างและแสดงชื่อ key, fingerprint, payload digest และ host binding
     And แสดงว่าระบุ requesting process ไม่ได้
-    When กด Approve once ก่อนครบ 60 วินาที
-    Then เซ็นเฉพาะคำขอนั้นหลังตรวจ vault generation ซ้ำ
-    And คำขอครั้งถัดไปต้องอนุมัติใหม่
+    And หน้าต่างอยู่บนสุดและ focus อยู่ที่ปุ่ม Approve แต่ไม่รับการกดภายใน 500 ms แรก
+    When กด Approve หรือ Enter ก่อนครบ 60 วินาที
+    Then เซ็นหลังตรวจ vault generation ซ้ำ และหน้าต่างเลิกอยู่บนสุด
+    And key เดิมกับ host key เดิมไม่ถามอีกจนกว่าจะ Lock สลับบัญชี หรือปิด agent
+    And server อื่น หรือคำขอที่ไม่มี host binding ต้องถามใหม่
 ```
 
 ## AC-ssh-native-cancel
@@ -2408,14 +2410,14 @@ Feature: ยกเลิก SSH ใน native · MVP: GPUI · Latest: New
 @FR-ssh-request-authorize @AC-ssh-native-cancel
 Feature: คำขอที่ไม่อนุมัติไม่มีลายเซ็น
   Scenario Outline: ยกเลิกคำขอค้าง
-    Given native approval dialog กำลังรอคำตอบ
+    Given หน้าอนุมัติ SSH เต็มหน้าต่างกำลังรอคำตอบ
     When <event>
     Then OpenSSH ได้ผลล้มเหลวโดยไม่สร้างลายเซ็น
-    And dialog ปิดโดยไม่เก็บ grant
+    And กลับไปหน้าเดิมโดยไม่เก็บ grant
 
     Examples:
       | event |
-      | กด Decline |
+      | กด Decline หรือ Escape |
       | ไม่ตอบจนเกิน 60 วินาที |
       | กด Ctrl+L เพื่อล็อก vault |
       | ปิดหน้าต่างแอป |
@@ -2436,7 +2438,7 @@ Feature: agent ใช้ได้เฉพาะ key ที่ได้รับ
     Then ล้าง key และ pending approvals ก่อนเริ่มงาน
     And รับ key ใหม่เฉพาะจาก backend ที่กลับมาโดยไม่ถูก cancel
     And key ที่ต้อง reprompt ยังไม่ถูก export แม้ drawer เพิ่งยืนยันแล้ว
-    And กด Disable SSH agent บนหน้า locked ได้เพื่อคืน endpoint
+    And กด Turn off SSH agent ใน More options บนหน้า locked ได้เพื่อคืน endpoint
 ```
 
 ## AC-ssh-unlock-timeout

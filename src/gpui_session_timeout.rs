@@ -595,6 +595,7 @@ impl VaultUi {
                 if selected && !self.opened {
                     self.restore_pending = true;
                     self.saved_mode = false;
+                    self.forget_agent_keys();
                 }
             }
             Err(error) => {

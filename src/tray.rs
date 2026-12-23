@@ -22,11 +22,14 @@ pub struct Options {
     pub minimize_to_tray: bool,
     pub close_to_tray: bool,
     pub start_to_tray: bool,
+    /// The SSH agent is on: it starts with the app and closing the window keeps it running.
+    #[serde(default)]
+    pub ssh_agent: bool,
 }
 impl Options {
     /// The icon exists only while an option needs it.
     pub fn needs_tray(self) -> bool {
-        self.minimize_to_tray || self.close_to_tray || self.start_to_tray
+        self.minimize_to_tray || self.close_to_tray || self.start_to_tray || self.ssh_agent
     }
 }
 

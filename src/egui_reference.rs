@@ -611,6 +611,7 @@ impl VaultApp {
     fn sync_agent(&mut self) {
         let mut state = self.shared.lock().expect("Agent state poisoned");
         state.generation = state.generation.wrapping_add(1);
+        state.remembered.clear();
         state.data = if self.demo {
             None
         } else {

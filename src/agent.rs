@@ -1,11 +1,15 @@
 use crate::session::verify as verify_binding;
 use crate::ssh_keys;
-use crate::vault::{Contents, Kind};
+use crate::vault::{Contents, Item, Kind};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ring::signature::{Ed25519KeyPair, KeyPair};
 use sha2::{Digest, Sha256};
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashSet,
+    path::Path,
+    sync::{Arc, Mutex},
+};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::{mpsc, oneshot},
@@ -14,11 +18,15 @@ use tokio::{
 
 const MAX_FRAME: usize = 256 * 1024;
 pub const APPROVAL_SECONDS: u64 = 60;
+const UNLOCK_SECONDS: u64 = 60;
+const MAX_KNOWN_BYTES: u64 = 256 * 1024;
 pub struct Approval {
     pub name: String,
     pub fingerprint: String,
     pub digest: String,
     pub host: String,
+    /// Approving also covers later sign-ins with this key to this verified host.
+    pub remembers: bool,
     pub generation: u64,
     pub created: std::time::Instant,
     pub reply: oneshot::Sender<bool>,
@@ -29,8 +37,93 @@ pub struct State {
     pub enabled: bool,
     pub generation: u64,
     pub status: String,
+    /// Set by an owner that can ask for an unlock; requests to a locked vault then wait for it.
+    pub asks_unlock: bool,
+    /// A request started waiting for an unlock; the owner clears it.
+    pub unlock_requested: bool,
+    /// Approved key and host fingerprints. The owner clears them when the vault locks.
+    pub remembered: HashSet<(String, String)>,
+    /// Public keys of the vault that was open last. While it is locked they answer key listings,
+    /// so only a request to sign with one of them asks for an unlock.
+    pub known: Vec<Vec<u8>>,
+}
+impl State {
+    fn usable(&self) -> impl Iterator<Item = &Item> {
+        self.data
+            .iter()
+            .flat_map(|data| &data.items)
+            .filter(|i| i.kind == Kind::Ssh && !i.trash && !i.archived)
+    }
+    fn knows(&self, blob: &[u8]) -> bool {
+        self.known.iter().any(|known| known == blob)
+    }
+    /// Takes the public keys of the open vault; true when they changed.
+    ///
+    /// # Errors
+    /// Fails on a key without a readable public part.
+    pub fn learn(&mut self) -> Result<bool> {
+        if self.data.is_none() {
+            return Ok(false);
+        }
+        let known = self
+            .usable()
+            .map(|i| public_blob(&i.secret))
+            .collect::<Result<Vec<_>>>()?;
+        let changed = known != self.known;
+        self.known = known;
+        Ok(changed)
+    }
 }
 pub type Shared = Arc<Mutex<State>>;
+
+/// Reads the public keys remembered beside `base`.
+///
+/// # Errors
+/// Fails on an unreadable, oversized or invalid file.
+pub fn load_known(base: &Path) -> Result<Vec<Vec<u8>>> {
+    let file = match std::fs::File::open(base.with_extension("ssh-public-keys")) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error).context("Cannot open remembered SSH public keys"),
+    };
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(file, MAX_KNOWN_BYTES + 1),
+        &mut bytes,
+    )?;
+    ensure!(
+        bytes.len() as u64 <= MAX_KNOWN_BYTES,
+        "Remembered SSH public keys are too large"
+    );
+    serde_json::from_slice::<Vec<String>>(&bytes)?
+        .iter()
+        .map(|key| {
+            STANDARD
+                .decode(key)
+                .context("Invalid remembered SSH public key")
+        })
+        .collect()
+}
+/// Remembers public keys beside `base`; an empty list removes the file. Names stay in the vault.
+///
+/// # Errors
+/// Fails when the file cannot be replaced or removed.
+pub fn save_known(base: &Path, known: &[Vec<u8>]) -> Result<()> {
+    let path = base.with_extension("ssh-public-keys");
+    if known.is_empty() {
+        return match std::fs::remove_file(&path) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                Err(error).context("Cannot forget SSH public keys")
+            }
+            _ => Ok(()),
+        };
+    }
+    let keys: Vec<_> = known.iter().map(|key| STANDARD.encode(key)).collect();
+    let pending = base.with_extension("ssh-public-keys.pending");
+    std::fs::write(&pending, serde_json::to_vec(&keys)?)
+        .and_then(|()| std::fs::rename(&pending, &path))
+        .context("Cannot remember SSH public keys")
+}
 
 pub fn put_string(buf: &mut Vec<u8>, bytes: &[u8]) {
     buf.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
@@ -180,6 +273,27 @@ async fn wait_disabled(shared: &Shared) {
         }
     }
 }
+/// Asks the owner to unlock and waits. A timeout leaves the request to a locked vault, which signs
+/// nothing.
+async fn wait_unlocked(shared: &Shared) {
+    {
+        let mut state = shared.lock().expect("Agent state poisoned");
+        if !state.asks_unlock || !state.enabled || state.data.is_some() {
+            return;
+        }
+        state.unlock_requested = true;
+    }
+    let unlocked = async {
+        loop {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let state = shared.lock().expect("Agent state poisoned");
+            if !state.enabled || state.data.is_some() {
+                return;
+            }
+        }
+    };
+    let _ = timeout(Duration::from_secs(UNLOCK_SECONDS), unlocked).await;
+}
 async fn listen(shared: Shared, approvals: mpsc::Sender<Approval>) -> Result<()> {
     #[cfg(windows)]
     {
@@ -302,6 +416,13 @@ pub(crate) async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
                 "Signing session does not match verified host binding"
             );
         }
+        // OpenSSH lists keys for every connection, also those that sign in with a key file.
+        if body[0] == 13
+            && read_string(&mut &body[1..])
+                .is_some_and(|blob| shared.lock().expect("Agent state poisoned").knows(blob))
+        {
+            wait_unlocked(&shared).await;
+        }
         let response = handle_with_host(
             &body,
             &shared,
@@ -338,17 +459,16 @@ async fn handle_with_host(
         ensure!(rest.is_empty(), "Invalid identities request");
         let state = shared.lock().expect("Agent state poisoned");
         let mut response = vec![12];
-        let items = state
-            .data
-            .as_ref()
-            .filter(|_| state.enabled)
-            .map(|d| {
-                d.items
-                    .iter()
-                    .filter(|i| i.kind == Kind::Ssh && !i.trash && !i.archived)
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
+        if !state.enabled || state.data.is_none() {
+            let known: &[_] = if state.enabled { &state.known } else { &[] };
+            response.extend_from_slice(&(known.len() as u32).to_be_bytes());
+            for blob in known {
+                put_string(&mut response, blob);
+                put_string(&mut response, b"Harbor Vault (locked)");
+            }
+            return Ok(response);
+        }
+        let items: Vec<_> = state.usable().collect();
         response.extend_from_slice(&(items.len() as u32).to_be_bytes());
         for i in items {
             put_string(&mut response, &public_blob(&i.secret)?);
@@ -369,7 +489,9 @@ async fn handle_with_host(
         },
         "Unsupported signing flags"
     );
-    let (id, name, generation) = {
+    // Only a verified host is remembered: without one, an approval would cover any server.
+    let grant = host.map(|host| (fingerprint(blob), host.to_owned()));
+    let (id, name, generation, approved) = {
         let state = shared.lock().expect("Agent state poisoned");
         ensure!(state.enabled, "SSH agent disabled");
         let data = state.data.as_ref().context("Unlock your vault to sign")?;
@@ -383,29 +505,42 @@ async fn handle_with_host(
                     && public_blob(&i.secret).is_ok_and(|b| b == blob)
             })
             .context("Key not found")?;
-        (item.id.clone(), item.name.clone(), state.generation)
+        (
+            item.id.clone(),
+            item.name.clone(),
+            state.generation,
+            grant
+                .as_ref()
+                .is_some_and(|grant| state.remembered.contains(grant)),
+        )
     };
-    let (reply, answer) = oneshot::channel();
-    approvals
-        .try_send(Approval {
-            name,
-            fingerprint: fingerprint(blob),
-            digest: STANDARD.encode(Sha256::digest(message)),
-            host: host.unwrap_or("Unbound local request").to_string(),
-            generation,
-            created: std::time::Instant::now(),
-            reply,
-        })
-        .context("Approval queue is full")?;
-    ensure!(
-        timeout(Duration::from_secs(APPROVAL_SECONDS), answer).await??,
-        "Signing was declined"
-    );
-    let state = shared.lock().expect("Agent state poisoned");
+    if !approved {
+        let (reply, answer) = oneshot::channel();
+        approvals
+            .try_send(Approval {
+                name,
+                fingerprint: fingerprint(blob),
+                digest: STANDARD.encode(Sha256::digest(message)),
+                host: host.unwrap_or("Unbound local request").to_string(),
+                remembers: grant.is_some(),
+                generation,
+                created: std::time::Instant::now(),
+                reply,
+            })
+            .context("Approval queue is full")?;
+        ensure!(
+            timeout(Duration::from_secs(APPROVAL_SECONDS), answer).await??,
+            "Signing was declined"
+        );
+    }
+    let mut state = shared.lock().expect("Agent state poisoned");
     ensure!(
         state.enabled && state.generation == generation,
         "Vault changed while awaiting approval"
     );
+    if let Some(grant) = grant {
+        state.remembered.insert(grant);
+    }
     let item = state
         .data
         .as_ref()

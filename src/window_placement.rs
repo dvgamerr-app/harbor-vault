@@ -10,9 +10,9 @@ use windows_sys::Win32::{
         MONITORINFOEXW, MonitorFromWindow,
     },
     UI::WindowsAndMessaging::{
-        GetWindowPlacement, GetWindowRect, IsIconic, IsZoomed, MONITORINFOF_PRIMARY,
-        SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow, WINDOWPLACEMENT,
-        WPF_RESTORETOMAXIMIZED,
+        GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsZoomed,
+        MONITORINFOF_PRIMARY, SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_NOZORDER, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
     },
 };
 
@@ -49,6 +49,31 @@ fn native_handle(window: &impl HasWindowHandle) -> Result<*mut std::ffi::c_void>
         anyhow::bail!("Expected a Windows window handle");
     };
     Ok(handle.hwnd.get() as *mut std::ffi::c_void)
+}
+
+/// Keeps the window above every other one, or stops doing so.
+///
+/// # Errors
+/// Fails when Windows refuses the change.
+pub fn set_always_on_top(window: &impl HasWindowHandle, on: bool) -> Result<()> {
+    let hwnd = native_handle(window)?;
+    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    // SAFETY: the handle belongs to the live window; position and size are left alone.
+    if unsafe {
+        SetWindowPos(
+            hwnd,
+            after,
+            0,
+            0,
+            0,
+            0,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error()).context("Cannot change the window order");
+    }
+    Ok(())
 }
 
 fn monitors() -> Result<Vec<MONITORINFOEXW>> {

@@ -94,7 +94,7 @@ pub fn run(pipe: PipeCheck) -> Result<()> {
             data: Some(data),
             enabled: true,
             generation: 1,
-            status: String::new(),
+            ..Default::default()
         }));
         let (tx, mut rx) = tokio::sync::mpsc::channel(2);
         let listed = agent::handle(&[11], &shared, &tx).await?;
