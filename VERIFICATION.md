@@ -21,6 +21,7 @@ egui reference ไม่ได้ features ชุดนี้.
 | Tray (`src/tray.rs`, `src/gpui_tray.rs`) | minimize/close/start to tray ปิดเป็นค่าเริ่มต้น; เปิดแอปซ้ำขณะมี tray จะแสดงหน้าต่างเดิม; harness แยกผ่าน 15 จุด แต่ใช้ stub ของหน้าหลัก; start at login (HKCU Run), checkbox ใน Settings, SSH approval ดึงหน้าต่างกลับ และ Explorer restart จริงยังไม่ได้รัน; ต้นแบบรวมเป็นตัวเลือกเดียว "Keep running in the background" |
 | Installer (`installer/`) | ผ่าน 13 จุดในโฟลเดอร์และ registry key ทดสอบ: ติดตั้ง, อัปเกรด, ปฏิเสธขณะแอปเปิด, ถอนโดยคงไฟล์คลังและ registration ของแอปอื่น; exe ที่ติดตั้งรันแค่ `--help`; ไม่ลงนาม และยังไม่ได้ลองหน้าจอติดตั้งหรือเครื่องอื่น |
 | Organizations | collections, permissions, policies, attachments, member removal ผ่าน live: V1 50 และ V2 52 checks; ไม่รวม export/max-timeout policies, ownership transfer, providers, custom roles, groups |
+| Secure note / ประเภทรายการ | note แบบ Markdown เต็ม panel และ 5 ประเภท (AC-note-markdown, AC-item-types) ผ่านหน้าจอทดสอบกับทั้งคลัง local และบัญชี live |
 
 นอก scope/เลื่อน (อ้างต้นแบบ bitwarden-clients `51b9d34dd2`): desktop app ไม่มี UI
 ของ PAM/access request และไม่มี manual key rotation จึงไม่ทำ; มีเฉพาะ automatic
