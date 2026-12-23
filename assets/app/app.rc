@@ -1,0 +1,4 @@
+// 1 is the executable and window icon; 2 and 3 are the unlocked and locked tray icons.
+1 ICON "app.ico"
+2 ICON "tray.ico"
+3 ICON "tray-locked.ico"

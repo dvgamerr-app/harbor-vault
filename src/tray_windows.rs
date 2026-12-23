@@ -21,17 +21,19 @@ use windows_sys::Win32::{
     },
     UI::{
         Shell::{
-            NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW,
+            NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE,
+            NOTIFYICONDATAW, Shell_NotifyIconW,
         },
         WindowsAndMessaging::{
             AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW,
             DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, EndMenu, FindWindowW,
-            GWLP_USERDATA, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowThreadProcessId,
-            IDI_APPLICATION, IsIconic, IsWindowVisible, LoadIconW, MF_GRAYED, MF_SEPARATOR,
-            MF_STRING, MSG, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-            SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetWindowLongPtrW, ShowWindowAsync,
-            TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CLOSE, WM_DESTROY,
-            WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+            GWLP_USERDATA, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW,
+            GetWindowThreadProcessId, IDI_APPLICATION, IMAGE_ICON, IsIconic, IsWindowVisible,
+            LR_SHARED, LoadIconW, LoadImageW, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+            PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
+            SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetWindowLongPtrW,
+            ShowWindowAsync, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CLOSE,
+            WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
         },
     },
 };
@@ -40,9 +42,13 @@ const CLASS: &str = "HarborVaultTray";
 const STOP: u32 = WM_APP + 1;
 const ICON_EVENT: u32 = WM_APP + 2;
 const REVEAL: u32 = WM_APP + 3;
+const REFRESH: u32 = WM_APP + 4;
 const SHOW: usize = 1;
 const LOCK: usize = 2;
 const EXIT: usize = 3;
+/// Resource identifiers in assets/app/app.rc.
+const UNLOCKED_ICON: usize = 2;
+const LOCKED_ICON: usize = 3;
 const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "Harbor Vault";
 
@@ -118,9 +124,12 @@ impl Tray {
         })
     }
 
-    /// Controls whether the Lock entry is enabled.
+    /// Shows the lock state on the icon and controls whether the Lock entry is enabled.
     pub fn set_unlocked(&self, unlocked: bool) {
-        self.shared.unlocked.store(unlocked, Ordering::Relaxed);
+        if self.shared.unlocked.swap(unlocked, Ordering::Relaxed) != unlocked {
+            // SAFETY: posting to a window handle is valid from any thread.
+            unsafe { PostMessageW(self.window as HWND, REFRESH, 0, 0) };
+        }
     }
 
     /// True once per chosen Lock entry.
@@ -226,21 +235,34 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     }
 }
 
-fn add_icon(hwnd: HWND) -> bool {
+fn show_icon(hwnd: HWND, unlocked: bool, action: NOTIFY_ICON_MESSAGE) -> bool {
     let mut data = icon_data(hwnd);
     data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     data.uCallbackMessage = ICON_EVENT;
-    for (target, unit) in data.szTip.iter_mut().zip(wide("Harbor Vault")) {
+    let (icon, tip) = if unlocked {
+        (UNLOCKED_ICON, "Harbor Vault")
+    } else {
+        (LOCKED_ICON, "Harbor Vault (locked)")
+    };
+    for (target, unit) in data.szTip.iter_mut().zip(wide(tip)) {
         *target = unit;
     }
-    // SAFETY: resource 1 is the executable's own icon, as GPUI loads it; the shared system icon
-    // covers a build without one. `data` is fully initialized and correctly sized.
+    // SAFETY: the icons are the executable's own resources (assets/app/app.rc), shared so nothing
+    // frees them; the system icon covers a build without them. `data` is fully initialized and
+    // correctly sized.
     unsafe {
-        data.hIcon = LoadIconW(GetModuleHandleW(ptr::null()), ptr::without_provenance(1));
+        data.hIcon = LoadImageW(
+            GetModuleHandleW(ptr::null()),
+            ptr::without_provenance(icon),
+            IMAGE_ICON,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            LR_SHARED,
+        );
         if data.hIcon.is_null() {
             data.hIcon = LoadIconW(ptr::null_mut(), IDI_APPLICATION);
         }
-        Shell_NotifyIconW(NIM_ADD, &data) != 0
+        Shell_NotifyIconW(action, &data) != 0
     }
 }
 
@@ -325,10 +347,18 @@ unsafe extern "system" fn procedure(
             state.shared.reveal();
             return 0;
         }
+        if message == REFRESH {
+            show_icon(
+                hwnd,
+                state.shared.unlocked.load(Ordering::Relaxed),
+                NIM_MODIFY,
+            );
+            return 0;
+        }
         if message == state.taskbar_created {
             // The broadcast also follows display changes, when the icon still exists.
             remove_icon(hwnd);
-            let added = add_icon(hwnd);
+            let added = show_icon(hwnd, state.shared.unlocked.load(Ordering::Relaxed), NIM_ADD);
             state.shared.alive.store(added, Ordering::Relaxed);
             if !added {
                 eprintln!("Cannot restore the tray icon; showing the window");
@@ -403,7 +433,7 @@ fn run(shared: Arc<Shared>, ready: Sender<Result<usize>>) {
             return fail("Cannot create the tray window");
         }
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &raw const state as isize);
-        if !add_icon(hwnd) {
+        if !show_icon(hwnd, false, NIM_ADD) {
             fail("Cannot create the tray icon");
             DestroyWindow(hwnd);
             return;

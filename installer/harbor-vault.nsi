@@ -33,6 +33,8 @@ VIAddVersionKey FileDescription "${NAME} Setup"
 VIAddVersionKey FileVersion "${VERSION}"
 VIAddVersionKey LegalCopyright ""
 
+!define MUI_ICON "${SOURCE}\assets\app\app.ico"
+!define MUI_UNICON "${SOURCE}\assets\app\app.ico"
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "${SOURCE}\licenses\bitwarden-clients-GPL3.txt"
 !insertmacro MUI_PAGE_INSTFILES
