@@ -1,4 +1,5 @@
 //! New-item ownership and collection controls; submission authority stays in the backend.
+use super::item_form_ui::{icon_tile, kind_icon, kind_noun};
 use super::*;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use harbor_vault::creation::{Destination, Options};
@@ -115,6 +116,10 @@ impl CreationUi {
             _subscription: subscription,
         })
     }
+    /// Whether there is anything to choose besides the user's own vault.
+    pub(super) fn has_choices(&self) -> bool {
+        !self.options.organizations.is_empty() || !self.options.personal_allowed
+    }
     pub(super) fn dirty(&self) -> bool {
         self.owner_id != self.original_owner || self.selected != self.original_selected
     }
@@ -138,13 +143,60 @@ impl CreationUi {
     }
 }
 
+/// One row of the add menu: icon, name and what the kind is for.
+fn kind_choice(kind: Kind, allowed: bool) -> impl IntoElement {
+    let purpose = if !allowed {
+        "Restricted by your organization"
+    } else {
+        match kind {
+            Kind::Login => "Username, password and websites",
+            Kind::Note => "Private text in Markdown",
+            Kind::Card => "Card number, expiry and code",
+            Kind::Identity => "Name, address and documents",
+            Kind::Ssh => "Key pair for servers and Git",
+            _ => "",
+        }
+    };
+    div()
+        .py(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(design::SPACE_3))
+        .when(!allowed, |el| el.opacity(0.5))
+        .child(icon_tile(kind_icon(kind)))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(px(design::FONT_BODY))
+                        .font_weight(gpui::FontWeight::MEDIUM)
+                        .text_color(rgb(design::HEADING))
+                        .child(kind.label()),
+                )
+                .child(
+                    div()
+                        .text_size(px(design::FONT_CAPTION))
+                        .text_color(rgb(MUTED))
+                        .child(purpose),
+                ),
+        )
+}
+
 impl VaultUi {
     pub(super) fn creation_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let kind = match self.filter {
-            Filter::Kind(kind) => kind,
-            _ => Kind::Login,
+        let allowed = |kind: &Kind| {
+            self.vault_directory.shows_type(*kind) && self.creation_options.allows_kind(*kind)
         };
-        let can_create = kind != Kind::Passkey && self.creation_options.allows_kind(kind);
+        // The button adds the kind being listed; the menu beside it offers the others.
+        let listed = match self.filter {
+            Filter::Kind(kind) => Some(kind),
+            _ => None,
+        };
+        let kind = listed
+            .filter(allowed)
+            .or_else(|| Kind::OFFERED.into_iter().find(allowed));
         let busy = self.job.is_some() || self.editor.is_some();
         let owner = cx.entity().downgrade();
         let account = self
@@ -155,39 +207,43 @@ impl VaultUi {
         div()
             .flex()
             .items_center()
-            .gap(px(design::SPACE_1))
+            .gap(px(1.))
             .child(
-                primary_action("add", format!("+ Add {}", kind.label().to_lowercase()))
-                    .disabled(busy || !can_create)
-                    .when(kind == Kind::Passkey, |button| {
-                        button.tooltip("Create passkeys from the website that uses them.")
+                primary_action(
+                    "add",
+                    format!("+ Add {}", kind_noun(kind.unwrap_or(Kind::Login))),
+                )
+                .rounded_r(px(0.))
+                .disabled(busy || kind.is_none())
+                .when(kind.is_none(), |button| {
+                    button.tooltip(if self.creation_options.ready {
+                        "Your organization policy restricts every item type."
+                    } else {
+                        self.creation_options
+                            .notice
+                            .unwrap_or("Sync to load creation permissions.")
                     })
-                    .when(!self.creation_options.ready, |button| {
-                        button.tooltip(
-                            self.creation_options
-                                .notice
-                                .unwrap_or("Sync to load creation permissions."),
-                        )
-                    })
-                    .when(
-                        self.creation_options.ready && !can_create && kind != Kind::Passkey,
-                        |button| {
-                            button.tooltip("Your organization policy restricts this item type.")
-                        },
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if let Some(kind) = kind {
                         this.begin_edit(Item::new(kind), window, cx)
-                    })),
+                    }
+                })),
             )
             .child(
                 Button::new("add-item-types")
-                    .ghost()
-                    .w(px(design::CONTROL_HEIGHT))
+                    .primary()
+                    .w(px(36.))
                     .h(px(design::CONTROL_HEIGHT))
-                    .icon(gpui_component::Icon::default().path("icons/chevron-down.svg"))
-                    .tooltip("Choose item type")
+                    .rounded_l(px(0.))
+                    .icon(
+                        gpui_component::Icon::default()
+                            .path("icons/chevron-down.svg")
+                            .text_color(rgb(0xffffff)),
+                    )
                     .disabled(busy || !self.creation_options.ready)
-                    .dropdown_menu_with_anchor(gpui::Corner::TopRight, move |mut menu, _, cx| {
+                    .dropdown_menu_with_anchor(gpui::Corner::TopRight, move |menu, _, cx| {
+                        let mut menu = menu.min_w(px(300.));
                         let Some(view) = owner.upgrade() else {
                             return menu;
                         };
@@ -200,24 +256,16 @@ impl VaultUi {
                         {
                             return menu;
                         }
-                        for kind in [
-                            Kind::Login,
-                            Kind::Note,
-                            Kind::Card,
-                            Kind::Identity,
-                            Kind::BankAccount,
-                            Kind::DriversLicense,
-                            Kind::Passport,
-                            Kind::Ssh,
-                        ]
-                        .into_iter()
-                        .filter(|kind| this.vault_directory.shows_type(*kind))
+                        for kind in Kind::OFFERED
+                            .into_iter()
+                            .filter(|kind| this.vault_directory.shows_type(*kind))
                         {
                             let owner = owner.clone();
                             let account = account.clone();
+                            let allowed = this.creation_options.allows_kind(kind);
                             menu = menu.item(
-                                PopupMenuItem::new(kind.label())
-                                    .disabled(!this.creation_options.allows_kind(kind))
+                                PopupMenuItem::element(move |_, _| kind_choice(kind, allowed))
+                                    .disabled(!allowed)
                                     .on_click(move |_, window, cx| {
                                         let _ = owner.update(cx, |this, cx| {
                                             if this.opened
@@ -306,9 +354,6 @@ impl VaultUi {
         creation: &CreationUi,
         cx: &mut Context<Self>,
     ) -> gpui::AnyElement {
-        if creation.options.organizations.is_empty() && creation.options.personal_allowed {
-            return div().into_any_element();
-        }
         let view = cx.entity().downgrade();
         let busy = self.job.is_some();
         div()

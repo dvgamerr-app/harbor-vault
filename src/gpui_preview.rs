@@ -72,6 +72,8 @@ use creation_ui::CreationUi;
 use folder_filter_ui::FolderKeyboard;
 #[path = "gpui_item_details.rs"]
 mod item_details_ui;
+#[path = "gpui_item_form.rs"]
+mod item_form_ui;
 #[path = "gpui_item_keyboard.rs"]
 mod item_keyboard_ui;
 use item_keyboard_ui::ItemMove;
@@ -661,7 +663,6 @@ struct Editor {
     clone_source: Option<String>,
     fields: [Entity<InputState>; 5],
     uris: Vec<UriInput>,
-    uri_scroll: gpui::ScrollHandle,
     folder: Entity<SelectState<SearchableVec<FormChoice>>>,
     folder_names: std::collections::HashMap<String, String>,
     original_folder_choice: SharedString,
@@ -2039,196 +2040,6 @@ impl VaultUi {
             state.update(cx, |state, cx| state.focus(window, cx));
         }
         cx.notify();
-    }
-
-    fn custom_fields_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
-        use harbor_vault::custom_fields::FieldType;
-        let sensitive = self.custom_sensitive(editor);
-        let busy = self.job.is_some();
-        let mut form = div().flex().flex_col().gap(px(design::SPACE_4)).child(
-            div()
-                .text_size(px(design::FONT_SECTION))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .child("Custom fields"),
-        );
-        for (index, row) in editor.custom_fields.iter().enumerate() {
-            let editable = row.original.editable(sensitive);
-            let id = row.id;
-            let focus = match &row.control {
-                CustomControl::Text(state) => Some(state.read(cx).focus_handle(cx)),
-                CustomControl::Linked(state) => Some(state.read(cx).focus_handle(cx)),
-                _ => None,
-            };
-            let control = match &row.control {
-                CustomControl::Text(state) => text_input(state)
-                    .disabled(busy || !editable)
-                    .when(row.original.kind == FieldType::Hidden, |input| {
-                        input.font_family("Consolas")
-                    })
-                    .into_any_element(),
-                CustomControl::Boolean(checked) => {
-                    Checkbox::new(SharedString::from(format!("custom-bool-{id}")))
-                        .label(row.original.name.clone())
-                        .checked(*checked)
-                        .disabled(busy || !editable)
-                        .on_click(cx.listener(move |this, checked, _, cx| {
-                            if this.job.is_some() {
-                                return;
-                            }
-                            if let Some(row) = this
-                                .editor
-                                .as_mut()
-                                .and_then(|editor| editor.custom_fields.get_mut(index))
-                            {
-                                row.control = CustomControl::Boolean(*checked);
-                            }
-                            cx.notify();
-                        }))
-                        .into_any_element()
-                }
-                CustomControl::Linked(state) => select_input(state)
-                    .w_full()
-                    .disabled(busy || !editable)
-                    .into_any_element(),
-                CustomControl::Unsupported => div()
-                    .child("Unsupported custom field retained unchanged.")
-                    .into_any_element(),
-            };
-            form = form.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(design::SPACE_2))
-                    .rounded(px(design::PANEL_RADIUS))
-                    .border_1()
-                    .border_color(rgb(LINE))
-                    .p(px(design::SPACE_3))
-                    .when(row.original.kind != FieldType::Boolean, |el| {
-                        el.child(field_label(row.original.name.clone()).on_mouse_down(
-                            gpui::MouseButton::Left,
-                            move |_, window, _| {
-                                if let Some(focus) = &focus {
-                                    focus.focus(window);
-                                }
-                            },
-                        ))
-                    })
-                    .child(control)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(design::SPACE_2))
-                            .when(row.original.kind == FieldType::Hidden && editable, |el| {
-                                el.child(
-                                    action(
-                                        SharedString::from(format!("custom-eye-{id}")),
-                                        if row.revealed { "Hide" } else { "Show" },
-                                    )
-                                    .disabled(busy)
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            if this.job.is_some() {
-                                                return;
-                                            }
-                                            let allowed =
-                                                this.editor.as_ref().is_some_and(|editor| {
-                                                    editor.custom_fields.get(index).is_some_and(
-                                                        |row| {
-                                                            row.original.editable(
-                                                                this.custom_sensitive(editor),
-                                                            )
-                                                        },
-                                                    )
-                                                });
-                                            if allowed
-                                                && let Some(row) =
-                                                    this.editor.as_mut().and_then(|editor| {
-                                                        editor.custom_fields.get_mut(index)
-                                                    })
-                                            {
-                                                row.revealed = !row.revealed;
-                                                if let CustomControl::Text(state) = &row.control {
-                                                    state.update(cx, |state, cx| {
-                                                        state.set_masked(!row.revealed, window, cx)
-                                                    });
-                                                }
-                                                if row.revealed {
-                                                    this.record_editor_event(Some(
-                                                    server::CipherEventKind::HiddenFieldRevealed,
-                                                ));
-                                                }
-                                            }
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                            })
-                            .when(editable, |el| {
-                                el.child(
-                                    action(
-                                        SharedString::from(format!("custom-label-{id}")),
-                                        "Edit label",
-                                    )
-                                    .disabled(busy)
-                                    .on_click(cx.listener(
-                                        move |this, _, window, cx| {
-                                            this.open_custom_field(Some(index), window, cx)
-                                        },
-                                    )),
-                                )
-                            })
-                            .when(editable && editor.custom_fields.len() > 1, |el| {
-                                el.children([false, true].into_iter().map(|down| {
-                                    action(
-                                        SharedString::from(format!("custom-move-{id}-{down}")),
-                                        if down { "Move down" } else { "Move up" },
-                                    )
-                                    .disabled(
-                                        busy || if down {
-                                            index + 1 >= editor.custom_fields.len()
-                                        } else {
-                                            index == 0
-                                        },
-                                    )
-                                    .on_click(cx.listener(
-                                        move |this, _, _, cx| {
-                                            if this.job.is_some() {
-                                                return;
-                                            }
-                                            let allowed =
-                                                this.editor.as_ref().is_some_and(|editor| {
-                                                    editor.custom_fields.get(index).is_some_and(
-                                                        |row| {
-                                                            row.original.editable(
-                                                                this.custom_sensitive(editor),
-                                                            )
-                                                        },
-                                                    )
-                                                });
-                                            if allowed && let Some(editor) = &mut this.editor {
-                                                let to = if down {
-                                                    index + 1
-                                                } else {
-                                                    index.saturating_sub(1)
-                                                };
-                                                if to < editor.custom_fields.len() {
-                                                    editor.custom_fields.swap(index, to);
-                                                }
-                                            }
-                                            cx.notify();
-                                        },
-                                    ))
-                                }))
-                            }),
-                    ),
-            );
-        }
-        form.child(
-            action("custom-add", "+ Add field").disabled(busy).on_click(
-                cx.listener(|this, _, window, cx| this.open_custom_field(None, window, cx)),
-            ),
-        )
     }
 
     fn new(backend: DesktopVault, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -5045,7 +4856,6 @@ impl VaultUi {
             clone_source,
             fields,
             uris,
-            uri_scroll: gpui::ScrollHandle::new(),
             folder,
             folder_names,
             original_folder_choice,
@@ -5083,7 +4893,7 @@ impl VaultUi {
             .right_0()
             .top_0()
             .bottom_0()
-            .map(|el| if full { el.left_0() } else { el.w(px(460.)) })
+            .map(|el| if full { el.left_0() } else { el.w(px(480.)) })
             .flex()
             .flex_col()
             .occlude()
@@ -5097,6 +4907,7 @@ impl VaultUi {
                     .items_center()
                     .justify_between()
                     .p(px(design::SPACE_3))
+                    .pl(px(design::SPACE_6))
                     .border_b_1()
                     .border_color(rgb(LINE))
                     .child(if let Some(editor) = &self.editor {
@@ -5112,9 +4923,21 @@ impl VaultUi {
                         } else {
                             "New"
                         };
-                        format!("{action} {}", editor.original.kind.label().to_lowercase())
+                        let kind = editor.original.kind;
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(design::SPACE_3))
+                            .child(item_form_ui::icon_tile(item_form_ui::kind_icon(kind)))
+                            .child(
+                                div()
+                                    .text_size(px(design::FONT_SECTION))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(design::HEADING))
+                                    .child(format!("{action} {}", item_form_ui::kind_noun(kind))),
+                            )
                     } else {
-                        "Item details".to_owned()
+                        div().child("Item details")
                     })
                     .child(
                         div()
@@ -6205,101 +6028,6 @@ impl VaultUi {
         }
     }
 
-    fn ssh_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
-        let allowed = self.ssh_editable();
-        let secret = Zeroizing::new(editor.fields[2].read(cx).value().to_string());
-        let shown = allowed && editor.revealed_fields.contains("ssh-private");
-        let metadata = if allowed {
-            Some(agent::public_metadata(
-                &secret,
-                editor.fields[0].read(cx).value().as_ref(),
-            ))
-        } else {
-            None
-        };
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(design::SPACE_3))
-            .child(
-                div()
-                    .text_size(px(design::FONT_SECTION))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("SSH key"),
-            )
-            .child(detail(
-                "PRIVATE KEY",
-                if shown {
-                    secret.to_string()
-                } else {
-                    "••••••••••••••••".into()
-                },
-            ))
-            .child(
-                action(
-                    "edit-show-ssh-private",
-                    if shown {
-                        "Hide private key"
-                    } else {
-                        "Show private key"
-                    },
-                )
-                .disabled(!allowed)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    if this.ssh_editable()
-                        && let Some(editor) = &mut this.editor
-                        && !editor.revealed_fields.remove("ssh-private")
-                    {
-                        editor.revealed_fields.insert("ssh-private");
-                    }
-                    cx.notify();
-                })),
-            )
-            .when_some(metadata, |el, metadata| match metadata {
-                Ok(metadata) => el
-                    .child(detail("PUBLIC KEY", metadata.public_key))
-                    .child(detail("FINGERPRINT", metadata.fingerprint)),
-                Err(error) => el.child(
-                    div()
-                        .text_color(rgb(0xa13333))
-                        .child(format!("Key metadata unavailable: {error}")),
-                ),
-            })
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(design::SPACE_2))
-                    .child(
-                        action("import-ssh-key", "Import from clipboard")
-                            .disabled(!allowed)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.import_ssh_from_clipboard(window, cx)
-                            })),
-                    )
-                    .child(
-                        action("generate-ssh-key", "Generate Ed25519 key")
-                            .disabled(!allowed)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                if this.ssh_editable()
-                                    && let Some(editor) = &mut this.editor
-                                {
-                                    editor.revealed_fields.remove("ssh-private");
-                                    editor.ssh_import = None;
-                                    editor.fields[2].update(cx, |state, cx| {
-                                        state.set_value(agent::generate(), window, cx)
-                                    });
-                                    this.error.clear();
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .when_some(editor.ssh_import.as_ref(), |el, pending| {
-                el.child(self.ssh_import_prompt(pending, cx))
-            })
-    }
-
     fn copy_ssh(&mut self, field: SshField, window: &mut Window, cx: &mut Context<Self>) {
         if self.job.is_some() {
             return;
@@ -6487,53 +6215,6 @@ impl VaultUi {
         }))
     }
 
-    fn editor_secret_field(
-        &self,
-        editor: &Editor,
-        secret: EditorSecret,
-        label: &'static str,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let state = secret.state(editor).expect("Known editor secret");
-        field_with_input(
-            label,
-            state,
-            text_input(state)
-                .disabled(!self.editor_secret_allowed(editor, secret))
-                .suffix(self.editor_secret_toggle(editor, secret, label, cx)),
-        )
-    }
-
-    fn totp_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
-        let source = editor
-            .clone_source
-            .as_deref()
-            .unwrap_or(&editor.original.id);
-        let existing = self.data.items.iter().any(|item| item.id == source);
-        let unavailable = self.remote
-            && existing
-            && (editor.original.totp.is_none()
-                || !self
-                    .backend
-                    .as_ref()
-                    .is_some_and(|backend| backend.can_reveal(source)));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(design::SPACE_2))
-            .child(self.editor_secret_field(
-                editor,
-                EditorSecret::Totp,
-                "Authenticator key (TOTP)",
-                cx,
-            ))
-            .when(unavailable, |el| {
-                el.child(div().text_size(px(design::FONT_CAPTION)).text_color(rgb(MUTED)).child(
-                    "Sync to load older authenticator fields. Restricted keys stay unchanged.",
-                ))
-            })
-    }
-
     fn save_editor(&mut self, cx: &mut Context<Self>) {
         if self.uri_match_confirmation.is_some() || self.job.is_some() {
             return;
@@ -6586,94 +6267,6 @@ impl VaultUi {
             },
             cx,
         );
-    }
-
-    fn editor(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
-        let busy = self.job.is_some();
-        let hidden_secret = self.remote
-            && self
-                .data
-                .items
-                .iter()
-                .any(|item| item.id == editor.original.id)
-            && !self
-                .backend
-                .as_ref()
-                .is_some_and(|backend| backend.can_reveal(&editor.original.id));
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(design::SPACE_4))
-            .children(
-                [
-                    "Name",
-                    "Username / label",
-                    "Password / sensitive value",
-                    "URL",
-                    "Notes",
-                ]
-                .into_iter()
-                .enumerate()
-                .filter(|(index,_)|editor.original.kind!=Kind::Ssh || *index==0 || (*index==1&&!editor.original.username.is_empty()) || (*index==3&&!editor.original.uri.is_empty()))
-                .filter(|(index,_)|editor.original.kind!=Kind::Note || *index==0 || match *index {1=>!editor.original.username.is_empty(),2=>!editor.original.secret.is_empty(),3=>!editor.original.uri.is_empty(),_=>false})
-                .filter(|(index,_)|editor.details_fields.is_empty() || *index==0 || (*index==2 && !editor.original.secret.is_empty()) || (*index==3 && !editor.original.uri.is_empty()))
-                .map(|(index, label)| {
-                    if index==3 && editor.original.kind==Kind::Login { return self.login_uri_editor(editor,cx).into_any_element(); }
-                    let label=if editor.original.kind==Kind::Note {match index {1=>"Legacy username / label",2=>"Legacy private value",3=>"Legacy URL",_=>label}} else if index==2 && editor.original.kind==Kind::Login {"Password"} else {label};
-                    let control=if index==2 {
-                        self.editor_secret_field(editor,EditorSecret::Password,label,cx).into_any_element()
-                    } else {field(label,&editor.fields[index],busy).into_any_element()};
-                    div().flex().flex_col().gap(px(design::SPACE_4)).child(control)
-                    .when(editor.original.kind==Kind::Login && (index==1 || index==2), |el| {
-                        let target=if index==1 {GeneratorTarget::Username} else {GeneratorTarget::Password};
-                        el.child(action(if index==1 {"generate-login-username"} else {"generate-login-password"},if index==1 {"Generate username"} else {"Generate password"})
-                            .disabled(!self.login_generator_allowed(target))
-                            .on_click(cx.listener(move |this,_,window,cx| this.open_draft_generator(target,window,cx))))
-                    })
-                    .when(index==2 && editor.original.kind==Kind::Login, |el|el.child(self.totp_editor(editor,cx))).into_any_element()
-                }),
-            )
-            .when(editor.original.kind==Kind::Note,|el|el.flex_grow().child(note_editor(&editor.fields[4],busy)))
-            .when(editor.original.kind==Kind::Ssh,|el|el.child(self.ssh_editor(editor,cx)))
-            .children(editor.details_fields.iter().enumerate().map(|(index,input)| {
-                let section=index==0 || editor.details_fields[index-1].field.section!=input.field.section;
-                let heading=if input.field.section=="Card details" {
-                    let brand=editor.details_fields.iter().find(|field|field.field.key=="brand").map(|field|field.value(cx)).unwrap_or_default();
-                    if brand.is_empty() || brand=="Other" {"Card details".into()} else {format!("{brand} details")}
-                } else {input.field.section.to_string()};
-                div().flex().flex_col().gap(px(design::SPACE_2))
-                    .when(section,|el|el.child(div().text_size(px(design::FONT_SECTION)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(rgb(design::HEADING)).mt(px(design::SPACE_3)).child(heading)))
-                    .when(!matches!(&input.control,StructuredControl::Date(_)),|el|el.child(field_label(input.field.label).on_mouse_down(gpui::MouseButton::Left,{
-                        let control=input.control.clone();
-                        move |_,window,cx|match &control {
-                            StructuredControl::Text(state)=>state.update(cx,|state,cx|state.focus(window,cx)),
-                            StructuredControl::Choice(state)=>state.update(cx,|state,cx|state.focus(window,cx)),
-                            StructuredControl::Date(date)=>date.month.update(cx,|state,cx|state.focus(window,cx)),
-                        }
-                    })))
-                    .child(match &input.control {
-                        StructuredControl::Text(state)=>{
-                            text_input(state).disabled(busy||hidden_secret)
-                                .when(matches!(editor.original.kind,Kind::Passport|Kind::DriversLicense) && input.field.sensitive,|input|input.font_family("Consolas"))
-                                .when(input.field.sensitive,|input_control|input_control
-                                    .disabled(!self.editor_secret_allowed(editor,EditorSecret::Structured(input.field.key)))
-                                    .suffix(self.editor_secret_toggle(editor,EditorSecret::Structured(input.field.key),input.field.label,cx)))
-                                .into_any_element()
-                        },
-                        StructuredControl::Choice(state)=>select_input(state).w_full().disabled(busy||hidden_secret).into_any_element(),
-                        StructuredControl::Date(date)=>date.form(document_date::labels(input.field.key).expect("Date labels"),busy||hidden_secret,cx),
-                    })
-            }))
-            .when_some(editor.creation.as_ref(), |el,creation| el.child(self.creation_fields(creation,cx)))
-            .child(div().flex().flex_col().gap(px(design::SPACE_2))
-                .child(field_label("Folder").on_mouse_down(gpui::MouseButton::Left, {
-                    let folder=editor.folder.clone();
-                    move |_,window,cx|folder.update(cx,|state,cx|state.focus(window,cx))
-                }))
-                .child(select_input(&editor.folder).w_full().disabled(busy)))
-            .when(!editor.details_fields.is_empty() || editor.original.kind==Kind::Ssh,|el|el.child(field("Notes",&editor.fields[4],busy)))
-            .child(self.custom_fields_editor(editor,cx))
-            .when(hidden_secret,|el|el.child("The server hides this item's private value. Saving metadata preserves it unchanged."))
     }
 
     fn editor_is_readable(&self, editor: &Editor) -> bool {
@@ -6731,7 +6324,8 @@ impl VaultUi {
     fn editor_actions(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.job.is_some();
         div()
-            .p(px(design::SPACE_4))
+            .px(px(design::SPACE_6))
+            .py(px(design::SPACE_4))
             .border_t_1()
             .border_color(rgb(LINE))
             .bg(rgb(0xffffff))
@@ -7599,7 +7193,7 @@ impl VaultUi {
                         .child(action("discard-unsupported","Discard draft").on_click(cx.listener(|this,_,_,cx|{this.editor=None;this.select_item(None);cx.notify();}))).into_any_element(),
                 }
             }
-            return self.editor(editor, cx).into_any_element();
+            return self.editor(editor, cx);
         }
         let Some(item) = self
             .selected
@@ -8039,132 +7633,10 @@ impl VaultUi {
             _ => return,
         };
         editor.confirm_discard = None;
-        editor.uri_scroll.scroll_to_item(focus);
         editor.uris[focus]
             .state
             .update(cx, |state, cx| state.focus(window, cx));
         cx.notify();
-    }
-
-    fn login_uri_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
-        let allowed = self.login_generator_allowed(GeneratorTarget::Username);
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(design::SPACE_2))
-            .child(div().text_size(px(design::FONT_SECTION)).font_weight(gpui::FontWeight::SEMIBOLD).child("Autofill options"))
-            .child(
-                div()
-                    .id("login-uri-rows")
-                    .h(px(180.))
-                    .flex_none()
-                    .overflow_y_scroll()
-                    .track_scroll(&editor.uri_scroll)
-                    .flex()
-                    .flex_col()
-                    .gap(px(design::SPACE_3))
-                    .children(editor.uris.iter().enumerate().map(|(index, row)| {
-                        let target = row.state.clone();
-                        div()
-                            .flex_none()
-                            .flex()
-                            .flex_col()
-                            .gap(px(design::SPACE_2))
-                            .child(
-                                field_label(format!("Website (URI) {}", index + 1))
-                                    .on_mouse_down(
-                                        gpui::MouseButton::Left,
-                                        move |_, window, cx| {
-                                            target.update(cx, |state, cx| state.focus(window, cx))
-                                        },
-                                    ),
-                            )
-                            .child(text_input(&row.state).disabled(!allowed))
-                            .child(action(SharedString::from(format!("uri-match-toggle-{index}")), if row.match_open { "Hide match detection" } else { "Show match detection" })
-                                .disabled(!allowed)
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    if !this.login_generator_allowed(GeneratorTarget::Username) || this.uri_match_confirmation.is_some() { return; }
-                                    if let Some(editor) = &mut this.editor && let Some(row) = editor.uris.get_mut(index) {
-                                        row.match_open = !row.match_open;
-                                        if row.match_open { row.match_state.update(cx, |state, cx| state.focus(window, cx)); }
-                                    }
-                                    cx.notify();
-                                })))
-                            .when(row.match_open, |view| view.child(div().flex().flex_col().gap(px(design::SPACE_2))
-                                .child(field_label("Match detection"))
-                                .child(select_input(&row.match_state).w_full().disabled(!allowed))
-                                .child(div().text_size(px(design::FONT_CAPTION)).text_color(rgb(MUTED)).child("URI match detection identifies autofill suggestions. Default uses your account setting."))
-                                .when(matches!(row.original.match_detection, Some(2 | 4)), |view| view.child(div().text_size(px(design::FONT_CAPTION)).text_color(rgb(MUTED)).child("Warning: this advanced option increases the risk of exposing credentials.")))))
-                            .child(
-                                div()
-                                    .flex()
-                                    .gap(px(design::SPACE_2))
-                                    .child(
-                                        action(
-                                            SharedString::from(format!("uri-up-{index}")),
-                                            "Move up",
-                                        )
-                                        .disabled(!allowed || index == 0)
-                                        .on_click(
-                                            cx.listener(move |this, _, window, cx| {
-                                                if index > 0 {
-                                                    this.change_uri(
-                                                        UriAction::Move {
-                                                            from: index,
-                                                            to: index - 1,
-                                                        },
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        action(
-                                            SharedString::from(format!("uri-down-{index}")),
-                                            "Move down",
-                                        )
-                                        .disabled(!allowed || index + 1 == editor.uris.len())
-                                        .on_click(
-                                            cx.listener(move |this, _, window, cx| {
-                                                this.change_uri(
-                                                    UriAction::Move {
-                                                        from: index,
-                                                        to: index + 1,
-                                                    },
-                                                    window,
-                                                    cx,
-                                                )
-                                            }),
-                                        ),
-                                    )
-                                    .child(
-                                        action(
-                                            SharedString::from(format!("uri-remove-{index}")),
-                                            "Remove",
-                                        )
-                                        .disabled(!allowed || editor.uris.len() == 1)
-                                        .on_click(
-                                            cx.listener(move |this, _, window, cx| {
-                                                this.change_uri(
-                                                    UriAction::Remove(index),
-                                                    window,
-                                                    cx,
-                                                )
-                                            }),
-                                        ),
-                                    ),
-                            )
-                    })),
-            )
-            .child(
-                action("add-login-uri", "Add website")
-                    .disabled(!allowed)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.change_uri(UriAction::Add, window, cx)
-                    })),
-            )
     }
 
     fn login_generator_allowed(&self, target: GeneratorTarget) -> bool {
