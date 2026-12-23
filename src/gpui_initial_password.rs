@@ -1,6 +1,7 @@
 //! Native source initial-password form, warning and logout dialogs.
 use super::{CancelSso, INK, JobKind, LINE, MUTED, VaultUi, action, field, primary_action};
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
+use gpui_component::scroll::ScrollableElement;
 use gpui_component::{Disableable, WindowExt, checkbox::Checkbox, dialog::DialogButtonProps};
 use harbor_vault::{
     design,
@@ -207,28 +208,42 @@ impl VaultUi {
             .id("sso-initial-password-card")
             .w(px(496.))
             .max_h_full()
+            .relative()
+            .track_scroll(&self.auth_scroll)
             .overflow_y_scroll()
-            .p_8()
+            .vertical_scrollbar(&self.auth_scroll)
+            .p(px(design::SPACE_8))
             .bg(rgb(0xffffff))
             .border_1()
             .border_color(rgb(LINE))
-            .rounded_2xl()
+            .rounded(px(design::PANEL_RADIUS))
             .flex()
             .flex_col()
-            .gap_4()
-            .child(div().text_3xl().text_color(rgb(INK)).child("Harbor Vault"))
-            .child(div().text_xl().child(match kind {
-                Kind::Jit => "Join organization",
-                Kind::Untrusted => "Unable to complete log in",
-                _ => "Set master password",
-            }));
+            .gap(px(design::SPACE_4))
+            .child(
+                div()
+                    .text_size(px(design::FONT_TITLE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK))
+                    .child("Harbor Vault"),
+            )
+            .child(
+                div()
+                    .text_size(px(design::FONT_SUBHEADING))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(match kind {
+                        Kind::Jit => "Join organization",
+                        Kind::Untrusted => "Unable to complete log in",
+                        _ => "Set master password",
+                    }),
+            );
         if let Some(view) = &self.sso_view {
             card = card.child(view.email.clone());
         }
         if kind == Kind::Untrusted {
-            card=card.child(div().p_3().bg(rgb(0xfff3cd)).child("You need to log in on a trusted device or ask your administrator to assign you a password."));
+            card=card.child(div().p(px(design::SPACE_3)).bg(rgb(0xfff3cd)).child("You need to log in on a trusted device or ask your administrator to assign you a password."));
         } else {
-            card=card.child(div().text_sm().text_color(rgb(MUTED)).child(match kind{
+            card=card.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(match kind{
                 Kind::Jit=>"Finish joining this organization by setting a master password.",
                 Kind::RecoveryPermission=>"Your organization permissions were updated, requiring you to set a master password.",
                 _=>"Your organization has disabled trusted device encryption. Please set a master password to access your vault.",
@@ -280,13 +295,13 @@ impl VaultUi {
                 }
                 Step::Form => {
                     if view.is_some_and(|view| view.recovery) {
-                        card=card.child(div().p_3().bg(rgb(0xfff3cd)).child("Automatic enrollment").child(div().text_sm().child("This organization has an enterprise policy that will automatically enroll you in password reset. Enrollment will allow organization administrators to change your master password.")));
+                        card=card.child(div().p(px(design::SPACE_3)).bg(rgb(0xfff3cd)).child("Automatic enrollment").child(div().text_size(px(design::FONT_BODY)).child("This organization has an enterprise policy that will automatically enroll you in password reset. Enrollment will allow organization administrators to change your master password.")));
                     }
                     card=card.child(self.auth_password_field(false,cx))
-                        .child(div().text_sm().text_color(rgb(MUTED)).child("Use at least 12 characters. Your master password cannot be recovered if you forget it!"))
-                        .child(div().text_sm().child(match self.signup_score{Some(0|1)=>"Weak",Some(2)=>"Good",Some(3)=>"Strong",Some(_)=>"Very strong",None=>""}))
+                        .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Use at least 12 characters. Your master password cannot be recovered if you forget it!"))
+                        .child(div().text_size(px(design::FONT_BODY)).child(match self.signup_score{Some(0|1)=>"Weak",Some(2)=>"Good",Some(3)=>"Strong",Some(_)=>"Very strong",None=>""}))
                         .child(self.auth_password_field(true,cx)).child(field("Master password hint (optional)",&self.signup_hint,busy))
-                        .child(div().text_sm().text_color(rgb(MUTED)).child(format!("{}/50",self.signup_hint.read(cx).value().encode_utf16().count())));
+                        .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(format!("{}/50",self.signup_hint.read(cx).value().encode_utf16().count())));
                     if let Some(view) = view {
                         let policy = view.policy;
                         let mut lines = Vec::new();
@@ -312,7 +327,7 @@ impl VaultUi {
                         if !lines.is_empty() {
                             card = card.child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(design::FONT_BODY))
                                     .text_color(rgb(MUTED))
                                     .child("Organization password requirements")
                                     .children(lines.into_iter().map(|line| div().child(line))),
@@ -340,6 +355,7 @@ impl VaultUi {
                                     "Create account"
                                 },
                             )
+                            .loading(busy)
                             .disabled(busy)
                             .on_click(cx.listener(
                                 |this, _, window, cx| this.submit_initial_password(window, cx),

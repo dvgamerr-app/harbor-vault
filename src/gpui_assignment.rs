@@ -93,7 +93,7 @@ impl AssignmentUi {
         div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(design::SPACE_3))
             .when(self.options.personal_count > 0, |el| {
                 el.child(format!(
                     "Transfer {} personal item(s) to {}. The organization will own these items.",
@@ -105,10 +105,15 @@ impl AssignmentUi {
             })
             .when(self.options.owner.is_none(), |el| {
                 el.child(
-                    div().child("Organization").child(
-                        Select::new(&self.owner)
-                            .disabled(busy || self.options.organizations.len() == 1),
-                    ),
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(design::SPACE_2))
+                        .child(field_label("Organization"))
+                        .child(
+                            select_input(&self.owner)
+                                .disabled(busy || self.options.organizations.len() == 1),
+                        ),
                 )
             })
             .child(
@@ -119,7 +124,7 @@ impl AssignmentUi {
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .gap_2()
+                        .gap(px(design::SPACE_2))
                         .when(collections.is_empty(), |el| {
                             el.child("No editable collections are available.")
                         })

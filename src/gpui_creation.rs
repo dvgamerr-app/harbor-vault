@@ -1,5 +1,6 @@
 //! New-item ownership and collection controls; submission authority stays in the backend.
 use super::*;
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use harbor_vault::creation::{Destination, Options};
 
 pub(super) struct CreationUi {
@@ -138,6 +139,104 @@ impl CreationUi {
 }
 
 impl VaultUi {
+    pub(super) fn creation_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let kind = match self.filter {
+            Filter::Kind(kind) => kind,
+            _ => Kind::Login,
+        };
+        let can_create = kind != Kind::Passkey && self.creation_options.allows_kind(kind);
+        let busy = self.job.is_some() || self.editor.is_some();
+        let owner = cx.entity().downgrade();
+        let account = self
+            .backend
+            .as_ref()
+            .and_then(|backend| backend.selected_account());
+        let generation = self.row_copy_generation;
+        div()
+            .flex()
+            .items_center()
+            .gap(px(design::SPACE_1))
+            .child(
+                primary_action("add", format!("+ Add {}", kind.label().to_lowercase()))
+                    .disabled(busy || !can_create)
+                    .when(kind == Kind::Passkey, |button| {
+                        button.tooltip("Create passkeys from the website that uses them.")
+                    })
+                    .when(!self.creation_options.ready, |button| {
+                        button.tooltip(
+                            self.creation_options
+                                .notice
+                                .unwrap_or("Sync to load creation permissions."),
+                        )
+                    })
+                    .when(
+                        self.creation_options.ready && !can_create && kind != Kind::Passkey,
+                        |button| {
+                            button.tooltip("Your organization policy restricts this item type.")
+                        },
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.begin_edit(Item::new(kind), window, cx)
+                    })),
+            )
+            .child(
+                Button::new("add-item-types")
+                    .ghost()
+                    .w(px(design::CONTROL_HEIGHT))
+                    .h(px(design::CONTROL_HEIGHT))
+                    .icon(gpui_component::Icon::default().path("icons/chevron-down.svg"))
+                    .tooltip("Choose item type")
+                    .disabled(busy || !self.creation_options.ready)
+                    .dropdown_menu_with_anchor(gpui::Corner::TopRight, move |mut menu, _, cx| {
+                        let Some(view) = owner.upgrade() else {
+                            return menu;
+                        };
+                        let this = view.read(cx);
+                        if this.row_copy_generation != generation
+                            || this
+                                .backend
+                                .as_ref()
+                                .is_none_or(|backend| backend.selected_account() != account)
+                        {
+                            return menu;
+                        }
+                        for kind in [
+                            Kind::Login,
+                            Kind::Note,
+                            Kind::Card,
+                            Kind::Identity,
+                            Kind::BankAccount,
+                            Kind::DriversLicense,
+                            Kind::Passport,
+                            Kind::Ssh,
+                        ] {
+                            let owner = owner.clone();
+                            let account = account.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(kind.label())
+                                    .disabled(!this.creation_options.allows_kind(kind))
+                                    .on_click(move |_, window, cx| {
+                                        let _ = owner.update(cx, |this, cx| {
+                                            if this.opened
+                                                && this.job.is_none()
+                                                && this.editor.is_none()
+                                                && this.row_copy_generation == generation
+                                                && this.backend.as_ref().is_some_and(|backend| {
+                                                    backend.selected_account() == account
+                                                })
+                                                && this.creation_options.allows_kind(kind)
+                                            {
+                                                this.begin_edit(Item::new(kind), window, cx);
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    }),
+            )
+    }
+
     fn choose_creation_owner(&mut self, value: &SharedString, cx: &mut Context<Self>) {
         let Some(creation) = self
             .editor
@@ -212,32 +311,29 @@ impl VaultUi {
         div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(design::SPACE_4))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
+                    .gap(px(design::SPACE_2))
                     .child(
-                        div()
-                            .text_xs()
-                            .child("Owner")
-                            .on_mouse_down(gpui::MouseButton::Left, {
-                                let owner = creation.owner.clone();
-                                move |_, window, cx| {
-                                    owner.update(cx, |state, cx| state.focus(window, cx))
-                                }
-                            }),
+                        field_label("Owner").on_mouse_down(gpui::MouseButton::Left, {
+                            let owner = creation.owner.clone();
+                            move |_, window, cx| {
+                                owner.update(cx, |state, cx| state.focus(window, cx))
+                            }
+                        }),
                     )
-                    .child(Select::new(&creation.owner).w_full().disabled(busy)),
+                    .child(select_input(&creation.owner).w_full().disabled(busy)),
             )
             .when(creation.owner_id.is_some(), |el| {
                 el.child(
                     div()
                         .flex()
                         .flex_col()
-                        .gap_2()
-                        .child(div().text_xs().child("Collections"))
+                        .gap(px(design::SPACE_2))
+                        .child(field_label("Collections"))
                         .child(
                             Popover::new("creation-collections")
                                 .open(creation.collections_open)
@@ -246,6 +342,9 @@ impl VaultUi {
                                 }))
                                 .trigger(
                                     Button::new("creation-collections-trigger")
+                                        .h(px(design::CONTROL_HEIGHT))
+                                        .px(px(design::SPACE_3))
+                                        .text_size(px(design::FONT_BODY))
                                         .label(if creation.selected.is_empty() {
                                             "Select collections".into()
                                         } else {
@@ -285,10 +384,10 @@ impl VaultUi {
                                         .w(px(360.))
                                         .max_h(px(260.))
                                         .overflow_y_scroll()
-                                        .p_3()
+                                        .p(px(design::SPACE_3))
                                         .flex()
                                         .flex_col()
-                                        .gap_2()
+                                        .gap(px(design::SPACE_2))
                                         .when(options.is_empty(), |el| {
                                             el.child("No editable collections are available.")
                                         })

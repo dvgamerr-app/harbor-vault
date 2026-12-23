@@ -49,7 +49,7 @@ impl VaultUi {
             .flex()
             .items_center()
             .justify_end()
-            .gap(px(4.));
+            .gap(px(design::SPACE_1));
         if item.decryption_failure {
             return controls
                 .child(self.row_more_button(item, cx))
@@ -103,7 +103,7 @@ impl VaultUi {
                 Err(error) => {
                     controls = controls.child(
                         div()
-                            .text_xs()
+                            .text_size(px(design::FONT_CAPTION))
                             .child(format!("Launch unavailable: {error:#}")),
                     );
                 }
@@ -127,7 +127,7 @@ impl VaultUi {
         div()
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(design::SPACE_2))
             .child(
                 Checkbox::new("show-quick-copy-actions")
                     .h(px(32.))
@@ -168,7 +168,7 @@ impl VaultUi {
             .when(!self.copy_appearance.error.is_empty(), |el| {
                 el.child(
                     div()
-                        .text_sm()
+                        .text_size(px(design::FONT_BODY))
                         .text_color(rgb(design::BODY))
                         .child(self.copy_appearance.error.clone()),
                 )
@@ -369,7 +369,7 @@ impl VaultUi {
                     }))
                     .trigger(trigger)
                     .content(move |_, _, cx| {
-                        let mut menu = div().w(px(240.)).p_1().flex().flex_col();
+                        let mut menu = div().w(px(240.)).p(px(design::SPACE_1)).flex().flex_col();
                         let Some(owner) = view.upgrade() else {
                             return menu.into_any_element();
                         };
@@ -388,8 +388,8 @@ impl VaultUi {
                                 return menu
                                     .child(
                                         div()
-                                            .p_2()
-                                            .text_sm()
+                                            .p(px(design::SPACE_2))
+                                            .text_size(px(design::FONT_BODY))
                                             .child(format!("Copy unavailable: {error:#}")),
                                     )
                                     .into_any_element();
@@ -469,7 +469,7 @@ impl VaultUi {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(4.));
+            .gap(px(design::SPACE_1));
         for &field in fields {
             let availability = options.iter().find(|option| option.field == field);
             if field == CopyField::Password && availability.is_none_or(|option| !option.permitted) {

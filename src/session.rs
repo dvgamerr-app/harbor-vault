@@ -69,6 +69,16 @@ pub fn verify(payload: &[u8]) -> Result<(Vec<u8>, String)> {
                 .verify(session, &fixed)
                 .map_err(|_| anyhow::anyhow!("Invalid ECDSA host binding signature"))?;
         }
+        b"ecdsa-sha2-nistp521" => {
+            // ring has no P-521, so ssh-key verifies this one.
+            ensure!(algorithm == typ, "Host algorithm mismatch");
+            let public = ssh_key::PublicKey::from_bytes(host).context("Invalid ECDSA host key")?;
+            let signature = ssh_key::Signature::new(public.algorithm(), raw.to_vec())
+                .context("Invalid ECDSA signature")?;
+            rsa::signature::Verifier::verify(public.key_data(), session, &signature)
+                .map_err(|_| anyhow::anyhow!("Invalid ECDSA host binding signature"))?;
+            key = &[];
+        }
         _ => bail!("Unsupported host key or host certificate"),
     }
     ensure!(key.is_empty(), "Trailing host key data");

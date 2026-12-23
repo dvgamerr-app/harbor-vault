@@ -17,6 +17,8 @@ pub struct TransferSummary {
     pub items: usize,
     pub folders: usize,
     pub excluded: usize,
+    /// Files carried by a ZIP archive; zero for every other format.
+    pub attachments: usize,
 }
 
 pub(crate) struct ExportData {
@@ -44,6 +46,106 @@ impl TransferFormat {
 
     pub fn includes(self, item: &Item) -> bool {
         !item.trash && (self != Self::Csv || matches!(item.kind, Kind::Login | Kind::Note))
+    }
+}
+
+/// Bounds the whole archive, both on disk and after decompression.
+pub(crate) const MAX_ZIP_BYTES: u64 = 1024 * 1024 * 1024;
+const MAX_ZIP_ENTRIES: usize = 10_000;
+
+/// Makes one attachment name a single portable path segment.
+pub(crate) fn safe_entry_name(name: &str) -> String {
+    let safe: String = name
+        .chars()
+        .map(|ch| {
+            if ch.is_control() || r#"/\<>:"|?*"#.contains(ch) {
+                '_'
+            } else {
+                ch
+            }
+        })
+        .collect();
+    if safe.trim_matches(['.', ' ']).is_empty() {
+        "attachment".into()
+    } else {
+        safe
+    }
+}
+
+/// A checked Bitwarden ZIP: `data.json` plus `attachments/<cipher id>/<file name>`.
+pub(crate) struct Archive {
+    zip: zip::ZipArchive<std::fs::File>,
+    /// Entry index and file name, by the cipher ID used in `data.json`.
+    pub files: BTreeMap<String, Vec<(usize, String)>>,
+}
+
+impl Archive {
+    pub fn open(path: &std::path::Path) -> Result<(Self, Json)> {
+        let file = std::fs::File::open(path).context("Cannot open the ZIP archive")?;
+        ensure!(
+            file.metadata()?.len() <= MAX_ZIP_BYTES,
+            "ZIP archive exceeds 1 GiB"
+        );
+        let mut zip = zip::ZipArchive::new(file).context("Invalid ZIP archive")?;
+        ensure!(
+            zip.len() <= MAX_ZIP_ENTRIES,
+            "ZIP archive has too many entries"
+        );
+        let mut data = None;
+        let mut files: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
+        let mut total = 0_u64;
+        for index in 0..zip.len() {
+            let entry = zip.by_index_raw(index).context("Invalid ZIP entry")?;
+            if entry.is_dir() {
+                continue;
+            }
+            total = total.saturating_add(entry.size());
+            ensure!(total <= MAX_ZIP_BYTES, "ZIP contents exceed 1 GiB");
+            let name = entry
+                .name()
+                .context("ZIP entry name is not UTF-8")?
+                .into_owned();
+            if name == "data.json" {
+                data = Some(index);
+                continue;
+            }
+            let (id, file) = name
+                .strip_prefix("attachments/")
+                .and_then(|rest| rest.split_once('/'))
+                .filter(|(id, file)| safe_entry_name(id) == *id && safe_entry_name(file) == *file)
+                .context("Unexpected or unsafe ZIP entry name; nothing was imported")?;
+            files
+                .entry(id.to_owned())
+                .or_default()
+                .push((index, file.to_owned()));
+        }
+        let mut archive = Self { zip, files };
+        let data = archive.read(data.context("ZIP archive has no data.json")?, MAX_BYTES)?;
+        let document =
+            Json(serde_json::from_slice(&data).map_err(|_| anyhow::anyhow!("Invalid data.json"))?);
+        let ids: HashSet<_> = array(&document.0, "items")?
+            .iter()
+            .filter_map(|row| row["id"].as_str())
+            .collect();
+        ensure!(
+            archive.files.keys().all(|id| ids.contains(id.as_str())),
+            "ZIP attachments must be stored under the ID of an item in data.json; nothing was imported"
+        );
+        Ok((archive, document))
+    }
+
+    /// Decompresses one entry, never trusting the size declared by its header.
+    pub fn read(&mut self, index: usize, limit: usize) -> Result<Zeroizing<Vec<u8>>> {
+        use std::io::Read;
+        let entry = self.zip.by_index(index).context("Cannot read ZIP entry")?;
+        ensure!(entry.size() <= limit as u64, "ZIP entry is too large");
+        let mut bytes = Zeroizing::new(Vec::with_capacity(entry.size() as usize));
+        entry
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .context("Corrupt ZIP entry")?;
+        ensure!(bytes.len() <= limit, "ZIP entry is too large");
+        Ok(bytes)
     }
 }
 
@@ -215,7 +317,7 @@ fn validate_dates(value: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn kind(value: i64) -> Result<Kind> {
+pub(crate) fn kind(value: i64) -> Result<Kind> {
     Ok(match value {
         1 => Kind::Login,
         2 => Kind::Note,
@@ -435,13 +537,31 @@ pub(crate) fn login_subtitle(item: &Item) -> Result<String> {
         .map_or_else(|| Ok(String::new()), |row| text(row, "userName"))
 }
 
-/// Fully validates and stages a personal plaintext export before any vault mutation.
 /// Converts personal CSV to the same validated item metadata as JSON imports.
 pub fn parse_csv(bytes: &[u8]) -> Result<Contents> {
+    let document = csv_document(bytes)?;
+    let mut staged = Contents::default();
+    let mut folders = BTreeMap::new();
+    for row in array(&document.0, "folders")? {
+        let name = text(row, "name")?;
+        folders.insert(name.clone(), name.clone());
+        staged.folders.push(name);
+    }
+    for (index, row) in array(&document.0, "items")?.iter().enumerate() {
+        let item = parse_item(row, &folders)
+            .with_context(|| format!("CSV item {} failed; nothing was imported", index + 1))?;
+        staged.items.push(item);
+    }
+    Ok(staged)
+}
+
+/// Rewrites personal CSV as a plaintext export document; a folder's name is also its ID.
+pub(crate) fn csv_document(bytes: &[u8]) -> Result<Json> {
     let rows = crate::csv_import::rows(bytes)?;
     ensure!(rows.len() > 1, "CSV contains no items");
     let header = &rows[0];
-    let mut staged = Contents::default();
+    let mut folders: Vec<String> = Vec::new();
+    let mut items = Json(Value::Array(Vec::new()));
     for (index, row) in rows[1..].iter().enumerate() {
         ensure!(
             row.len() == header.len(),
@@ -468,22 +588,20 @@ pub fn parse_csv(bytes: &[u8]) -> Result<Contents> {
                 .map(|ch| if ch == '\\' { '/' } else { ch })
                 .collect::<String>(),
         );
-        let mut folder_map = BTreeMap::new();
         if !folder.trim_matches(crate::search::whitespace).is_empty() {
             let leading = folder.bytes().take_while(|byte| *byte == b'/').count();
             folder.drain(..leading);
             crate::folders::validate_path(&folder)?;
             let mut parent = folder.as_str();
             loop {
-                if !staged.folders.iter().any(|name| name == parent) {
-                    staged.folders.push(parent.to_owned());
+                if !folders.iter().any(|name| name == parent) {
+                    folders.push(parent.to_owned());
                 }
                 let Some((next, _)) = parent.rsplit_once('/') else {
                     break;
                 };
                 parent = next;
             }
-            folder_map.insert(folder.to_string(), folder.to_string());
         } else {
             folder.clear();
         }
@@ -558,11 +676,19 @@ pub fn parse_csv(bytes: &[u8]) -> Result<Contents> {
             }
             value.0["login"] = json!({"username":or_null(alias("login_username","username")),"password":or_null(alias("login_password","password")),"totp":or_null(alias("login_totp","totp")),"uris":std::mem::take(&mut uris.0)});
         }
-        let item = parse_item(&value.0, &folder_map)
-            .with_context(|| format!("CSV item {} failed; nothing was imported", index + 1))?;
-        staged.items.push(item);
+        items
+            .0
+            .as_array_mut()
+            .expect("Initialized items")
+            .push(std::mem::take(&mut value.0));
     }
-    Ok(staged)
+    let folders: Vec<_> = folders
+        .into_iter()
+        .map(|name| json!({"id":name,"name":name}))
+        .collect();
+    let mut document = Json(json!({"encrypted":false,"folders":folders}));
+    document.0["items"] = std::mem::take(&mut items.0);
+    Ok(document)
 }
 
 fn csv_reprompt(value: &str) -> Result<i64> {

@@ -37,20 +37,7 @@ struct Request {
     fingerprint: String,
 }
 fn notification_url(endpoints: &Endpoints, id: &str) -> Result<Url> {
-    let base = match endpoints.api.as_str() {
-        "https://api.bitwarden.com" => "https://notifications.bitwarden.com".to_owned(),
-        "https://api.bitwarden.eu" => "https://notifications.bitwarden.eu".to_owned(),
-        _ => format!(
-            "{}/notifications",
-            endpoints
-                .api
-                .strip_suffix("/api")
-                .context("Invalid notification environment")?
-        ),
-    };
-    let mut url = Url::parse(&format!("{base}/anonymous-hub"))?;
-    url.set_scheme("wss")
-        .map_err(|()| anyhow::anyhow!("Invalid notification scheme"))?;
+    let mut url = hub::url(endpoints, "anonymous-hub")?;
     url.query_pairs_mut().append_pair("Token", id);
     Ok(url)
 }
@@ -271,6 +258,7 @@ impl Approval {
                 .header("Device-Identifier", device)
         };
         let response = post
+            .header("Device-Type", crate::login_challenge::device_type())
             .json(&body.0)
             .send()
             .context("Cannot send login request")?;
@@ -398,6 +386,7 @@ impl Approval {
                 .query(&[("code", self.request.code.as_str())])
         };
         let response = request
+            .header("Device-Type", crate::login_challenge::device_type())
             .send()
             .map_err(reqwest::Error::without_url)
             .context("Cannot fetch login approval")?;

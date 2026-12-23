@@ -347,7 +347,7 @@ impl VaultUi {
                         Ok(rows) => rows,
                         Err(error) => {
                             return div()
-                                .p_4()
+                                .p(px(design::SPACE_4))
                                 .text_color(rgb(0xa13333))
                                 .child(format!("Search failed: {error:#}"))
                                 .into_any_element();
@@ -381,9 +381,9 @@ impl VaultUi {
                     .w(px(360.))
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .p_2()
-                    .child(Input::new(&search).disabled(disabled))
+                    .gap(px(design::SPACE_2))
+                    .p(px(design::SPACE_2))
+                    .child(search_input(&search).disabled(disabled))
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
@@ -398,9 +398,9 @@ impl VaultUi {
                             .overflow_x_scroll()
                             .flex()
                             .flex_col()
-                            .gap_1()
+                            .gap(px(design::SPACE_1))
                             .when(options.is_empty(), |el| {
-                                el.child(div().p_4().child("No results found"))
+                                el.child(div().p(px(design::SPACE_4)).child("No results found"))
                             })
                             .children(options.into_iter().enumerate().map(|(index, option)| {
                                 let row_view = view.clone();
@@ -443,7 +443,7 @@ impl VaultUi {
                                     })
                                     .flex()
                                     .items_center()
-                                    .gap_1()
+                                    .gap(px(design::SPACE_1))
                                     .pl(px(option.depth as f32 * 16.))
                                     .child(if expandable {
                                         Button::new(SharedString::from(format!(
@@ -487,7 +487,7 @@ impl VaultUi {
                                                 .min_w_0()
                                                 .flex()
                                                 .items_center()
-                                                .gap_2()
+                                                .gap(px(design::SPACE_2))
                                                 .child(
                                                     div()
                                                         .size(px(16.))
@@ -508,7 +508,7 @@ impl VaultUi {
                                                         .flex()
                                                         .items_center()
                                                         .justify_center()
-                                                        .text_xs()
+                                                        .text_size(px(design::FONT_CAPTION))
                                                         .child(mark),
                                                 )
                                                 .child(
@@ -520,7 +520,7 @@ impl VaultUi {
                                                 )
                                                 .child(
                                                     div()
-                                                        .text_sm()
+                                                        .text_size(px(design::FONT_BODY))
                                                         .text_color(rgb(MUTED))
                                                         .child(option.item_count.to_string()),
                                                 ),

@@ -74,6 +74,17 @@ impl VaultUi {
             .upload
             .as_ref()
             .filter(|file| file.id == id);
+        if !busy
+            && !picking
+            && file.is_none()
+            && let Some(reason) = reason.as_ref()
+        {
+            return div()
+                .text_size(px(design::FONT_CAPTION))
+                .text_color(rgb(MUTED))
+                .child(reason.clone())
+                .into_any_element();
+        }
         let blocked = self.job.is_some()
             || picking
             || self.editor.is_some()
@@ -92,11 +103,7 @@ impl VaultUi {
             .id("attachment-upload-form")
             .flex()
             .flex_col()
-            .gap_3()
-            .p_3()
-            .border_1()
-            .border_color(rgb(LINE))
-            .rounded_md()
+            .gap(px(design::SPACE_2))
             .key_context("HarborAttachmentUpload")
             .when_some(self.attachment_picker.upload_focus.as_ref(), |el, focus| {
                 el.track_focus(focus)
@@ -107,78 +114,92 @@ impl VaultUi {
             .on_action(cx.listener(|this, _: &CancelAttachmentUpload, window, cx| {
                 this.cancel_attachment_upload(window, cx)
             }))
-            .child(
-                div()
-                    .text_sm()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Add attachment"),
-            )
-            .child(match file {
-                Some(file) => format!("{} · {} bytes", file.name, file.bytes),
-                None => "No file selected".into(),
-            })
-            .child(
-                div()
-                    .text_xs()
-                    .text_color(rgb(MUTED))
-                    .child("Maximum file size: 500 MiB"),
-            )
-            .when_some(reason.as_ref(), |el, reason| {
-                el.child(div().text_sm().text_color(rgb(MUTED)).child(reason.clone()))
+            .when_some(file, |el, file| {
+                el.child(
+                    div()
+                        .text_size(px(design::FONT_BODY))
+                        .child(format!("{} · {} bytes", file.name, file.bytes)),
+                )
             })
             .when(busy, |el| {
                 el.child(
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap(px(design::SPACE_2))
                         .child(gpui_component::spinner::Spinner::new())
-                        .child(format!("Uploading attachment… {percent}%")),
+                        .child(format!("Uploading… {percent}%")),
                 )
                 .child(gpui_component::progress::Progress::new().value(f32::from(percent)))
+            })
+            .when_some(reason, |el, reason| {
+                el.child(
+                    div()
+                        .text_size(px(design::FONT_CAPTION))
+                        .text_color(rgb(MUTED))
+                        .child(reason),
+                )
             })
             .child(
                 div()
                     .flex()
-                    .gap_2()
-                    .child(
-                        action(
-                            "choose-attachment-upload",
-                            if picking {
-                                "Checking file…"
-                            } else {
-                                "Choose file"
-                            },
-                        )
-                        .disabled(blocked || reason.is_some() && file.is_none())
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                this.choose_attachment_upload(&select_id, window, cx)
-                            },
-                        )),
-                    )
-                    .child(
-                        primary_action("submit-attachment-upload", "Upload")
-                            .disabled(blocked || file.is_none() || reason.is_some())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.submit_attachment_upload(generation, cx)
-                            })),
-                    )
-                    .child(
-                        action("cancel-attachment-upload", "Cancel")
-                            .disabled(
-                                !busy && !picking && file.is_none()
-                                    || busy
-                                        && self
-                                            .job
-                                            .as_ref()
-                                            .and_then(|job| job.transfer.as_ref())
-                                            .is_some_and(|control| control.is_committed()),
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(design::SPACE_2))
+                    .when(!busy, |el| {
+                        el.child(
+                            action(
+                                "choose-attachment-upload",
+                                if picking {
+                                    "Choosing file…"
+                                } else if file.is_some() {
+                                    "Choose another file"
+                                } else {
+                                    "Upload file"
+                                },
                             )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.cancel_attachment_upload(window, cx)
-                            })),
-                    ),
+                            .icon(gpui_component::Icon::default().path("icons/row-menu-attach.svg"))
+                            .tooltip("Select a file to upload immediately · up to 500 MiB")
+                            .disabled(blocked)
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    this.choose_attachment_upload(&select_id, window, cx)
+                                },
+                            )),
+                        )
+                    })
+                    .when(!busy && !picking && file.is_none(), |el| {
+                        el.child(
+                            div()
+                                .text_size(px(design::FONT_CAPTION))
+                                .text_color(rgb(MUTED))
+                                .child("Up to 500 MiB"),
+                        )
+                    })
+                    .when(!busy && file.is_some(), |el| {
+                        el.child(
+                            action("submit-attachment-upload", "Retry upload")
+                                .disabled(blocked || self.upload_reason(id).is_some())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.submit_attachment_upload(generation, cx)
+                                })),
+                        )
+                    })
+                    .when(busy || picking || file.is_some(), |el| {
+                        el.child(
+                            action("cancel-attachment-upload", "Cancel")
+                                .disabled(
+                                    busy && self
+                                        .job
+                                        .as_ref()
+                                        .and_then(|job| job.transfer.as_ref())
+                                        .is_some_and(|control| control.is_committed()),
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cancel_attachment_upload(window, cx)
+                                })),
+                        )
+                    }),
             )
             .into_any_element()
     }
@@ -290,19 +311,23 @@ impl VaultUi {
                         let focus = cx.focus_handle();
                         focus.focus(window);
                         this.attachment_picker.upload_focus = Some(focus);
-                        this.status = "Ready to upload the selected file.".into();
+                        this.status.clear();
                         if let Some(reason) = this.upload_reason(&id) {
                             this.error = reason;
+                        } else {
+                            this.submit_attachment_upload(generation, cx);
                         }
                     }
                     Ok(None) => this.status = "Attachment upload selection cancelled.".into(),
                     Err(error) => this.error = format!("{error:#}"),
                 }
+                this.notify_folder_dialog(cx);
                 cx.notify();
             }) {
                 eprintln!("Attachment upload selection discarded: {error}");
             }
         }));
+        self.notify_folder_dialog(cx);
         cx.notify();
     }
 

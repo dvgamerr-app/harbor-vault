@@ -1,5 +1,5 @@
 //! Memory-only standard login-with-device requester, bound to one account and RSA key.
-mod hub;
+pub(crate) mod hub;
 mod request;
 use crate::{
     login_challenge::{
@@ -30,6 +30,7 @@ pub struct View {
 struct Verification {
     step: LoginStep,
     methods: Vec<LoginStep>,
+    webauthn: Value,
     hint: Option<String>,
     email_sent: bool,
     expires: Instant,
@@ -187,6 +188,7 @@ impl Pending {
         self.verification = Some(Verification {
             step: LoginStep::NewDevice,
             methods: Vec::new(),
+            webauthn: Value::Null,
             hint: None,
             email_sent: false,
             expires: Instant::now() + login_challenge::LOGIN_TIMEOUT,
@@ -241,15 +243,33 @@ impl Pending {
         remember: RememberChoice,
     ) -> Result<Option<LoginGrant>> {
         self.alive()?;
+        let step = self.step().context("No verification is pending")?;
+        if step == LoginStep::WebAuthn {
+            // A server challenge is single use, so request a fresh one before signing.
+            self.two_factor = Zeroizing::new(String::new());
+            if let Some(grant) = self.exchange()? {
+                return Ok(Some(grant));
+            }
+            let verification = self
+                .verification
+                .as_ref()
+                .context("No verification is pending")?;
+            ensure!(
+                verification.step == LoginStep::WebAuthn,
+                "Security key sign-in is no longer offered. Sign in again"
+            );
+            self.two_factor = login_challenge::security_key_token(
+                &verification.webauthn,
+                &self.endpoints.identity,
+            )?;
+            self.remember = remember;
+            return self.exchange();
+        }
         ensure!(
             !code.trim().is_empty() && code.len() <= 2048 && !code.chars().any(char::is_control),
             "Enter a valid verification code"
         );
-        let verification = self
-            .verification
-            .as_ref()
-            .context("No verification is pending")?;
-        if verification.step == LoginStep::NewDevice {
+        if step == LoginStep::NewDevice {
             self.device_otp = Zeroizing::new(code.into());
         } else {
             self.two_factor = Zeroizing::new(code.trim().into());
@@ -336,18 +356,8 @@ impl Pending {
                     verification.hint = None;
                 } else {
                     let providers = &token.0["TwoFactorProviders2"];
-                    verification.methods = [
-                        LoginStep::Email,
-                        LoginStep::Authenticator,
-                        LoginStep::Yubikey,
-                    ]
-                    .into_iter()
-                    .filter(|method| {
-                        method
-                            .provider()
-                            .is_some_and(|id| providers.get(id).is_some())
-                    })
-                    .collect();
+                    verification.methods = login_challenge::two_step(providers)?.1;
+                    verification.webauthn = providers["7"].clone();
                     verification.hint = match &providers["1"]["Email"] {
                         Value::Null => None,
                         Value::String(hint)
@@ -434,6 +444,8 @@ impl Pending {
         server::response(
             self.client
                 .post(format!("{}{path}", self.endpoints.api))
+                // The server matches the approval request against the device type.
+                .header("Device-Type", login_challenge::device_type())
                 .json(&body.0)
                 .send()
                 .context("Cannot send device-login verification email")?,

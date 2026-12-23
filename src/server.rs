@@ -4,6 +4,7 @@ mod assignment;
 mod attachments;
 mod events;
 mod favorite;
+mod import;
 mod ownership;
 mod row_actions;
 mod row_copy;
@@ -455,6 +456,16 @@ pub struct Session {
     cached_unlock: bool,
     remembered_device: Option<crate::remember_device::Store>,
     verified_item: Option<String>,
+    /// RemoveUnlockWithPin from the last Sync; `None` keeps what is already recorded.
+    pin_forbidden: Option<bool>,
+    /// When this decrypted session was created; a newer persisted shared Lock revokes it.
+    opened_at: u64,
+    /// Push listener of this session; dropping the session stops it.
+    push: crate::notifications::Feed,
+}
+fn now_millis() -> u64 {
+    // A clock before the epoch yields zero, so any persisted Lock wins.
+    u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default()
 }
 enum LoginProof<'a> {
     Master {
@@ -499,6 +510,7 @@ impl Session {
         self.access = Zeroizing::new(access.into());
         self.refresh = Zeroizing::new(refresh.into());
         self.expires = Instant::now() + Duration::from_secs(lifetime);
+        self.push.publish(&self.access, self.expires);
         self.last_sync = Some(chrono::Utc::now().timestamp_millis());
         Ok(())
     }
@@ -515,6 +527,10 @@ impl Session {
                 .as_ref()
                 .and_then(|modern| modern.state.user_id.as_deref())
         })
+    }
+    #[cfg(target_os = "windows")]
+    pub(crate) fn opened_at(&self) -> u64 {
+        self.opened_at
     }
     #[cfg(target_os = "windows")]
     pub(crate) fn shared_snapshot(
@@ -549,6 +565,7 @@ impl Session {
                 user: context.subject().parse()?,
             },
             key,
+            opened_at: self.opened_at,
         }))
     }
     #[cfg(target_os = "windows")]
@@ -633,6 +650,25 @@ impl Session {
         format: crate::vault_transfer::TransferFormat,
         file_password: &str,
     ) -> Result<crate::vault_transfer::ExportData> {
+        self.export_selected(password, format, file_password, false)
+    }
+
+    /// JSON whose values stay encrypted under this account's key.
+    pub(crate) fn export_account_data(
+        &self,
+        password: &str,
+    ) -> Result<crate::vault_transfer::ExportData> {
+        let format = crate::vault_transfer::TransferFormat::Json;
+        self.export_selected(password, format, "", true)
+    }
+
+    fn export_selected(
+        &self,
+        password: &str,
+        format: crate::vault_transfer::TransferFormat,
+        file_password: &str,
+        account_bound: bool,
+    ) -> Result<crate::vault_transfer::ExportData> {
         use crate::vault_transfer::{ExportData, Json, TransferFormat, TransferSummary};
         self.can_export_personal()?;
         let cache = self
@@ -647,6 +683,13 @@ impl Session {
         let order = self.export_policy.folder_order();
         let mut folder_ids = std::collections::HashSet::new();
         let mut document = Json(json!({"encrypted":false,"folders":[],"items":[]}));
+        if account_bound {
+            document.0["encrypted"] = true.into();
+            let mut validation = [0; 16];
+            OsRng.fill_bytes(&mut validation);
+            document.0["encKeyValidation_DO_NOT_EDIT"] =
+                encrypt(STANDARD.encode(validation).as_bytes(), &self.key)?.into();
+        }
         for id in order {
             validate_identifier(id)?;
             ensure!(folder_ids.insert(id), "Duplicate export folder ID");
@@ -654,6 +697,11 @@ impl Session {
                 .folders
                 .get(id)
                 .context("Export folder snapshot is inconsistent; sync again")?;
+            let name = if account_bound {
+                encrypt(name.as_bytes(), &self.key)?
+            } else {
+                name.clone()
+            };
             document.0["folders"]
                 .as_array_mut()
                 .expect("Initialized folders")
@@ -670,6 +718,7 @@ impl Session {
             items: 0,
             folders: 0,
             excluded: 0,
+            attachments: 0,
         };
         for item in &self.data.items {
             let raw = self
@@ -701,7 +750,11 @@ impl Session {
             } else {
                 raw
             };
-            let mut row = crate::server_export::cipher(export_raw, &key)?;
+            let mut row = if account_bound {
+                crate::server_export::account_cipher(raw)?
+            } else {
+                crate::server_export::cipher(export_raw, &key)?
+            };
             if format == TransferFormat::Csv {
                 let folder = raw["folderId"]
                     .as_str()
@@ -910,6 +963,9 @@ impl Session {
         if let Some(cache) = &self.cache {
             cache.write(snapshot())?;
         }
+        if let (Some(base), Some(forbidden)) = (&self.cache_base, self.pin_forbidden) {
+            crate::pin_unlock::apply_policy(base, &self.saved_account()?, forbidden)?;
+        }
         if let (Some(base), Some(subject)) = (&self.cache_base, &self.subject) {
             crate::server_cache::Cache::shared(
                 base,
@@ -921,6 +977,19 @@ impl Session {
             .write(snapshot())?;
         }
         Ok(())
+    }
+
+    /// Restores the password cache with the user key released by PIN or Windows Hello unlock.
+    pub(crate) fn unlock_with_user_key(
+        base: &std::path::Path,
+        address: &str,
+        email: &str,
+        key: &[u8],
+    ) -> Result<Self> {
+        let (cache, saved) =
+            crate::server_cache::Cache::password_cache_for_shared(base, address, email, key)?
+                .context("No saved vault for this account and server; sign in online first")?;
+        Self::restore_cached(base, address, email, Some(cache), None, saved)
     }
 
     /// Unlocks a previously authenticated snapshot locally, without contacting a server.
@@ -1100,6 +1169,9 @@ impl Session {
             cached_unlock: true,
             remembered_device: None,
             verified_item: None,
+            pin_forbidden: None,
+            opened_at: now_millis(),
+            push: Default::default(),
             search_cache: Default::default(),
         };
         for index in 0..session.data.items.len() {
@@ -1180,6 +1252,24 @@ impl Session {
             .as_ref()
             .context("Sync to load Send policy permissions")?
             .send_policy_options()
+    }
+
+    /// Maximum session timeout policy from the last Sync, including after a cached unlock.
+    pub fn timeout_policy(&self) -> Option<&crate::session_timeout::Policy> {
+        self.organization_directory
+            .as_ref()
+            .and_then(|directory| directory.timeout_policy())
+    }
+
+    /// Merged organization generator requirements from the last sync, also after cached unlock.
+    ///
+    /// # Errors
+    /// Rejects policy records that could not be understood.
+    pub fn generator_policy(&self) -> Result<crate::generator::Policy> {
+        self.organization_directory.as_ref().map_or_else(
+            || Ok(Default::default()),
+            crate::organizations::Directory::generator_policy,
+        )
     }
 
     pub fn creation_options(&self) -> crate::creation::Options {
@@ -2032,6 +2122,8 @@ impl Session {
                     "Email two-step login required. Continue in the native sign-in flow",
                 LoginStep::Yubikey =>
                     "YubiKey two-step login required. Continue in the native sign-in flow",
+                LoginStep::WebAuthn =>
+                    "Security key two-step login required. Continue in the native sign-in flow",
             }),
         }
     }
@@ -2300,6 +2392,9 @@ impl Session {
             cached_unlock: false,
             remembered_device: None,
             verified_item: None,
+            pin_forbidden: None,
+            opened_at: now_millis(),
+            push: Default::default(),
             search_cache: Default::default(),
         };
         drop(token);
@@ -2333,6 +2428,7 @@ impl Session {
                     }
                 }
             }
+            self.push.publish(&self.access, self.expires);
             self.persist_cache()?;
         }
         Ok(())
@@ -2427,6 +2523,16 @@ impl Session {
         Ok(())
     }
 
+    /// Starts push notifications for this account, replacing an earlier listener.
+    ///
+    /// # Errors
+    /// Rejects an unsupported server or a worker that cannot be started.
+    pub fn start_notifications(&mut self) -> Result<crate::notifications::Listener> {
+        let device = device_id()?;
+        self.push
+            .start(&self.endpoints, device, &self.access, self.expires)
+    }
+
     /// Reports when a periodic check is eligible, without contacting the server.
     pub fn background_sync_due(&self, now: i64) -> bool {
         crate::background_sync::due(self.last_sync, now)
@@ -2490,6 +2596,7 @@ impl Session {
             identity.as_deref(),
         )?;
         let premium = premium_from_profile(profile)?;
+        self.pin_forbidden = crate::pin_unlock::policy_forbids(v).or(self.pin_forbidden);
         let organization_context =
             crate::server_org::KeyContext::prepare(organization_keys.as_ref(), &self.key)?;
         if let Some(modern) = &mut self.modern {
@@ -3710,6 +3817,9 @@ pub fn self_check() -> Result<()> {
         cached_unlock: false,
         remembered_device: None,
         verified_item: None,
+        pin_forbidden: None,
+        opened_at: now_millis(),
+        push: Default::default(),
         search_cache: Default::default(),
     };
     let enc = |s: &str| encrypt(s.as_bytes(), &session.key);
@@ -3850,6 +3960,9 @@ mod tests {
             cached_unlock: false,
             remembered_device: None,
             verified_item: None,
+            pin_forbidden: None,
+            opened_at: now_millis(),
+            push: Default::default(),
             search_cache: Default::default(),
         };
         session.apply_sync(&sync).unwrap();

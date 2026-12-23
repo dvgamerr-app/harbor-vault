@@ -418,7 +418,7 @@ impl Render for AttachmentBody {
                         .find(|item| item.id == target.id)
                         .cloned()
                 });
-            let mut content = div().flex().flex_col().gap_3();
+            let mut content = div().flex().flex_col().gap(px(design::SPACE_3));
             if this
                 .job
                 .as_ref()

@@ -74,6 +74,8 @@ pub enum LoginStep {
     Authenticator,
     Email,
     Yubikey,
+    /// FIDO2 WebAuthn; `complete` shows the Windows security key dialog and ignores the code.
+    WebAuthn,
 }
 impl LoginStep {
     pub(crate) fn provider(self) -> Option<&'static str> {
@@ -82,6 +84,7 @@ impl LoginStep {
             Self::Authenticator => Some("0"),
             Self::Email => Some("1"),
             Self::Yubikey => Some("3"),
+            Self::WebAuthn => Some("7"),
         }
     }
 }
@@ -132,22 +135,11 @@ pub(crate) fn classify(status: StatusCode, value: &Value) -> Result<Reply> {
             ),
             "This server requires a newer app version. Update Harbor Vault and sign in again."
         );
-        if let Some(providers) = value["TwoFactorProviders2"]
+        if value["TwoFactorProviders2"]
             .as_object()
-            .filter(|providers| !providers.is_empty())
+            .is_some_and(|providers| !providers.is_empty())
         {
-            let step = [
-                LoginStep::Yubikey,
-                LoginStep::Authenticator,
-                LoginStep::Email,
-            ]
-            .into_iter()
-            .find(|method| {
-                method
-                    .provider()
-                    .is_some_and(|id| providers.contains_key(id))
-            })
-            .context("This sign-in requires a two-step provider that is not supported yet")?;
+            let (step, _) = two_step(&value["TwoFactorProviders2"])?;
             return Ok(Reply::Challenge(step));
         }
         if value["ErrorModel"]["Message"].as_str() == Some("new device verification required") {
@@ -171,6 +163,63 @@ pub(crate) fn classify(status: StatusCode, value: &Value) -> Result<Reply> {
         },
     )
     .into())
+}
+
+/// The method to show first, in Desktop's order, and every supported method the server offers.
+///
+/// # Errors
+/// Names the provider when none of the offered ones is supported.
+pub(crate) fn two_step(providers: &Value) -> Result<(LoginStep, Vec<LoginStep>)> {
+    let methods: Vec<_> = [
+        LoginStep::Email,
+        LoginStep::Authenticator,
+        LoginStep::Yubikey,
+        LoginStep::WebAuthn,
+    ]
+    .into_iter()
+    .filter(|method| *method != LoginStep::WebAuthn || cfg!(target_os = "windows"))
+    .filter(|method| {
+        method
+            .provider()
+            .is_some_and(|id| providers.get(id).is_some())
+    })
+    .collect();
+    let preferred = [
+        LoginStep::WebAuthn,
+        LoginStep::Yubikey,
+        LoginStep::Authenticator,
+        LoginStep::Email,
+    ]
+    .into_iter()
+    .find(|method| methods.contains(method))
+    .with_context(|| unsupported_providers(providers))?;
+    Ok((preferred, methods))
+}
+
+/// Signs the server's provider-7 challenge with the Windows security key dialog.
+///
+/// # Errors
+/// Rejects foreign challenges; cancellation and authenticator failures can be retried.
+pub(crate) fn security_key_token(options: &Value, identity: &str) -> Result<Zeroizing<String>> {
+    let request = crate::webauthn_login::Request::new(options, identity)?;
+    let assertion = crate::webauthn_login::assert(&request).context(LoginRejected(
+        "Security key verification failed or was cancelled",
+    ))?;
+    Ok(Zeroizing::new(request.token(&assertion)))
+}
+
+fn unsupported_providers(providers: &Value) -> &'static str {
+    if providers.get("6").is_some() {
+        "This organization requires Duo two-step sign-in, which is not supported: Duo returns \
+         its result through a bitwarden:// link that this app does not register"
+    } else if providers.get("2").is_some() {
+        "This account uses Duo two-step sign-in, which is not supported: Duo returns its result \
+         through a bitwarden:// link that this app does not register"
+    } else if providers.get("7").is_some() {
+        "Security key (FIDO2 WebAuthn) two-step sign-in is supported only on Windows"
+    } else {
+        "This sign-in requires a two-step provider that is not supported yet"
+    }
 }
 
 pub(crate) fn retryable(error: &anyhow::Error) -> bool {
@@ -233,6 +282,7 @@ pub struct PendingLogin {
     device: String,
     step: LoginStep,
     methods: Vec<LoginStep>,
+    webauthn: Value,
     email_hint: Option<String>,
     email_sent: bool,
     required_policy: Option<crate::password_policy::Policy>,
@@ -357,6 +407,7 @@ impl PendingLogin {
             device: device.to_owned(),
             step: LoginStep::NewDevice,
             methods: Vec::new(),
+            webauthn: Value::Null,
             email_hint: None,
             email_sent: false,
             required_policy: None,
@@ -422,7 +473,7 @@ impl PendingLogin {
         remember: RememberChoice,
     ) -> Result<Option<LoginGrant>> {
         self.ensure_alive()?;
-        if code.is_empty() {
+        if code.is_empty() && self.step != LoginStep::WebAuthn {
             return Err(LoginRejected("Enter a verification code").into());
         }
         self.remember_choice = if self.step == LoginStep::NewDevice {
@@ -434,6 +485,18 @@ impl PendingLogin {
             LoginStep::NewDevice => self.device_otp = Zeroizing::new(code.to_owned()),
             LoginStep::Authenticator | LoginStep::Email | LoginStep::Yubikey => {
                 self.two_factor = Zeroizing::new(code.trim().to_owned());
+            }
+            LoginStep::WebAuthn => {
+                // A server challenge is single use, so request a fresh one before signing.
+                self.two_factor = Zeroizing::new(String::new());
+                if let Some(grant) = self.exchange()? {
+                    return Ok(Some(grant));
+                }
+                ensure!(
+                    self.step == LoginStep::WebAuthn,
+                    "Security key sign-in is no longer offered. Sign in again"
+                );
+                self.two_factor = security_key_token(&self.webauthn, &self.endpoints.identity)?;
             }
         }
         self.exchange()
@@ -512,18 +575,7 @@ impl PendingLogin {
                         self.required_policy = Some(policy);
                     }
                     let providers = &token.0["TwoFactorProviders2"];
-                    self.methods = [
-                        LoginStep::Email,
-                        LoginStep::Authenticator,
-                        LoginStep::Yubikey,
-                    ]
-                    .into_iter()
-                    .filter(|method| {
-                        method
-                            .provider()
-                            .is_some_and(|id| providers.get(id).is_some())
-                    })
-                    .collect();
+                    self.methods = two_step(providers)?.1;
                     self.email_hint = match &providers["1"]["Email"] {
                         Value::Null => None,
                         Value::String(hint)
@@ -533,6 +585,7 @@ impl PendingLogin {
                         }
                         _ => anyhow::bail!("Invalid two-step email destination"),
                     };
+                    self.webauthn = providers["7"].clone();
                     if !self.methods.contains(&self.step) {
                         self.step = step;
                         self.two_factor = Zeroizing::new(String::new());

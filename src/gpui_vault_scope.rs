@@ -69,7 +69,7 @@ impl VaultUi {
         div()
             .flex()
             .flex_col()
-            .gap_1()
+            .gap(px(design::SPACE_1))
             .children(
                 rows.into_iter()
                     .enumerate()
@@ -94,12 +94,21 @@ impl VaultUi {
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap_2()
-                                    .w_full()
+                                    .gap(px(design::SPACE_2))
+                                    .w(px(design::SIDEBAR_WIDTH
+                                        - design::SPACE_3 * 2.
+                                        - design::SPACE_2
+                                        - design::SPACE_3 * 2.
+                                        - 2.))
                                     .min_w_0()
-                                    .when(depth > 0, |el| el.pl_4())
+                                    .when(depth > 0, |el| el.pl(px(design::SPACE_4)))
                                     .child(div().flex_1().min_w_0().truncate().child(label))
-                                    .child(div().flex_none().text_sm().child(count.to_string())),
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(px(design::FONT_BODY))
+                                            .child(count.to_string()),
+                                    ),
                             )
                             .when(
                                 self.page == "Vault"

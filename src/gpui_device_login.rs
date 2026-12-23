@@ -1,6 +1,7 @@
 //! Native known-device gate and fingerprint waiting view; approval IO runs in a worker.
 use super::{AuthRoute, CancelLogin, INK, JobKind, LINE, MUTED, VaultUi, action};
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
+use gpui_component::scroll::ScrollableElement;
 use gpui_component::{Disableable, button::ButtonVariants};
 use harbor_vault::{design, login_challenge::LoginControl, server};
 use std::sync::{
@@ -211,28 +212,42 @@ impl VaultUi {
             }))
             .w(px(496.))
             .max_h_full()
+            .relative()
+            .track_scroll(&self.auth_scroll)
             .overflow_y_scroll()
-            .p_8()
+            .vertical_scrollbar(&self.auth_scroll)
+            .p(px(design::SPACE_8))
             .bg(rgb(0xffffff))
             .border_1()
             .border_color(rgb(LINE))
-            .rounded_2xl()
+            .rounded(px(design::PANEL_RADIUS))
             .flex()
             .flex_col()
-            .gap_4()
-            .child(div().text_3xl().text_color(rgb(INK)).child("Harbor Vault"))
-            .child(div().text_xl().child("Log in with device"));
+            .gap(px(design::SPACE_4))
+            .child(
+                div()
+                    .text_size(px(design::FONT_TITLE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK))
+                    .child("Harbor Vault"),
+            )
+            .child(
+                div()
+                    .text_size(px(design::FONT_SUBHEADING))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Log in with device"),
+            );
         if let Some(view) = view {
             card=card.child(view.email.clone()).child("A notification has been sent to your logged-in devices. Approve this login from another device.")
-                .child(div().text_sm().text_color(rgb(MUTED)).child("Verify that this fingerprint phrase matches the phrase shown on your other device."))
-                .child(div().p_4().bg(rgb(design::BACKGROUND)).rounded_lg().child(view.fingerprint.clone()))
+                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Verify that this fingerprint phrase matches the phrase shown on your other device."))
+                .child(div().p(px(design::SPACE_4)).bg(rgb(design::BACKGROUND)).rounded(px(design::PANEL_RADIUS)).child(view.fingerprint.clone()))
                 .child(action("device-management","Manage your devices").link().on_click(cx.listener(|this,_,_,cx| {
                     if let Some(view)=&this.device_view {cx.open_url(&view.device_management_url);}
                 })));
             if let Some(error) = &view.connection_error {
                 card = card.child(
                     div()
-                        .text_sm()
+                        .text_size(px(design::FONT_BODY))
                         .text_color(rgb(0xa13333))
                         .child(error.clone()),
                 );
@@ -256,7 +271,7 @@ impl VaultUi {
             })
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(design::FONT_BODY))
                     .text_color(rgb(MUTED))
                     .child("Need another option?"),
             )
@@ -276,7 +291,7 @@ impl VaultUi {
             .when(!self.error.is_empty(), |card| {
                 card.child(
                     div()
-                        .text_sm()
+                        .text_size(px(design::FONT_BODY))
                         .text_color(rgb(0xa13333))
                         .child(self.error.clone()),
                 )

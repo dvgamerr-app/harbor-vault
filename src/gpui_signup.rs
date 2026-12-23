@@ -4,6 +4,7 @@ use super::{
     primary_action,
 };
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
+use gpui_component::scroll::ScrollableElement;
 use gpui_component::{
     Disableable, WindowExt, button::ButtonVariants, checkbox::Checkbox, dialog::DialogButtonProps,
 };
@@ -332,17 +333,31 @@ impl VaultUi {
             .id("signup")
             .w(px(496.))
             .max_h_full()
+            .relative()
+            .track_scroll(&self.auth_scroll)
             .overflow_y_scroll()
-            .p_8()
+            .vertical_scrollbar(&self.auth_scroll)
+            .p(px(design::SPACE_8))
             .bg(rgb(0xffffff))
             .border_1()
             .border_color(rgb(LINE))
-            .rounded_2xl()
+            .rounded(px(design::PANEL_RADIUS))
             .flex()
             .flex_col()
-            .gap_4()
-            .child(div().text_3xl().child("Harbor Vault"))
-            .child(div().text_xl().text_color(rgb(INK)).child(title));
+            .gap(px(design::SPACE_4))
+            .child(
+                div()
+                    .text_size(px(design::FONT_TITLE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child("Harbor Vault"),
+            )
+            .child(
+                div()
+                    .text_size(px(design::FONT_SUBHEADING))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK))
+                    .child(title),
+            );
         match step {
             Step::Start => {
                 card = card.child(self.server_environment_controls(cx));
@@ -375,13 +390,13 @@ impl VaultUi {
                                     this.submit_signup(window, cx)
                                 })),
                         )
-                        .child(div().text_sm().text_color(rgb(MUTED)).child(
+                        .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(
                             "By continuing, you agree to the Terms of Service and Privacy Policy.",
                         ))
                         .child(
                             div()
                                 .flex()
-                                .gap_2()
+                                .gap(px(design::SPACE_2))
                                 .child(action("signup-terms", "Terms of Service").link().on_click(
                                     |_, _, cx| cx.open_url("https://bitwarden.com/terms/"),
                                 ))
@@ -420,15 +435,16 @@ impl VaultUi {
                 };
                 card = card.child(view.map_or(String::new(), |view| view.email.clone()))
                     .child(self.auth_password_field(false, cx))
-                    .child(div().text_sm().text_color(rgb(MUTED)).child("Use at least 12 characters. Your master password cannot be recovered if you forget it!"))
-                    .child(div().flex().gap_1().children((0..4).map(|index| div().flex_1().h(px(4.)).rounded_sm().bg(rgb(if score.is_some_and(|score| index < score.max(1)) { if score.unwrap_or(0) < 3 { 0xb45309 } else { 0x16803c } } else { LINE })))))
-                    .child(div().text_sm().child(strength))
+                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Use at least 12 characters. Your master password cannot be recovered if you forget it!"))
+                    .child(div().flex().gap(px(design::SPACE_1)).children((0..4).map(|index| div().flex_1().h(px(4.)).rounded(px(design::SPACE_1)).bg(rgb(if score.is_some_and(|score| index < score.max(1)) { if score.unwrap_or(0) < 3 { 0xb45309 } else { 0x16803c } } else { LINE })))))
+                    .child(div().text_size(px(design::FONT_BODY)).child(strength))
                     .child(self.auth_password_field(true, cx))
                     .child(field("Master password hint (optional)", &self.signup_hint, busy))
-                    .child(div().text_sm().text_color(rgb(MUTED)).child(format!("{}/50", self.signup_hint.read(cx).value().encode_utf16().count())))
+                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(format!("{}/50", self.signup_hint.read(cx).value().encode_utf16().count())))
                     .child(Checkbox::new("signup-breaches").min_h(px(32.)).label("Check known data breaches for this password").checked(self.signup_breaches).disabled(busy)
                         .on_click(cx.listener(|this, checked, _, cx| { this.signup_breaches = *checked; cx.notify(); })))
-                    .child(primary_action("signup-create", "Create account").disabled(busy).on_click(cx.listener(|this, _, window, cx| this.submit_signup(window, cx))));
+                    .child(primary_action("signup-create", "Create account").loading(busy)
+                        .disabled(busy).on_click(cx.listener(|this, _, window, cx| this.submit_signup(window, cx))));
             }
             Step::Confirm(risk) => {
                 card = card

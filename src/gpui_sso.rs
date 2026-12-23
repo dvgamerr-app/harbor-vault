@@ -3,6 +3,7 @@ use super::{
     AuthRoute, CancelSso, INK, JobKind, LINE, MUTED, VaultUi, action, field, input, primary_action,
 };
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
+use gpui_component::scroll::ScrollableElement;
 use gpui_component::{
     Disableable, StyledExt, WindowExt, button::ButtonVariants, checkbox::Checkbox,
     dialog::DialogButtonProps,
@@ -32,18 +33,29 @@ impl VaultUi {
                 div()
                     .id("key-connector-lock")
                     .w(px(496.))
-                    .p_8()
+                    .p(px(design::SPACE_8))
                     .bg(rgb(0xffffff))
                     .border_1()
                     .border_color(rgb(LINE))
-                    .rounded_2xl()
+                    .rounded(px(design::PANEL_RADIUS))
                     .flex()
                     .flex_col()
-                    .gap_4()
-                    .child(div().text_3xl().child("Harbor Vault"))
-                    .child(div().text_xl().child("Unlock your vault"))
+                    .gap(px(design::SPACE_4))
+                    .child(
+                        div()
+                            .text_size(px(design::FONT_TITLE))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Harbor Vault"),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(design::FONT_SUBHEADING))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("Unlock your vault"),
+                    )
                     .child(account.email.clone())
                     .child("Connect to your organization to unlock. Network access is required.")
+                    .child(self.quick_unlock_controls(cx))
                     .child(
                         primary_action("reconnect-key-connector", "Unlock")
                             .disabled(busy)
@@ -373,6 +385,7 @@ impl VaultUi {
             }
             self.bind_auth_inputs(window, cx);
             match view.step {
+                Step::Verification(LoginStep::WebAuthn) => self.sso_focus.focus(window),
                 Step::Verification(_) => self.otp.update(cx, |state, cx| state.focus(window, cx)),
                 Step::MasterPassword => self.master.update(cx, |state, cx| state.focus(window, cx)),
                 Step::SetMasterPassword
@@ -424,50 +437,64 @@ impl VaultUi {
             .id("sso-login-card")
             .w(px(496.))
             .max_h_full()
+            .relative()
+            .track_scroll(&self.auth_scroll)
             .overflow_y_scroll()
-            .p_8()
+            .vertical_scrollbar(&self.auth_scroll)
+            .p(px(design::SPACE_8))
             .bg(rgb(0xffffff))
             .border_1()
             .border_color(rgb(LINE))
-            .rounded_2xl()
+            .rounded(px(design::PANEL_RADIUS))
             .flex()
             .flex_col()
-            .gap_4()
-            .child(div().text_3xl().text_color(rgb(INK)).child("Harbor Vault"))
+            .gap(px(design::SPACE_4))
             .child(
-                div().text_xl().child(match step {
-                    Step::ConnectorMigration => "Verify your organization to log in",
-                    Step::MasterPassword => "Unlock your vault",
-                    Step::DeviceApproval => "Device approval required",
-                    Step::TdeRegistration => "Logged in!",
-                    Step::WaitingForDevice
-                        if self
-                            .sso_view
-                            .as_ref()
-                            .is_some_and(|view| view.admin_request) =>
-                    {
-                        "Admin approval requested"
-                    }
-                    Step::WaitingForDevice => "Log in with device",
-                    Step::KeyConnector
-                        if self
-                            .sso_view
-                            .as_ref()
-                            .is_some_and(|view| view.connector_confirmation.is_some()) =>
-                    {
-                        if self
-                            .sso_view
-                            .as_ref()
-                            .and_then(|view| view.connector_confirmation.as_ref())
-                            .is_some_and(|confirmation| confirmation.organization_name.is_some())
+                div()
+                    .text_size(px(design::FONT_TITLE))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(rgb(INK))
+                    .child("Harbor Vault"),
+            )
+            .child(
+                div()
+                    .text_size(px(design::FONT_SUBHEADING))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .child(match step {
+                        Step::ConnectorMigration => "Verify your organization to log in",
+                        Step::MasterPassword => "Unlock your vault",
+                        Step::DeviceApproval => "Device approval required",
+                        Step::TdeRegistration => "Logged in!",
+                        Step::WaitingForDevice
+                            if self
+                                .sso_view
+                                .as_ref()
+                                .is_some_and(|view| view.admin_request) =>
                         {
-                            "Verify your organization to log in"
-                        } else {
-                            "Verify your domain to log in"
+                            "Admin approval requested"
                         }
-                    }
-                    _ => "Log in with SSO",
-                }),
+                        Step::WaitingForDevice => "Log in with device",
+                        Step::KeyConnector
+                            if self
+                                .sso_view
+                                .as_ref()
+                                .is_some_and(|view| view.connector_confirmation.is_some()) =>
+                        {
+                            if self
+                                .sso_view
+                                .as_ref()
+                                .and_then(|view| view.connector_confirmation.as_ref())
+                                .is_some_and(|confirmation| {
+                                    confirmation.organization_name.is_some()
+                                })
+                            {
+                                "Verify your organization to log in"
+                            } else {
+                                "Verify your domain to log in"
+                            }
+                        }
+                        _ => "Log in with SSO",
+                    }),
             )
             .child(self.email.read(cx).value().to_string());
         match step {
@@ -479,14 +506,14 @@ impl VaultUi {
                 {
                     card = card.child("Restoring your authenticated account…");
                 } else {
-                    card=card.child(div().text_sm().text_color(rgb(MUTED)).child("Continue logging in in your web browser. Return here after authentication."))
+                    card=card.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Continue logging in in your web browser. Return here after authentication."))
                 .child(action("reopen-sso","Open browser again").disabled(self.sso_view.is_none()).on_click(cx.listener(|this,_,_,cx|this.reopen_sso(cx))));
                 }
             }
             Step::Verification(method) => {
                 card = card
                     .child(
-                        div().text_sm().child(match method {
+                        div().text_size(px(design::FONT_BODY)).child(match method {
                             LoginStep::Email => self
                                 .sso_view
                                 .as_ref()
@@ -499,10 +526,16 @@ impl VaultUi {
                                 "Insert your YubiKey, then touch its button to enter the code."
                                     .into()
                             }
+                            LoginStep::WebAuthn => {
+                                "Choose Continue, then use your security key in the Windows dialog."
+                                    .into()
+                            }
                             _ => "Enter the verification code from your authenticator app.".into(),
                         }),
                     )
-                    .child(field("Verification code", &self.otp, busy))
+                    .when(method != LoginStep::WebAuthn, |card| {
+                        card.child(field("Verification code", &self.otp, busy))
+                    })
                     .child(
                         Checkbox::new("sso-remember")
                             .label("Don't ask again on this device")
@@ -529,6 +562,7 @@ impl VaultUi {
                         let label = match alternative {
                             LoginStep::Email => "Email",
                             LoginStep::Yubikey => "YubiKey OTP",
+                            LoginStep::WebAuthn => "Security key (WebAuthn)",
                             _ => "Authenticator app",
                         };
                         card = card.child(action(label, label).disabled(busy).on_click(
@@ -554,7 +588,7 @@ impl VaultUi {
                 card = card
                     .child(
                         div()
-                            .text_sm()
+                            .text_size(px(design::FONT_BODY))
                             .text_color(rgb(MUTED))
                             .child("Enter your master password to unlock your vault."),
                     )
@@ -594,7 +628,7 @@ impl VaultUi {
                         )
                         .child(
                             div()
-                                .text_sm()
+                                .text_size(px(design::FONT_BODY))
                                 .text_color(rgb(MUTED))
                                 .child("Uncheck if this is a public device."),
                         );
@@ -695,7 +729,7 @@ impl VaultUi {
                             )
                             .child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(design::FONT_BODY))
                                     .text_color(rgb(MUTED))
                                     .child("Uncheck if this is a public device."),
                             )
@@ -717,11 +751,11 @@ impl VaultUi {
                     if let Some(request) = &view.device_request {
                         card=card.child(if view.admin_request {"You will be notified once the request is approved"}else{"A notification has been sent to your logged-in devices. Verify this fingerprint before approving."})
                             .child(div().font_semibold().child("Fingerprint phrase"))
-                            .child(div().p_4().bg(rgb(design::BACKGROUND)).rounded_lg().child(request.fingerprint.clone()));
+                            .child(div().p(px(design::SPACE_4)).bg(rgb(design::BACKGROUND)).rounded(px(design::PANEL_RADIUS)).child(request.fingerprint.clone()));
                         if let Some(error) = &request.connection_error {
                             card = card.child(
                                 div()
-                                    .text_sm()
+                                    .text_size(px(design::FONT_BODY))
                                     .text_color(rgb(0xa13333))
                                     .child(error.clone()),
                             );
@@ -775,7 +809,7 @@ impl VaultUi {
                         card = card.child("Your organization is no longer using master passwords to log into Bitwarden. To continue, verify the organization and domain.")
                             .child(div().font_weight(gpui::FontWeight::BOLD).child("Organization"))
                             .child(migration.organization.clone())
-                            .child(div().flex().items_center().gap_1()
+                            .child(div().flex().items_center().gap(px(design::SPACE_1))
                                 .child(div().font_weight(gpui::FontWeight::BOLD).child("Domain"))
                                 .child(gpui_component::button::Button::new("migration-domain-info").ghost().w(px(24.)).h(px(24.)).icon(gpui_component::IconName::Info)
                                     .tooltip("This domain will store your account encryption keys, so make sure you trust it. If you're not sure, check with your admin.")))
@@ -803,7 +837,7 @@ impl VaultUi {
                     } else {
                         card = card.child("To continue with log in, verify this domain.");
                     }
-                    card=card.child(div().flex().items_center().gap_1()
+                    card=card.child(div().flex().items_center().gap(px(design::SPACE_1))
                         .child(div().font_weight(gpui::FontWeight::BOLD).child("Domain"))
                         .child(gpui_component::button::Button::new("key-connector-domain-info").ghost().w(px(24.)).h(px(24.)).icon(gpui_component::IconName::Info)
                             .tooltip("This domain will store your account encryption keys, so make sure you trust it. If you're not sure, check with your admin.")))
@@ -826,12 +860,15 @@ impl VaultUi {
                     .is_some(),
                 |card| {
                     card.child(
-                        div().text_sm().text_color(rgb(MUTED)).child(
-                            self.sso_view
-                                .as_ref()
-                                .and_then(|view| view.device_notice.clone())
-                                .unwrap_or_default(),
-                        ),
+                        div()
+                            .text_size(px(design::FONT_BODY))
+                            .text_color(rgb(MUTED))
+                            .child(
+                                self.sso_view
+                                    .as_ref()
+                                    .and_then(|view| view.device_notice.clone())
+                                    .unwrap_or_default(),
+                            ),
                     )
                 },
             )

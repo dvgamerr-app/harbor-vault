@@ -74,16 +74,25 @@ impl VaultUi {
             }
             None => return div().into_any_element(),
         };
+        let empty = rows.is_empty();
         div()
             .flex()
             .flex_col()
-            .gap_3()
+            .gap(px(design::SPACE_3))
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(design::FONT_BODY))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("Attachments"),
             )
+            .when(empty, |el| {
+                el.child(
+                    div()
+                        .text_size(px(design::FONT_CAPTION))
+                        .text_color(rgb(MUTED))
+                        .child("No attachments"),
+                )
+            })
             .children(rows.into_iter().map(|row| {
                 let id = item.id.clone();
                 let attachment = row.id.clone();
@@ -105,20 +114,27 @@ impl VaultUi {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .gap_3()
+                    .gap(px(design::SPACE_3))
                     .child(
                         div()
+                            .flex_1()
                             .flex()
                             .flex_col()
                             .min_w_0()
-                            .child(row.file_name)
-                            .child(div().text_xs().text_color(rgb(MUTED)).child(row.size_name)),
+                            .child(div().truncate().child(row.file_name))
+                            .child(
+                                div()
+                                    .text_size(px(design::FONT_CAPTION))
+                                    .text_color(rgb(MUTED))
+                                    .child(row.size_name),
+                            ),
                     )
                     .when(can_read && !row.needs_upgrade, |el| {
                         el.child(
-                            action(
+                            item_details_ui::detail_icon(
                                 SharedString::from(format!("download-attachment-{}", row.id)),
-                                "Download",
+                                "icons/download.svg",
+                                "Download attachment",
                             )
                             .disabled(
                                 self.attachment_picker.task.is_some()
@@ -150,9 +166,10 @@ impl VaultUi {
                     })
                     .when(can_delete, |el| {
                         el.child(
-                            action(
+                            item_details_ui::detail_icon(
                                 SharedString::from(format!("delete-attachment-{}", row.id)),
-                                "Delete",
+                                "icons/row-menu-delete.svg",
+                                "Delete attachment",
                             )
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {

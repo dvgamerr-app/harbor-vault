@@ -471,6 +471,10 @@ pub(crate) struct Directory {
     creation: Option<crate::creation::Metadata>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     send_policy: Option<crate::send_policy::State>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    generator_policy: Option<crate::generator::PolicyState>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    timeout_policy: Option<crate::session_timeout::Policy>,
 }
 
 fn identifier(value: &Value) -> Result<String> {
@@ -523,6 +527,15 @@ impl Directory {
             .context("Sync to load Send policy permissions")?
             .options()
     }
+    pub(crate) fn timeout_policy(&self) -> Option<&crate::session_timeout::Policy> {
+        self.timeout_policy.as_ref()
+    }
+    /// A departed organization's requirements remain until the next sync.
+    pub(crate) fn generator_policy(&self) -> Result<crate::generator::Policy> {
+        self.generator_policy
+            .as_ref()
+            .map_or_else(|| Ok(Default::default()), |state| state.policy())
+    }
     pub(crate) fn uses_event_metadata(&self) -> bool {
         self.organizations
             .values()
@@ -546,6 +559,13 @@ impl Directory {
             .is_some_and(Organization::can_access);
         self.organizations.remove(id);
         self.send_policy = None;
+        if self
+            .timeout_policy
+            .as_ref()
+            .is_some_and(|policy| policy.organization == id)
+        {
+            self.timeout_policy = None;
+        }
         self.collections
             .retain(|_, collection| collection.organization_id != id);
         if invalidate_policy {
@@ -1019,6 +1039,8 @@ impl Directory {
             collections: BTreeMap::new(),
             creation: None,
             send_policy: None,
+            generator_policy: None,
+            timeout_policy: None,
         };
         for value in direct {
             let organization = Organization::from_wire(value, false)?;
@@ -1089,6 +1111,10 @@ impl Directory {
             value,
             &directory.organizations,
         ));
+        directory.timeout_policy =
+            crate::session_timeout::Policy::from_sync(value, &directory.organizations);
+        directory.generator_policy =
+            crate::generator::PolicyState::from_sync(value, &directory.organizations);
         directory.validate(None)?;
         Ok(Some(directory))
     }

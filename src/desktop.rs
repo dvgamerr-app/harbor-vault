@@ -6,7 +6,7 @@ use crate::{
     server,
     vault::{self, Contents, Item, Kind, Unlocked},
 };
-pub use accounts::{AccountSessions, AccountSwitch, SessionActivity, SessionFocus};
+pub use accounts::{AccountSessions, AccountSwitch, Expired, SessionActivity, SessionFocus};
 /// The source desktop's limit of simultaneously signed-in server accounts.
 pub const MAX_SERVER_ACCOUNTS: usize = 5;
 use anyhow::{Context, Result, ensure};
@@ -54,6 +54,20 @@ enum OpenVault {
 enum SharedRoute {
     Foreground,
     Background,
+}
+
+/// Export destinations are always new, owner-only files.
+fn create_export(path: &Path) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(path)
+        .context("Cannot create export; choose a new file without overwriting existing data")
 }
 
 /// Owns a personal vault and the same portable-file lock used by the egui app.
@@ -247,6 +261,17 @@ impl DesktopVault {
                 "Vault opened, but shared-unlock account context could not be saved: {error:#}"
             ));
         }
+        if let Some(OpenVault::Server(session)) = &self.opened {
+            let results = [
+                crate::pin_unlock::rearm(&self.path, session),
+                crate::biometric_unlock::rearm(&self.path, session),
+            ];
+            for error in results.into_iter().filter_map(Result::err) {
+                self.add_preference_notice(&format!(
+                    "Vault opened, but quick unlock could not be prepared: {error:#}"
+                ));
+            }
+        }
         let active = self.active_account();
         match active {
             Ok(active) => self.store_active(Some(active)),
@@ -303,6 +328,43 @@ impl DesktopVault {
             &self.active_account()?,
             self.generator_history_key()?,
         )
+    }
+
+    /// Forwarding service settings of the open account.
+    ///
+    /// # Errors
+    /// Rejects a locked vault and unreadable settings, which are left on disk.
+    pub fn forwarder_settings(&self) -> Result<crate::forwarders::Saved> {
+        crate::generator_preferences::load_forwarders(
+            &self.path,
+            &self.active_account()?,
+            self.generator_history_key()?,
+        )
+    }
+
+    /// Replaces the open account's forwarding service settings, encrypted with its key.
+    ///
+    /// # Errors
+    /// Rejects a locked vault and retains previous or pending files it cannot replace.
+    pub fn save_forwarder_settings(&self, settings: &crate::forwarders::Saved) -> Result<()> {
+        crate::generator_preferences::save_forwarders(
+            &self.path,
+            &self.active_account()?,
+            self.generator_history_key()?,
+            settings,
+        )
+    }
+
+    /// Organization requirements for the generator; a local vault has none.
+    ///
+    /// # Errors
+    /// Rejects a locked vault and incomplete cached server policy metadata.
+    pub fn generator_policy(&self) -> Result<crate::generator::Policy> {
+        match &self.opened {
+            Some(OpenVault::Server(session)) => session.generator_policy(),
+            Some(OpenVault::Local(_)) => Ok(Default::default()),
+            None => anyhow::bail!("Unlock the vault before using the generator"),
+        }
     }
 
     /// Opens an existing vault or creates one only after password confirmation.
@@ -1722,6 +1784,18 @@ impl DesktopVault {
 
     /// Unlocks this account's encrypted cache locally; it never bypasses online challenges.
     pub fn unlock_saved(&mut self, address: &str, email: &str, password: &str) -> Result<()> {
+        self.open_saved(address, email, |base| {
+            server::Session::unlock_saved(base, address, email, password)
+        })
+    }
+
+    /// The single route from a locked app to a saved vault, whatever proves the user.
+    pub(crate) fn open_saved(
+        &mut self,
+        address: &str,
+        email: &str,
+        open: impl FnOnce(&Path) -> Result<server::Session>,
+    ) -> Result<()> {
         ensure!(!self.is_open(), "Lock the current vault first");
         self.select_saved_account(server::SavedAccount::from_endpoints(
             &server::Endpoints::new(address)?,
@@ -1730,11 +1804,28 @@ impl DesktopVault {
         self.cancel_signup();
         self.cancel_password_change();
         self.cancel_login();
-        let session = server::Session::unlock_saved(&self.path, address, email, password)?;
+        let session = open(&self.path)?;
         self.set_opened(OpenVault::Server(Box::new(session)))?;
         self.online_account = None;
         self.remember_opened();
         Ok(())
+    }
+
+    pub(crate) fn server_session(&self) -> Result<&server::Session> {
+        match &self.opened {
+            Some(OpenVault::Server(session)) => Ok(session),
+            _ => anyhow::bail!("Unlock a server account first"),
+        }
+    }
+
+    /// The open session, if PIN or Windows Hello has a saved vault to reopen.
+    pub(crate) fn quick_unlock_session(&self) -> Result<&server::Session> {
+        let session = self.server_session()?;
+        ensure!(
+            session.has_offline_cache(),
+            "This account has no offline vault, so it cannot use PIN or Windows Hello unlock"
+        );
+        Ok(session)
     }
 
     /// Forgets the active server account's disk cache and drops its in-memory secrets.
@@ -1758,11 +1849,7 @@ impl DesktopVault {
         Ok(())
     }
 
-    fn remember_signed_out(&mut self, previous: server::SavedAccount) {
-        if self.online_account.as_ref() == Some(&previous) {
-            self.online_account = None;
-        }
-        self.preference_notice = None;
+    fn remove_account_preferences(&mut self, previous: &server::SavedAccount) {
         if let Err(error) = crate::generator_preferences::remove(
             &self.path,
             &crate::account_state::ActiveAccount::Saved(previous.clone()),
@@ -1770,6 +1857,16 @@ impl DesktopVault {
             self.preference_notice = Some(format!(
                 "Signed out, but generator settings could not be removed: {error:#}"
             ));
+        }
+        if let Err(error) = crate::generator_preferences::remove_forwarders(
+            &self.path,
+            &crate::account_state::ActiveAccount::Saved(previous.clone()),
+        ) {
+            self.preference_notice
+                .get_or_insert_with(String::new)
+                .push_str(&format!(
+                    "\nSigned out, but forwarder settings could not be removed: {error:#}"
+                ));
         }
         if let Err(error) = crate::generator_history::remove(
             &self.path,
@@ -1781,6 +1878,14 @@ impl DesktopVault {
                     "\nSigned out, but generator history could not be removed: {error:#}"
                 ));
         }
+    }
+
+    fn remember_signed_out(&mut self, previous: server::SavedAccount) {
+        if self.online_account.as_ref() == Some(&previous) {
+            self.online_account = None;
+        }
+        self.preference_notice = None;
+        self.remove_account_preferences(&previous);
         let next = match Self::known_accounts(&self.path) {
             Ok(catalog) => crate::account_state::resolve(
                 Some(crate::account_state::ActiveAccount::Saved(previous)),
@@ -2059,6 +2164,10 @@ impl DesktopVault {
     }
 
     /// Stages all records before the existing atomic local-vault commit.
+    /// Server accounts import into the personal vault and confirm the result through Sync.
+    /// # Errors
+    /// Rejects invalid files and policy restrictions; an unconfirmed server result must be reviewed
+    /// before any retry.
     pub fn import_json(&mut self, bytes: &[u8]) -> Result<TransferSummary> {
         self.import_json_controlled(bytes, &crate::vault_transfer::TransferControl::default())
     }
@@ -2088,10 +2197,10 @@ impl DesktopVault {
         control: &crate::vault_transfer::TransferControl,
     ) -> Result<TransferSummary> {
         control.check()?;
-        ensure!(
-            matches!(self.opened, Some(OpenVault::Local(_))),
-            "Bitwarden import currently requires an unlocked local vault"
-        );
+        if let Some(OpenVault::Server(session)) = &mut self.opened {
+            return session.import_file(bytes, format, file_password, control);
+        }
+        ensure!(self.opened.is_some(), "Unlock your vault before importing");
         let existing = self.data()?;
         let mut imported = match format {
             crate::vault_transfer::TransferFormat::Json => crate::vault_transfer::parse(bytes)?,
@@ -2106,6 +2215,7 @@ impl DesktopVault {
             items: imported.items.len(),
             folders: imported.folders.len(),
             excluded: 0,
+            attachments: 0,
         };
         for item in &mut imported.items {
             item.id = vault::random_id();
@@ -2224,22 +2334,14 @@ impl DesktopVault {
                             .count(),
                         folders: names.len(),
                         excluded: 0,
+                        attachments: 0,
                     },
                 }
             }
             None => anyhow::bail!("Unlock your vault before exporting"),
         };
         control.begin_commit()?;
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(path)
-            .context("Cannot create export; choose a new file without overwriting existing data")?;
+        let mut file = create_export(path)?;
         use std::io::Write;
         file.write_all(&exported.bytes)
             .and_then(|()| file.sync_all())
@@ -2251,6 +2353,72 @@ impl DesktopVault {
                 },
             )?;
         Ok(exported.summary)
+    }
+
+    /// Writes JSON that only the same account, with the same account key, can import.
+    /// # Errors
+    /// Requires a server account, its master password, export permission and a new destination.
+    pub fn export_account_encrypted_controlled(
+        &self,
+        path: &Path,
+        password: &str,
+        control: &crate::vault_transfer::TransferControl,
+    ) -> Result<TransferSummary> {
+        control.check()?;
+        let Some(OpenVault::Server(session)) = &self.opened else {
+            anyhow::bail!("Account-restricted export requires an unlocked server account");
+        };
+        let exported = session.export_account_data(password)?;
+        control.begin_commit()?;
+        let mut file = create_export(path)?;
+        use std::io::Write;
+        file.write_all(&exported.bytes)
+            .and_then(|()| file.sync_all())
+            .context("Export failed; a partial encrypted file may remain at the selected path")?;
+        Ok(exported.summary)
+    }
+
+    /// Writes a plaintext ZIP holding `data.json` and the exported items' attachments.
+    /// # Errors
+    /// Any attachment failure or cancellation removes the incomplete archive.
+    pub fn export_zip_controlled(
+        &mut self,
+        path: &Path,
+        password: &str,
+        control: &crate::vault_transfer::TransferControl,
+    ) -> Result<TransferSummary> {
+        control.check()?;
+        let Some(OpenVault::Server(session)) = &mut self.opened else {
+            anyhow::bail!("ZIP export requires an unlocked server account");
+        };
+        let mut file = create_export(path)?;
+        let written = crate::server_export::zip(session, password, &mut file, control)
+            .and_then(|summary| control.begin_commit().map(|()| summary));
+        drop(file);
+        written.map_err(|error| {
+            session.clear_item_verification();
+            match std::fs::remove_file(path) {
+                Ok(()) => error,
+                Err(cleanup) => error.context(format!(
+                    "A partial plaintext file remains at the selected path: {cleanup}"
+                )),
+            }
+        })
+    }
+
+    /// Imports a ZIP made by ZIP export, including its attachments, into the personal vault.
+    /// # Errors
+    /// Rejects unsafe or unlinked entries before any change; later failures report partial results.
+    pub fn import_zip_controlled(
+        &mut self,
+        path: &Path,
+        control: &crate::vault_transfer::TransferControl,
+    ) -> Result<TransferSummary> {
+        control.check()?;
+        let Some(OpenVault::Server(session)) = &mut self.opened else {
+            anyhow::bail!("ZIP import requires an unlocked server account");
+        };
+        session.import_zip(path, control)
     }
 
     /// Uses server identities rather than potentially duplicated display names.
@@ -2675,6 +2843,18 @@ impl DesktopVault {
             _ => Ok(()),
         }
     }
+    /// Starts push notifications for the unlocked server account. Poll the returned handle from
+    /// the UI thread; it never borrows the vault. Lock and Sign out stop it.
+    ///
+    /// # Errors
+    /// Reports that no server account is open, or why the listener cannot be started.
+    pub fn start_notifications(&mut self) -> Result<crate::notifications::Listener> {
+        match self.opened.as_mut() {
+            Some(OpenVault::Server(session)) => session.start_notifications(),
+            _ => anyhow::bail!("No server session is open"),
+        }
+    }
+
     pub fn background_sync_due(&self, now: i64) -> bool {
         matches!(&self.opened, Some(OpenVault::Server(session)) if session.background_sync_due(now))
     }
@@ -3535,7 +3715,8 @@ impl DesktopVault {
         };
         let effect = request.commit(|| -> Result<Effect> {
             if route == SharedRoute::Background {
-                self.sessions.insert_remote(session, online_account)?;
+                self.sessions
+                    .insert_remote(session, online_account, &self.path)?;
                 return Ok(Effect::BackgroundChanged);
             }
             if self.is_open() {
@@ -3590,6 +3771,37 @@ impl DesktopVault {
             self.lock();
             Effect::Locked
         })
+    }
+    /// Locks a session older than the account's persisted shared Lock, whose request was lost.
+    #[cfg(target_os = "windows")]
+    pub(crate) fn receive_shared_relock(
+        &mut self,
+        request: &crate::shared_unlock_driver::Request,
+    ) -> Result<crate::shared_unlock_driver::Effect> {
+        use crate::shared_unlock_driver::Effect;
+        let account = request.account();
+        let Some(at) = crate::shared_unlock_state::Store::new(
+            &self.path,
+            account.account(),
+            account.subject(),
+        )?
+        .complete_state()?
+        .last_manual_lock
+        else {
+            return Ok(Effect::Unchanged);
+        };
+        if self.sessions.opened_before(account.account(), at) {
+            self.sessions.lock_remote(account.account());
+            return Ok(Effect::BackgroundChanged);
+        }
+        if let Some(OpenVault::Server(session)) = &self.opened
+            && &session.saved_account()? == account.account()
+            && session.opened_at() < at
+        {
+            self.lock();
+            return Ok(Effect::Locked);
+        }
+        Ok(Effect::Unchanged)
     }
     #[cfg(target_os = "windows")]
     pub(crate) fn receive_shared_suppression(

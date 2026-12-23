@@ -234,7 +234,7 @@ impl Header {
     }
     fn validate_format(&self) -> Result<()> {
         ensure!(
-            self.payload_version.is_none() || matches!(self.payload_version, Some(2..=15)),
+            self.payload_version.is_none() || matches!(self.payload_version, Some(2..=16)),
             "Unsupported saved account payload version"
         );
         if self.version == 3 {
@@ -385,13 +385,22 @@ impl Snapshot {
             !organizations || self.organization_keys.is_some(),
             "Organization cache records require encrypted key metadata"
         );
+        let timeout_policy = self
+            .organization_directory
+            .as_ref()
+            .is_some_and(|directory| directory.timeout_policy().is_some());
         if let Some(inventory) = &self.send_inventory {
             inventory.validate(None)?;
-            return Ok(Some(if inventory.uses_deletion_queue() {
+            return Ok(Some(if timeout_policy {
+                16
+            } else if inventory.uses_deletion_queue() {
                 15
             } else {
                 14
             }));
+        }
+        if timeout_policy {
+            return Ok(Some(16));
         }
         if self
             .organization_directory
@@ -545,6 +554,10 @@ pub(crate) fn forget_password_account(
     endpoints: &crate::server::Endpoints,
     email: &str,
 ) -> Result<()> {
+    // Quick-unlock data only ever opens this cache, so it must not outlive it.
+    let account = crate::server::SavedAccount::from_endpoints(endpoints, email)?;
+    crate::pin_unlock::forget(base, &account)?;
+    crate::biometric_unlock::forget(base, &account)?;
     Cache::remove_files(&account_path(base, endpoints, email)?)
 }
 

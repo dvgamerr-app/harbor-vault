@@ -3,7 +3,8 @@ use super::{DesktopVault, OpenVault};
 use crate::{
     account_state::{self, ActiveAccount},
     server,
-    session_timeout::Timeout,
+    session_timeout::{self, Effective, Preference, Timeout, TimeoutAction},
+    system_events::SystemEvent,
 };
 use anyhow::{Result, ensure};
 use std::{
@@ -37,7 +38,15 @@ struct Inactive {
     online_account: Option<server::SavedAccount>,
     idle_since: Instant,
     timeout: Timeout,
+    action: TimeoutAction,
     suppressed_until: Option<Instant>,
+}
+/// An inactive session that timed out. It is already locked; on `LogOut` the caller must also
+/// pass a saved identity to [`DesktopVault::sign_out_inactive`].
+#[derive(Clone, Debug)]
+pub struct Expired {
+    pub account: ActiveAccount,
+    pub action: TimeoutAction,
 }
 /// A cloneable metadata/expiry capability; it never exposes session keys or contents.
 #[derive(Clone, Default)]
@@ -59,16 +68,33 @@ impl AccountSessions {
     }
     /// Drops expired inactive sessions and returns their non-secret identities.
     pub fn expire(&self, now: Instant, focus: SessionFocus) -> Vec<ActiveAccount> {
+        self.expire_sessions(now, focus)
+            .into_iter()
+            .map(|expired| expired.account)
+            .collect()
+    }
+    /// Like [`Self::expire`], also reporting what each account's timeout asks for.
+    pub fn expire_sessions(&self, now: Instant, focus: SessionFocus) -> Vec<Expired> {
+        self.drop_where(now, |entry| {
+            entry.timeout.expired(
+                now.saturating_duration_since(entry.idle_since),
+                focus == SessionFocus::Focused,
+            )
+        })
+    }
+    /// Drops inactive sessions whose timeout is this operating system event.
+    pub fn expire_on(&self, event: SystemEvent, now: Instant) -> Vec<Expired> {
+        self.drop_where(now, |entry| entry.timeout.triggered_by(event))
+    }
+    fn drop_where(&self, now: Instant, due: impl Fn(&Inactive) -> bool) -> Vec<Expired> {
         let mut entries = self.0.lock().expect("inactive session store poisoned");
         let mut expired = Vec::new();
         entries.retain(|entry| {
-            if entry.suppressed_until.is_none_or(|until| now >= until)
-                && entry.timeout.expired(
-                    now.saturating_duration_since(entry.idle_since),
-                    focus == SessionFocus::Focused,
-                )
-            {
-                expired.push(entry.identity.clone());
+            if entry.suppressed_until.is_none_or(|until| now >= until) && due(entry) {
+                expired.push(Expired {
+                    account: entry.identity.clone(),
+                    action: entry.action,
+                });
                 false
             } else {
                 true
@@ -88,8 +114,14 @@ impl AccountSessions {
         &self,
         session: Box<server::Session>,
         online_account: Option<server::SavedAccount>,
+        base: &std::path::Path,
     ) -> Result<()> {
         let identity = ActiveAccount::Saved(session.saved_account()?);
+        let settings = session_timeout::effective(
+            session_timeout::load_preference(base, &identity)?,
+            session.timeout_policy(),
+            true,
+        );
         let mut entries = self.0.lock().expect("inactive session store poisoned");
         ensure!(
             !entries.iter().any(|entry| entry.identity == identity),
@@ -102,7 +134,8 @@ impl AccountSessions {
                 vault: OpenVault::Server(session),
                 online_account,
                 idle_since: Instant::now(),
-                timeout: Timeout::default(),
+                timeout: settings.timeout,
+                action: settings.action,
                 suppressed_until: None,
             },
         );
@@ -166,6 +199,17 @@ impl AccountSessions {
         Ok(true)
     }
     #[cfg(target_os = "windows")]
+    pub(super) fn opened_before(&self, account: &server::SavedAccount, at: u64) -> bool {
+        self.0
+            .lock()
+            .expect("inactive session store poisoned")
+            .iter()
+            .any(|entry| {
+                entry.identity == ActiveAccount::Saved(account.clone())
+                    && matches!(&entry.vault, OpenVault::Server(session) if session.opened_at() < at)
+            })
+    }
+    #[cfg(target_os = "windows")]
     pub(super) fn lock_remote(&self, account: &server::SavedAccount) -> bool {
         self.take(&ActiveAccount::Saved(account.clone())).is_some()
     }
@@ -187,6 +231,79 @@ impl DesktopVault {
     /// Provides inactive-account metadata and expiry without exposing decrypted contents.
     pub fn account_sessions(&self) -> AccountSessions {
         self.sessions.clone()
+    }
+
+    /// The open account's effective timeout and action, and the choices it may be offered.
+    ///
+    /// # Errors
+    /// Requires an open vault and readable settings.
+    pub fn session_timeout(&self) -> Result<Effective> {
+        let account = self.active_account()?;
+        let (policy, server) = match &self.opened {
+            Some(OpenVault::Server(session)) => (session.timeout_policy(), true),
+            _ => (None, false),
+        };
+        Ok(session_timeout::effective(
+            session_timeout::load_preference(&self.path, &account)?,
+            policy,
+            server,
+        ))
+    }
+    /// Saves the open account's choice and returns what now applies.
+    ///
+    /// # Errors
+    /// Rejects a choice the account is not offered, and settings that cannot be replaced.
+    pub fn save_session_timeout(&self, choice: Preference) -> Result<Effective> {
+        self.session_timeout()?.permit(choice)?;
+        session_timeout::save_preference(&self.path, &self.active_account()?, choice)?;
+        self.session_timeout()
+    }
+    /// Locks or signs out the open account, as its effective action says.
+    ///
+    /// # Errors
+    /// Unreadable settings lock the vault and are reported; sign-out failures are reported.
+    pub fn run_timeout_action(&mut self) -> Result<TimeoutAction> {
+        let settings = self.session_timeout();
+        match settings {
+            Ok(ref settings) if settings.action == TimeoutAction::LogOut => self.sign_out()?,
+            Ok(_) => self.lock(),
+            Err(error) => {
+                self.lock();
+                return Err(error);
+            }
+        }
+        Ok(settings?.action)
+    }
+
+    /// Forgets a saved account whose inactive session expired with `LogOut`.
+    ///
+    /// # Errors
+    /// Rejects an account that is still unlocked, and failures to remove its saved data.
+    pub fn sign_out_inactive(&mut self, account: &server::SavedAccount) -> Result<()> {
+        let identity = ActiveAccount::Saved(account.clone());
+        ensure!(
+            !self.sessions.contains(&identity)
+                && self.active_account().ok().as_ref() != Some(&identity),
+            "This account is unlocked; sign out of its session instead"
+        );
+        #[cfg(target_os = "windows")]
+        if let Some(control) = &self.sharing {
+            control.forget_account(account)?;
+        }
+        crate::shared_unlock_state::forget(&self.path, account)?;
+        crate::authenticated_account::forget(&self.path, account)?;
+        crate::server_cache::forget_account(
+            &self.path,
+            &server::Endpoints::new(&account.address)?,
+            &account.email,
+        )?;
+        if self.selected.as_ref() == Some(&identity) {
+            self.remember_signed_out(account.clone());
+        } else {
+            self.preference_notice = None;
+            self.remove_account_preferences(account);
+        }
+        Ok(())
     }
 
     pub(super) fn check_inactive_account(&self, account: &ActiveAccount) -> Result<()> {
@@ -296,11 +413,7 @@ impl DesktopVault {
         let parked = if self.opened.is_some() {
             let identity = self.active_account()?;
             self.check_inactive_account(&identity)?;
-            let timeout = match &identity {
-                ActiveAccount::Local {} => crate::session_timeout::load(&self.path, &identity)?,
-                ActiveAccount::Saved(_) => Timeout::default(),
-            };
-            Some((identity, timeout))
+            Some((identity, self.session_timeout()?))
         } else {
             None
         };
@@ -309,7 +422,7 @@ impl DesktopVault {
         self.cancel_login();
         self.select_item(None);
         self.clear_search_cache();
-        if let Some((identity, timeout)) = parked {
+        if let Some((identity, settings)) = parked {
             let vault = self
                 .opened
                 .take()
@@ -326,7 +439,8 @@ impl DesktopVault {
                         vault,
                         online_account,
                         idle_since: activity.idle_since,
-                        timeout,
+                        timeout: settings.timeout,
+                        action: settings.action,
                         suppressed_until: activity.suppressed_until,
                     },
                 );

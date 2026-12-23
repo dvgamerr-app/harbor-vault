@@ -234,6 +234,8 @@ enum Operation {
     Lock,
     Unlock(SymmetricCryptoKey),
     Suppress(Duration),
+    /// Re-applies a persisted Lock to a session which may have missed it.
+    Relock,
 }
 /// An account/generation-bound SDK action; Debug deliberately omits the user key.
 pub struct Request {
@@ -452,6 +454,22 @@ impl Driver {
             })
             .collect()
     }
+    /// The account's persisted Lock time, or none without a logged-in record.
+    pub(crate) fn persisted_lock(&self, account: &SavedAccount) -> Result<Option<u64>> {
+        let Some(account) = shared_unlock_account::load(&self.0.base, account, &self.0.device)?
+        else {
+            return Ok(None);
+        };
+        Ok(
+            shared_unlock_state::Store::new(&self.0.base, account.account(), account.subject())?
+                .complete_state()?
+                .last_manual_lock,
+        )
+    }
+    /// Asks the application to lock a session older than the persisted Lock.
+    pub(crate) async fn relock(&self, user: UserId) -> std::result::Result<(), Failure> {
+        self.enqueue(user, Operation::Relock).await
+    }
     async fn enqueue(
         &self,
         user: UserId,
@@ -504,6 +522,9 @@ impl Request {
     pub(crate) fn account(&self) -> &Account {
         &self.account
     }
+    pub(crate) fn is_abandoned(&self) -> bool {
+        self.reply.as_ref().is_none_or(oneshot::Sender::is_closed)
+    }
     pub(crate) fn validate(&self, base: &Path) -> Result<()> {
         self.control.check()?;
         ensure!(
@@ -518,6 +539,10 @@ impl Request {
             !self.reply.as_ref().is_none_or(oneshot::Sender::is_closed),
             "Shared action was cancelled"
         );
+        // Locking is safe without current live-sharing permission.
+        if matches!(self.operation, Operation::Relock) {
+            return Ok(());
+        }
         {
             let current = self
                 .driver
@@ -565,6 +590,7 @@ impl Request {
             .validate(desktop.path())
             .and_then(|()| match &self.operation {
                 Operation::Lock => desktop.receive_shared_lock(&self),
+                Operation::Relock => desktop.receive_shared_relock(&self),
                 Operation::Unlock(key) => desktop.receive_shared_unlock(&self, key),
                 Operation::Suppress(duration) => {
                     desktop.receive_shared_suppression(&self, *duration)

@@ -1,5 +1,8 @@
 //! Source export projections from authenticated full server fields, never display snapshots.
-use crate::{structured, vault_transfer::Json};
+use crate::{
+    server, structured,
+    vault_transfer::{self, Json, TransferControl, TransferSummary},
+};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
 
@@ -58,6 +61,117 @@ fn array<'a>(value: &'a Value, name: &str) -> Result<&'a [Value]> {
             .map(Vec::as_slice)
             .context("Invalid encrypted export array"),
     }
+}
+
+fn section(kind: u64) -> Result<&'static str> {
+    Ok(match kind {
+        1 => "login",
+        2 => "secureNote",
+        3 => "card",
+        4 => "identity",
+        5 => "sshKey",
+        6 => "bankAccount",
+        7 => "driversLicense",
+        8 => "passport",
+        _ => anyhow::bail!("Unsupported personal export item type"),
+    })
+}
+
+/// Keeps one personal item encrypted for the account-restricted JSON format.
+pub(crate) fn account_cipher(raw: &Value) -> Result<Json> {
+    server::validate_identifier(raw["id"].as_str().context("Missing export item ID")?)?;
+    let kind = raw["type"].as_u64().context("Missing export item type")?;
+    ensure!(
+        raw["viewPassword"].is_null() || raw["viewPassword"].as_bool() == Some(true),
+        "An export item restricts sensitive access"
+    );
+    let mut value = Json(json!({"organizationId":null,"collectionIds":null}));
+    let sealed = raw["data"]
+        .as_str()
+        .is_some_and(|data| data.contains("\"format_version\""));
+    let content: &[&str] = if sealed {
+        &["data"]
+    } else {
+        &["name", "notes", "fields", "passwordHistory", section(kind)?]
+    };
+    for name in [
+        "id",
+        "folderId",
+        "type",
+        "reprompt",
+        "favorite",
+        "key",
+        "creationDate",
+        "revisionDate",
+        "deletedDate",
+        "archivedDate",
+    ]
+    .iter()
+    .chain(content)
+    {
+        if let Some(field) = raw.get(*name).filter(|field| !field.is_null()) {
+            value.0[*name] = field.clone();
+        }
+    }
+    Ok(value)
+}
+
+/// Writes `data.json` and every exported item's attachments into an already opened new file.
+pub(crate) fn zip(
+    session: &mut server::Session,
+    password: &str,
+    file: &mut std::fs::File,
+    control: &TransferControl,
+) -> Result<TransferSummary> {
+    use std::io::Write;
+    use zip::{ZipWriter, write::SimpleFileOptions};
+
+    let data = session.export_data(password, vault_transfer::TransferFormat::Json, "")?;
+    let mut summary = data.summary;
+    let document = Json(serde_json::from_slice(&data.bytes)?);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let mut writer = ZipWriter::new(file);
+    writer.start_file("data.json", options)?;
+    writer.write_all(&data.bytes)?;
+    let mut total = data.bytes.len() as u64;
+    for row in document.0["items"]
+        .as_array()
+        .context("Invalid export items")?
+    {
+        control.check()?;
+        let id = row["id"].as_str().context("Missing export item ID")?;
+        // The master password was verified above, which also satisfies an item reprompt.
+        if session.item_access(id) != server::ItemAccess::Allowed {
+            session.verify_item(id, password)?;
+        }
+        let mut names = std::collections::HashSet::new();
+        for attachment in session.attachments(id)? {
+            let bytes = session
+                .attachment_bytes(id, &attachment.id, control)
+                .with_context(|| format!("Cannot export attachment {}", attachment.file_name))?;
+            total = total.saturating_add(bytes.len() as u64);
+            ensure!(
+                total <= vault_transfer::MAX_ZIP_BYTES,
+                "Export exceeds 1 GiB"
+            );
+            let base = vault_transfer::safe_entry_name(&attachment.file_name);
+            let mut name = base.clone();
+            let mut count = 0;
+            while !names.insert(name.to_lowercase()) {
+                count += 1;
+                name = match base.rsplit_once('.') {
+                    Some((stem, suffix)) => format!("{stem}_{count}.{suffix}"),
+                    None => format!("{base}_{count}"),
+                };
+            }
+            writer.start_file(format!("attachments/{id}/{name}"), options)?;
+            writer.write_all(&bytes)?;
+            summary.attachments += 1;
+        }
+        session.clear_item_verification();
+    }
+    writer.finish()?.sync_all()?;
+    Ok(summary)
 }
 
 pub(crate) fn cipher(raw: &Value, key: &[u8]) -> Result<Json> {
@@ -160,17 +274,7 @@ pub(crate) fn cipher(raw: &Value, key: &[u8]) -> Result<Json> {
         }
         value.0["passwordHistory"] = std::mem::take(&mut history.0);
     }
-    let section = match kind {
-        1 => "login",
-        2 => "secureNote",
-        3 => "card",
-        4 => "identity",
-        5 => "sshKey",
-        6 => "bankAccount",
-        7 => "driversLicense",
-        8 => "passport",
-        _ => anyhow::bail!("Unsupported personal export item type"),
-    };
+    let section = section(kind)?;
     let input = &raw[section];
     ensure!(
         input.is_null() || input.is_object(),

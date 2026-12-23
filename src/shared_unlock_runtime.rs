@@ -42,6 +42,7 @@ impl Identity {
 pub struct Snapshot {
     pub(crate) identity: Identity,
     pub(crate) key: SymmetricCryptoKey,
+    pub(crate) opened_at: u64,
 }
 impl Snapshot {
     pub fn identity(&self) -> Identity {
@@ -123,8 +124,24 @@ struct Binding {
     foreground: Option<SavedAccount>,
     accounts: Vec<AccountBinding>,
     retired: Vec<SavedAccount>,
+    /// Latest time per account up to which persisted Locks are known to be applied.
+    settled: Vec<(SavedAccount, u64)>,
 }
 impl Binding {
+    fn is_settled(&self, account: &SavedAccount, at: u64) -> bool {
+        self.settled
+            .iter()
+            .any(|(known, settled)| known == account && *settled >= at)
+    }
+    /// Returns whether this advanced the account's settled time.
+    fn settle(&mut self, account: &SavedAccount, at: u64) -> bool {
+        if self.is_settled(account, at) {
+            return false;
+        }
+        self.settled.retain(|(known, _)| known != account);
+        self.settled.push((account.clone(), at));
+        true
+    }
     fn next_revision(&mut self) -> Result<u64> {
         self.revision = self
             .revision
@@ -530,6 +547,11 @@ impl Control {
     }
     pub fn unlocked(&self, snapshot: Snapshot) -> Result<()> {
         let revision = self.transition(&snapshot.identity)?;
+        self.0
+            .binding
+            .lock()
+            .expect("sharing controller lock poisoned")
+            .settle(&snapshot.identity.account, snapshot.opened_at);
         self.send(Command::Unlocked { revision, snapshot })
     }
     /// Publishes the specified account's Lock without changing the foreground account.
@@ -636,6 +658,14 @@ impl Control {
             binding.revision
         };
         let destinations = self.0.driver.destinations();
+        let locks = self
+            .accounts()
+            .into_iter()
+            .map(|entry| {
+                let lock = self.0.driver.persisted_lock(&entry.account);
+                (entry.account, lock)
+            })
+            .collect::<Vec<_>>();
         let binding = self
             .0
             .binding
@@ -645,11 +675,22 @@ impl Control {
             return Ok(());
         }
         let destinations = destinations?;
-        for entry in &binding.accounts {
+        for (account, lock) in locks {
+            let lock = lock?;
+            let Some(entry) = binding
+                .accounts
+                .iter()
+                .find(|entry| entry.account == account)
+            else {
+                continue;
+            };
             if let Some(user) = entry.user {
+                // Share nothing while a persisted Lock may not have reached the session.
                 let allowed = destinations
                     .iter()
-                    .find(|(id, _)| *id == user)
+                    .find(|(id, _)| {
+                        *id == user && lock.is_none_or(|at| binding.is_settled(&account, at))
+                    })
                     .map(|(_, allowed)| allowed.clone())
                     .unwrap_or_default();
                 entry.peer.set_destinations(user, allowed);
@@ -683,6 +724,38 @@ impl Control {
                 .handle_device_event(event)
                 .await
                 .map_err(|_| anyhow::anyhow!("Cannot announce the local account transition"))?;
+        }
+        Ok(())
+    }
+    /// Returns a persisted Lock time which the application has not yet confirmed.
+    fn unsettled_lock(&self, account: &SavedAccount) -> Result<Option<u64>> {
+        let lock = self.0.driver.persisted_lock(account)?;
+        let binding = self
+            .0
+            .binding
+            .lock()
+            .expect("sharing controller lock poisoned");
+        Ok(lock.filter(|at| !binding.is_settled(account, *at)))
+    }
+    /// Records an applied Lock and drops SDK key state which predates it.
+    fn complete_relock(&self, account: &SavedAccount, at: u64) -> Result<()> {
+        let mut binding = self
+            .0
+            .binding
+            .lock()
+            .expect("sharing controller lock poisoned");
+        // A newer real unlock already superseded this Lock.
+        if !binding.settle(account, at) {
+            return Ok(());
+        }
+        // A replacement peer restores only the persisted Lock, never an earlier unlock key.
+        self.retire_peer(account);
+        if let Some(entry) = binding
+            .accounts
+            .iter_mut()
+            .find(|entry| &entry.account == account)
+        {
+            entry.peer = self.new_peer(account.clone());
         }
         Ok(())
     }
@@ -763,6 +836,7 @@ impl Runtime {
                 foreground: None,
                 accounts: Vec::new(),
                 retired: Vec::new(),
+                settled: Vec::new(),
             }),
             peers: Mutex::new(Vec::new()),
             commands,
@@ -801,7 +875,7 @@ impl Runtime {
         self.control.clone()
     }
     pub fn try_request(&mut self) -> Option<Request> {
-        self.requests.try_recv().ok()
+        std::iter::from_fn(|| self.requests.try_recv().ok()).find(|request| !request.is_abandoned())
     }
     pub fn take_notice(&mut self) -> Option<String> {
         if self.notice.has_changed().unwrap_or(false) {
@@ -880,6 +954,8 @@ async fn run(
     let mut stopped = stop.subscribe();
     let mut fetching = tokio::task::JoinSet::<ConfigResult>::new();
     let mut fetching_accounts = Vec::new();
+    let mut relocking = tokio::task::JoinSet::new();
+    let mut relocking_accounts = Vec::new();
     let mut config = tokio::time::interval(Duration::from_secs(30));
     let mut settings = tokio::time::interval(Duration::from_secs(1));
     loop {
@@ -889,7 +965,12 @@ async fn run(
             command=commands.recv()=>match command {
                 None=>break,
                 Some(Command::Refresh)=>control.reconcile(),
-                Some(Command::Unlocked{revision,snapshot})=>{let event=DeviceEvent::ManualUnlock{user_id:snapshot.identity.user,user_key:snapshot.key};control.announce(revision,snapshot.identity,event,false).await},
+                // A Lock newer than this session must never be overwritten by its key.
+                Some(Command::Unlocked{revision,snapshot})=>match control.0.driver.persisted_lock(&snapshot.identity.account){
+                    Ok(lock) if lock.is_some_and(|at|at>snapshot.opened_at)=>control.reconcile(),
+                    Ok(_)=>{let event=DeviceEvent::ManualUnlock{user_id:snapshot.identity.user,user_key:snapshot.key};control.announce(revision,snapshot.identity,event,false).await}
+                    Err(error)=>Err(error),
+                },
                 Some(Command::Locked{revision,identity})=>{let event=DeviceEvent::ManualLock{user_id:identity.user};control.announce(revision,identity,event,false).await},
                 Some(Command::Expired{revision,identity})=>{let event=DeviceEvent::ManualLock{user_id:identity.user};control.announce(revision,identity,event,true).await},
             },
@@ -899,6 +980,13 @@ async fn run(
                 let ConfigResult {account,revision,config_revision,result}=loaded.context("Configuration task disappeared")?.context("Shared-unlock configuration worker stopped")?;
                 fetching_accounts.retain(|key| key != &(account.clone(),revision,config_revision));
                 control.complete_config(&account,revision,config_revision,result)?;
+                control.reconcile()
+            },
+            relocked=relocking.join_next(),if !relocking.is_empty()=>{
+                let (account,at,result):(SavedAccount,u64,std::result::Result<(),Failure>)=relocked.context("Lock task disappeared")?.context("Shared-unlock Lock worker stopped")?;
+                relocking_accounts.retain(|known| known != &account);
+                // An unapplied request stays unsettled and is retried below.
+                if result.is_ok(){control.complete_relock(&account,at)?;}
                 control.reconcile()
             }
         };
@@ -940,6 +1028,17 @@ async fn run(
                 }
             }
             entry.peer.start().await?;
+            if let Some(user) = entry.user
+                && !relocking_accounts.contains(&entry.account)
+                && let Some(at) = control.unsettled_lock(&entry.account)?
+            {
+                relocking_accounts.push(entry.account.clone());
+                let (driver, account) = (control.0.driver.clone(), entry.account.clone());
+                relocking.spawn(async move {
+                    let result = driver.relock(user).await;
+                    (account, at, result)
+                });
+            }
             let key = (entry.account.clone(), entry.revision, entry.config_revision);
             if fetching.len() < MAX_ACCOUNTS
                 && !entry.paused
@@ -960,5 +1059,6 @@ async fn run(
         }
     }
     fetching.abort_all();
+    relocking.abort_all();
     Ok(())
 }

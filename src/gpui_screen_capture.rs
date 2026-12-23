@@ -42,14 +42,14 @@ impl CaptureUi {
 
 impl VaultUi {
     pub(super) fn capture_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div().flex().flex_col().gap_2()
+        div().flex().flex_col().gap(px(design::SPACE_2))
             .child(Checkbox::new("allow-screenshots").h(px(32.)).items_center()
                 .label("Allow screenshots").checked(!self.capture.prevent)
                 .disabled(self.job.is_some() || self.capture.store.is_none() || self.capture.confirming)
                 .on_click(cx.listener(|this, allow: &bool, window, cx| this.change_capture_preference(!*allow, window, cx))))
-            .child(div().text_sm().text_color(rgb(MUTED)).child("Allow screenshots and screen recording of this app. Applies to all accounts on this device."))
+            .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Allow screenshots and screen recording of this app. Applies to all accounts on this device."))
             .when(!self.capture.error.is_empty(), |view| {
-                view.child(div().text_sm().text_color(rgb(0xb91c1c)).child(self.capture.error.clone()))
+                view.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(0xb91c1c)).child(self.capture.error.clone()))
             })
     }
 
@@ -129,7 +129,7 @@ impl VaultUi {
             let accept = weak.clone();let cancel = weak.clone();let click = weak.clone();
             dialog.title("Can you still see this window?").keyboard(false).close_button(false).overlay_closable(false)
                 .w(px(520.)).child(div().key_context("HarborCaptureConfirmation").track_focus(&focus)
-                    .flex().flex_col().gap_4()
+                    .flex().flex_col().gap(px(design::SPACE_4))
                     .on_action(move |_: &ConfirmCapture, window, cx| {if let Err(error)=accept.update(cx,|this,cx|this.confirm_capture_preference(window,cx)){eprintln!("Capture confirmation view closed: {error}");}})
                     .on_action(move |_: &CancelCapture, window, cx| {if let Err(error)=cancel.update(cx,|this,cx|this.cancel_capture_confirmation(window,cx)){eprintln!("Capture confirmation view closed: {error}");}})
                     .child("Select OK within 10 seconds to keep screenshot protection. Otherwise screenshots will be allowed again.")

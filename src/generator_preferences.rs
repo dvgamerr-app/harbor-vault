@@ -1,15 +1,21 @@
 //! Public personal generator configuration, scoped to a portable account.
 use crate::{
     account_state::{self, ActiveAccount},
+    forwarders,
     generator::{PassphraseOptions, PasswordOptions},
 };
 use anyhow::{Context, Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use rand::{RngCore, rngs::OsRng};
+use ring::{aead, hmac};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
+use zeroize::Zeroizing;
 
 const MAX_BYTES: usize = 65536;
 
@@ -229,4 +235,164 @@ fn write(base: &Path, preferences: &Preferences) -> Result<()> {
     drop(file);
     fs::rename(&pending, base.with_extension("generator-settings"))
         .context("Cannot replace generator settings; previous and pending files retained")
+}
+
+const FORWARDER_PURPOSE: &[u8] = b"harbor-generator-forwarders-v1";
+const FORWARDER_FRAME: usize = 4096;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ForwarderEnvelope {
+    version: u32,
+    nonce: String,
+    ciphertext: String,
+}
+
+fn forwarder_path(base: &Path, account: &ActiveAccount) -> Result<PathBuf> {
+    let identity = serde_json::to_vec(&account_state::normalize(account)?)?;
+    let hash: String = Sha256::digest(identity)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
+    Ok(base
+        .with_extension("generator-forwarders")
+        .join(format!("{hash}.json")))
+}
+
+fn forwarder_cipher(master: &[u8], account: &ActiveAccount) -> Result<aead::LessSafeKey> {
+    ensure!(
+        matches!(master.len(), 32 | 64),
+        "Invalid forwarder settings key"
+    );
+    let identity = serde_json::to_vec(&account_state::normalize(account)?)?;
+    let mut context = hmac::Context::with_key(&hmac::Key::new(hmac::HMAC_SHA256, master));
+    context.update(FORWARDER_PURPOSE);
+    context.update(&[0]);
+    context.update(&identity);
+    let mut derived = Zeroizing::new([0; 32]);
+    derived.copy_from_slice(context.sign().as_ref());
+    Ok(aead::LessSafeKey::new(
+        aead::UnboundKey::new(&aead::AES_256_GCM, &*derived)
+            .map_err(|_| anyhow::anyhow!("Cannot initialize forwarder settings encryption"))?,
+    ))
+}
+
+/// Decrypts this account's forwarding service settings.
+///
+/// # Errors
+/// Rejects a damaged file or a different account key, leaving the file in place.
+pub fn load_forwarders(
+    base: &Path,
+    account: &ActiveAccount,
+    master: &[u8],
+) -> Result<forwarders::Saved> {
+    let cipher = forwarder_cipher(master, account)?;
+    let file = match fs::File::open(forwarder_path(base, account)?) {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(forwarders::Saved::default());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let mut bytes = Vec::new();
+    file.take(MAX_BYTES as u64 + 1).read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= MAX_BYTES,
+        "Forwarder settings exceed their size limit"
+    );
+    let envelope: ForwarderEnvelope =
+        serde_json::from_slice(&bytes).context("Invalid forwarder settings file")?;
+    ensure!(
+        envelope.version == 1,
+        "Unsupported forwarder settings version"
+    );
+    let nonce: [u8; 12] = STANDARD
+        .decode(envelope.nonce)?
+        .try_into()
+        .map_err(|_| anyhow::anyhow!("Invalid forwarder settings nonce"))?;
+    let mut bytes = Zeroizing::new(STANDARD.decode(envelope.ciphertext)?);
+    let plaintext = cipher
+        .open_in_place(
+            aead::Nonce::assume_unique_for_key(nonce),
+            aead::Aad::from(FORWARDER_PURPOSE),
+            &mut bytes,
+        )
+        .map_err(|_| anyhow::anyhow!("Wrong account key or damaged forwarder settings"))?;
+    serde_json::from_slice(plaintext)
+        .map_err(|_| anyhow::anyhow!("Invalid decrypted forwarder settings"))
+}
+
+/// Encrypts and replaces this account's forwarding service settings.
+///
+/// # Errors
+/// Keeps the previous file when it cannot be read or an interrupted write is pending.
+pub fn save_forwarders(
+    base: &Path,
+    account: &ActiveAccount,
+    master: &[u8],
+    settings: &forwarders::Saved,
+) -> Result<()> {
+    load_forwarders(base, account, master).context("Previous forwarder settings retained")?;
+    let mut plaintext = Zeroizing::new(Vec::with_capacity(MAX_BYTES));
+    serde_json::to_writer(&mut *plaintext, settings)?;
+    // Whitespace padding keeps token lengths out of the file size.
+    let length = plaintext.len().next_multiple_of(FORWARDER_FRAME);
+    ensure!(
+        length <= MAX_BYTES / 2,
+        "Forwarder settings exceed their size limit"
+    );
+    plaintext.resize(length, b' ');
+    let mut nonce = [0; 12];
+    OsRng.fill_bytes(&mut nonce);
+    forwarder_cipher(master, account)?
+        .seal_in_place_append_tag(
+            aead::Nonce::assume_unique_for_key(nonce),
+            aead::Aad::from(FORWARDER_PURPOSE),
+            &mut *plaintext,
+        )
+        .map_err(|_| anyhow::anyhow!("Cannot encrypt forwarder settings"))?;
+    let bytes = serde_json::to_vec(&ForwarderEnvelope {
+        version: 1,
+        nonce: STANDARD.encode(nonce),
+        ciphertext: STANDARD.encode(&*plaintext),
+    })?;
+    let path = forwarder_path(base, account)?;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        builder.mode(0o700);
+    }
+    builder
+        .recursive(true)
+        .create(path.parent().context("No forwarder settings directory")?)?;
+    let pending = path.with_extension("pending");
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options
+        .open(&pending)
+        .context("Cannot save forwarder settings; previous pending file retained")?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&pending, &path)
+        .context("Cannot replace forwarder settings; previous and pending files retained")
+}
+
+/// Logout removes this identity's committed and interrupted encrypted files only.
+pub fn remove_forwarders(base: &Path, account: &ActiveAccount) -> Result<()> {
+    let path = forwarder_path(base, account)?;
+    for target in [path.with_extension("pending"), path] {
+        match fs::remove_file(target) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("Cannot remove forwarder settings"),
+        }
+    }
+    Ok(())
 }

@@ -632,10 +632,10 @@ impl VaultUi {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
-            .p_5()
+            .p(px(design::SPACE_6))
             .flex()
             .flex_col()
-            .gap_4()
+            .gap(px(design::SPACE_4))
             .when(form.kind != 2, |el| {
                 el.child(field("Send name", &form.fields[0], disabled))
             });
@@ -643,7 +643,7 @@ impl VaultUi {
             0 => fields.child(field("Text", &form.fields[1], disabled)),
             1 => fields.child(
                 div()
-                    .p_3()
+                    .p(px(design::SPACE_3))
                     .border_1()
                     .border_color(rgb(LINE))
                     .child(
@@ -681,10 +681,10 @@ impl VaultUi {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child("Deletion date")
+                    .gap(px(design::SPACE_2))
+                    .child(field_label("Deletion date"))
                     .child(
-                        Select::new(&form.date).w_full().disabled(
+                        select_input(&form.date).w_full().disabled(
                             disabled || policy.is_some_and(|p| p.deletion_hours.is_some()),
                         ),
                     ),
@@ -700,9 +700,9 @@ impl VaultUi {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_2()
-                    .child("Who can access this Send?")
-                    .child(Select::new(&form.auth).w_full().disabled(disabled)),
+                    .gap(px(design::SPACE_2))
+                    .child(field_label("Who can access this Send?"))
+                    .child(select_input(&form.auth).w_full().disabled(disabled)),
             )
             .when(auth == "email", |el| {
                 el.child(field(
@@ -712,10 +712,13 @@ impl VaultUi {
                 ))
             })
             .when(auth == "password", |el| {
+                if form.password_present {
+                    return el.child(detail("PASSWORD", "Password protection is enabled.".into()));
+                }
                 el.child(field_with_input(
                     "Password",
                     &form.fields[5],
-                    Input::new(&form.fields[5])
+                    text_input(&form.fields[5])
                         .disabled(disabled || form.password_present)
                         .suffix(
                             visibility_button(
@@ -767,7 +770,7 @@ impl VaultUi {
             ))
             .child(
                 div()
-                    .text_sm()
+                    .text_size(px(design::FONT_BODY))
                     .text_color(rgb(MUTED))
                     .child(format!("Current access count: {}", form.accesses)),
             )
@@ -806,17 +809,192 @@ impl VaultUi {
             fields = fields.child(div().child(format!("Uploading encrypted file… {progress}%")));
         }
         let target = form.target.clone();
-        let id = form.id.clone();
         let owner = cx.entity().downgrade();
-        div().id("send-drawer").key_context("HarborSend").track_focus(&form.focus).absolute().right_0().top_0().bottom_0().w(px(520.)).flex().flex_col().occlude().shadow_lg().border_l_1().border_color(rgb(LINE)).bg(rgb(design::BACKGROUND))
-            .on_action(cx.listener(|this,_:&SubmitSend,_,cx|this.submit_send_form(cx))).on_action(cx.listener(|this,_:&CancelSend,window,cx|this.cancel_send_form(window,cx)))
-            .child(div().p_4().flex().items_center().justify_between().border_b_1().border_color(rgb(LINE)).child(if form.id.is_none(){"New Send"}else if form.editing{"Edit Send"}else{"Send details"}).child(action("close-send","Close").on_click(cx.listener(move|this,_,window,cx|{if this.send.generation==generation{this.cancel_send_form(window,cx);}}))))
-            .child(fields).child(div().p_4().border_t_1().border_color(rgb(LINE)).flex().flex_wrap().gap_2()
-                .when(form.editing,|el|el.child(primary_action("save-send",if busy{"Working…"}else{"Save"}).disabled(busy||self.send.picker.is_some()).on_click(cx.listener(move|this,_,_,cx|{if this.send.generation==generation{this.submit_send_form(cx);}}))))
-                .when(!form.editing,|el|el.child(primary_action("edit-send","Edit").disabled(busy||policy.is_none_or(|p|p.disabled)).on_click(cx.listener(move|this,_,window,cx|{if this.send.generation==generation&&this.job.is_none(){if let Some(form)=&mut this.send.form{form.editing=true;form.fields[0].update(cx,|state,cx|state.focus(window,cx));}cx.notify();}}))))
-                .when_some(form.id.as_ref(),|el,id|{let copy_id=id.clone();let copy_target=target.clone();let delete_id=id.clone();let delete_target=target.clone();el.child(action("copy-send-link","Copy link").disabled(busy).on_click(cx.listener(move|this,_,window,cx|this.copy_send_link(&copy_target,&copy_id,window,cx)))).child(action("delete-send","Delete").disabled(busy).on_click(cx.listener(move|this,_,window,cx|this.confirm_send_change(&delete_target,&delete_id,true,window,cx))))})
-                .when(form.id.is_some()&&form.initial_auth.as_ref()!="none"&&!form.dirty(cx),|el|{let target=target.clone();let id=id.clone().unwrap();el.child(action("remove-send-auth","Remove authentication").disabled(busy||form.initial_flags[1]||policy.is_none_or(|p|p.disabled||p.authentication!=harbor_vault::send_policy::Authentication::Any)).on_click(cx.listener(move|this,_,window,cx|this.confirm_send_change(&target,&id,false,window,cx))))})
-                .child(action("cancel-send",if busy{"Cancel operation"}else{"Cancel"}).on_click(move|_,window,cx|{let _=owner.update(cx,|this,cx|{if this.send.generation==generation{this.cancel_send_form(window,cx);}});})))
+        div()
+            .id("send-drawer")
+            .key_context("HarborSend")
+            .track_focus(&form.focus)
+            .absolute()
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .w(px(520.))
+            .flex()
+            .flex_col()
+            .occlude()
+            .shadow_lg()
+            .border_l_1()
+            .border_color(rgb(LINE))
+            .bg(rgb(design::BACKGROUND))
+            .on_action(cx.listener(|this, _: &SubmitSend, _, cx| this.submit_send_form(cx)))
+            .on_action(
+                cx.listener(|this, _: &CancelSend, window, cx| this.cancel_send_form(window, cx)),
+            )
+            .child(
+                div()
+                    .p(px(design::SPACE_4))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .border_b_1()
+                    .border_color(rgb(LINE))
+                    .child(if form.id.is_none() {
+                        "New Send"
+                    } else if form.editing {
+                        "Edit Send"
+                    } else {
+                        "Send details"
+                    })
+                    .child(action("close-send", "Close").on_click(cx.listener(
+                        move |this, _, window, cx| {
+                            if this.send.generation == generation {
+                                this.cancel_send_form(window, cx);
+                            }
+                        },
+                    ))),
+            )
+            .when(!self.error.is_empty(), |el| {
+                el.child(
+                    div()
+                        .px(px(design::SPACE_6))
+                        .py(px(design::SPACE_2))
+                        .text_color(rgb(0xb91c1c))
+                        .child(self.error.clone()),
+                )
+            })
+            .when(!self.status.is_empty(), |el| {
+                el.child(
+                    div()
+                        .px(px(design::SPACE_6))
+                        .py(px(design::SPACE_2))
+                        .text_color(rgb(MUTED))
+                        .child(self.status.clone()),
+                )
+            })
+            .child(fields)
+            .child(
+                div()
+                    .p(px(design::SPACE_4))
+                    .border_t_1()
+                    .border_color(rgb(LINE))
+                    .flex()
+                    .flex_wrap()
+                    .gap(px(design::SPACE_2))
+                    .when(form.editing, |el| {
+                        el.child(
+                            primary_action(
+                                "save-send",
+                                if busy {
+                                    "Saving…"
+                                } else if form.id.is_none() {
+                                    "Create Send"
+                                } else {
+                                    "Save changes"
+                                },
+                            )
+                            .disabled(busy || self.send.picker.is_some())
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if this.send.generation == generation {
+                                        this.submit_send_form(cx);
+                                    }
+                                },
+                            )),
+                        )
+                    })
+                    .when(!form.editing, |el| {
+                        el.child(
+                            primary_action("edit-send", "Edit")
+                                .disabled(busy || policy.is_none_or(|p| p.disabled))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if this.send.generation == generation && this.job.is_none() {
+                                        if let Some(form) = &mut this.send.form {
+                                            form.editing = true;
+                                            form.fields[0]
+                                                .update(cx, |state, cx| state.focus(window, cx));
+                                        }
+                                        cx.notify();
+                                    }
+                                })),
+                        )
+                    })
+                    .when_some(form.id.as_ref(), |el, id| {
+                        let copy_id = id.clone();
+                        let copy_target = target.clone();
+                        let menu_id = id.clone();
+                        let menu_target = target.clone();
+                        let menu_owner = owner.clone();
+                        let remove = form.initial_auth.as_ref() != "none"
+                            && !form.dirty(cx)
+                            && !form.initial_flags[1]
+                            && policy.is_some_and(|p| {
+                                !p.disabled
+                                    && p.authentication
+                                        == harbor_vault::send_policy::Authentication::Any
+                            });
+                        el.child(
+                            action("copy-send-link", "Copy link")
+                                .disabled(busy)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.copy_send_link(&copy_target, &copy_id, window, cx)
+                                })),
+                        )
+                        .child(
+                            Button::new("send-detail-actions")
+                                .ghost()
+                                .label("⋮")
+                                .w(px(design::CONTROL_HEIGHT))
+                                .h(px(design::CONTROL_HEIGHT))
+                                .tooltip("Send actions")
+                                .disabled(busy)
+                                .dropdown_menu(move |mut menu, _, _| {
+                                    if remove {
+                                        let weak = menu_owner.clone();
+                                        let id = menu_id.clone();
+                                        let target = menu_target.clone();
+                                        menu = menu.item(
+                                            PopupMenuItem::new("Remove authentication").on_click(
+                                                move |_, window, cx| {
+                                                    let _ = weak.update(cx, |this, cx| {
+                                                        this.confirm_send_change(
+                                                            &target, &id, false, window, cx,
+                                                        )
+                                                    });
+                                                },
+                                            ),
+                                        );
+                                    }
+                                    let weak = menu_owner.clone();
+                                    let id = menu_id.clone();
+                                    let target = menu_target.clone();
+                                    menu.item(PopupMenuItem::new("Delete Send").on_click(
+                                        move |_, window, cx| {
+                                            let _ = weak.update(cx, |this, cx| {
+                                                this.confirm_send_change(
+                                                    &target, &id, true, window, cx,
+                                                )
+                                            });
+                                        },
+                                    ))
+                                }),
+                        )
+                    })
+                    .when(form.editing || busy, |el| {
+                        el.child(
+                            action(
+                                "cancel-send",
+                                if busy { "Cancel operation" } else { "Cancel" },
+                            )
+                            .on_click(move |_, window, cx| {
+                                let _ = owner.update(cx, |this, cx| {
+                                    if this.send.generation == generation {
+                                        this.cancel_send_form(window, cx);
+                                    }
+                                });
+                            }),
+                        )
+                    }),
+            )
             .into_any_element()
     }
 }

@@ -1,5 +1,6 @@
-//! Bounded anonymous SignalR MessagePack transport; notifications never authenticate a login.
-use crate::login_challenge::LoginControl;
+//! Bounded SignalR MessagePack transport; notifications never authenticate a login or carry
+//! trusted data.
+use crate::{login_challenge::LoginControl, server::Endpoints};
 use anyhow::{Context, Result, ensure};
 use serde::{
     Deserialize, Deserializer,
@@ -8,6 +9,7 @@ use serde::{
 use std::{
     fmt,
     io::{self, Cursor},
+    marker::PhantomData,
     net::{TcpStream, ToSocketAddrs},
     sync::{
         Arc,
@@ -17,9 +19,14 @@ use std::{
     time::{Duration, Instant},
 };
 use tungstenite::{
-    Connector, Message, WebSocket, client_tls_with_config, protocol::WebSocketConfig,
+    Connector, Message, WebSocket,
+    client::IntoClientRequest,
+    client_tls_with_config,
+    http::{HeaderValue, header::AUTHORIZATION},
+    protocol::WebSocketConfig,
     stream::MaybeTlsStream,
 };
+use zeroize::Zeroizing;
 
 const MAX_FRAME: usize = 64 * 1024;
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -59,11 +66,18 @@ impl Hub {
         let stopped = stop.clone();
         let (sender, events) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
-            let result = listen(url, &id, &control, expires, &stopped, connector);
+            let result = listen(
+                url,
+                None,
+                connector,
+                || alive(&control, expires, &stopped),
+                || {},
+                |approval: Approval| approval.kind == 16 && approval.payload.id == id,
+            );
             if !stopped.load(Ordering::Acquire) && control.check().is_ok() {
                 let event = match result {
                     Ok(()) => Event::Approved,
-                    Err(error) => Event::Failed(format!("{error:#}")),
+                    Err(error) => Event::Failed(format!("{error:#}. Resend the notification")),
                 };
                 let _ = sender.try_send(event);
             }
@@ -81,6 +95,28 @@ impl Hub {
     }
 }
 
+/// The `wss` form of a notification route for Bitwarden cloud or a self-hosted base address.
+///
+/// # Errors
+/// Rejects endpoints that do not describe a supported environment.
+pub(crate) fn url(endpoints: &Endpoints, route: &str) -> Result<reqwest::Url> {
+    let base = match endpoints.api.as_str() {
+        "https://api.bitwarden.com" => "https://notifications.bitwarden.com".to_owned(),
+        "https://api.bitwarden.eu" => "https://notifications.bitwarden.eu".to_owned(),
+        _ => format!(
+            "{}/notifications",
+            endpoints
+                .api
+                .strip_suffix("/api")
+                .context("Invalid notification environment")?
+        ),
+    };
+    let mut url = reqwest::Url::parse(&format!("{base}/{route}"))?;
+    url.set_scheme("wss")
+        .map_err(|()| anyhow::anyhow!("Invalid notification scheme"))?;
+    Ok(url)
+}
+
 fn alive(control: &LoginControl, expires: Option<Instant>, stop: &AtomicBool) -> Result<()> {
     control.check()?;
     ensure!(
@@ -96,7 +132,7 @@ fn alive(control: &LoginControl, expires: Option<Instant>, stop: &AtomicBool) ->
 fn timeout(socket: &Socket, read: Duration) -> Result<()> {
     let stream = match socket.get_ref() {
         MaybeTlsStream::Rustls(stream) => &stream.sock,
-        _ => anyhow::bail!("Login notifications require TLS"),
+        _ => anyhow::bail!("Notifications require TLS"),
     };
     stream.set_read_timeout(Some(read))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
@@ -113,18 +149,23 @@ fn read(socket: &mut Socket) -> Result<Option<Message>> {
         {
             Ok(None)
         }
-        Err(_) => {
-            anyhow::bail!("Login notification connection was interrupted. Resend the notification")
-        }
+        Err(_) => anyhow::bail!("Notification connection was interrupted"),
     }
 }
-fn listen(
+/// Connects, performs the SignalR handshake and reads until `handle` returns true.
+///
+/// `alive` is checked at least every read timeout and ends the connection with its error.
+/// The bearer token is only sent in the TLS upgrade request; redirects are not followed.
+///
+/// # Errors
+/// Rejects insecure endpoints, oversized or malformed traffic, silence and server closure.
+pub(crate) fn listen<T: Invocation>(
     url: reqwest::Url,
-    id: &str,
-    control: &LoginControl,
-    expires: Option<Instant>,
-    stop: &AtomicBool,
+    bearer: Option<&str>,
     connector: Option<Connector>,
+    mut alive: impl FnMut() -> Result<()>,
+    ready: impl FnOnce(),
+    mut handle: impl FnMut(T) -> bool,
 ) -> Result<()> {
     ensure!(
         url.scheme() == "wss" && url.username().is_empty() && url.password().is_none(),
@@ -133,13 +174,13 @@ fn listen(
     let host = url.host_str().context("Missing notification host")?;
     let addresses: Vec<_> = (host, url.port_or_known_default().unwrap_or(443))
         .to_socket_addrs()
-        .map_err(|_| anyhow::anyhow!("Cannot resolve login notification host"))?
+        .map_err(|_| anyhow::anyhow!("Cannot resolve notification host"))?
         .take(8)
         .collect();
     let connect_deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     let mut connected = None;
     for address in addresses {
-        alive(control, expires, stop)?;
+        alive()?;
         let remaining = connect_deadline.saturating_duration_since(Instant::now());
         if remaining.is_zero() {
             break;
@@ -151,8 +192,7 @@ fn listen(
             break;
         }
     }
-    let stream =
-        connected.context("Cannot connect to login notifications. Resend the notification")?;
+    let stream = connected.context("Cannot connect to notifications")?;
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let config = WebSocketConfig::default()
@@ -161,25 +201,34 @@ fn listen(
         .read_buffer_size(8192)
         .write_buffer_size(0)
         .max_write_buffer_size(MAX_FRAME);
-    let (mut socket, _) = client_tls_with_config(url.as_str(), stream, Some(config), connector)
-        .map_err(|_| {
-            anyhow::anyhow!("Cannot establish secure login notifications. Resend the notification")
-        })?;
+    let mut request = url
+        .as_str()
+        .into_client_request()
+        .map_err(|_| anyhow::anyhow!("Invalid notification endpoint"))?;
+    if let Some(token) = bearer {
+        let header = Zeroizing::new(format!("Bearer {token}"));
+        let mut value = HeaderValue::from_str(&header)
+            .map_err(|_| anyhow::anyhow!("Invalid notification credential"))?;
+        value.set_sensitive(true);
+        request.headers_mut().insert(AUTHORIZATION, value);
+    }
+    let (mut socket, _) = client_tls_with_config(request, stream, Some(config), connector)
+        .map_err(|_| anyhow::anyhow!("Cannot establish secure notifications"))?;
     timeout(&socket, READ_TIMEOUT)?;
-    alive(control, expires, stop)?;
+    alive()?;
     socket
         .send(Message::Text(
             "{\"protocol\":\"messagepack\",\"version\":1}\u{1e}".into(),
         ))
-        .map_err(|_| anyhow::anyhow!("Cannot start login notifications"))?;
+        .map_err(|_| anyhow::anyhow!("Cannot start notifications"))?;
     let handshake_deadline = Instant::now() + HANDSHAKE_TIMEOUT;
     let mut handshake = Vec::new();
     let mut frames = Vec::new();
     loop {
-        alive(control, expires, stop)?;
+        alive()?;
         ensure!(
             Instant::now() < handshake_deadline,
-            "Login notification handshake timed out"
+            "Notification handshake timed out"
         );
         let Some(message) = read(&mut socket)? else {
             continue;
@@ -193,42 +242,40 @@ fn listen(
                     .context("Cannot acknowledge notification ping")?;
                 continue;
             }
-            _ => anyhow::bail!("Login notifications closed during handshake"),
+            _ => anyhow::bail!("Notifications closed during handshake"),
         }
         if let Some(end) = handshake.iter().position(|&byte| byte == 0x1e) {
-            ensure!(
-                end <= 4096,
-                "Login notification handshake exceeds its size limit"
-            );
+            ensure!(end <= 4096, "Notification handshake exceeds its size limit");
             let reply: serde_json::Value = serde_json::from_slice(&handshake[..end])
                 .context("Invalid notification handshake")?;
             ensure!(
                 reply.is_object() && reply.get("error").is_none(),
-                "Server rejected the login notification protocol"
+                "Server rejected the notification protocol"
             );
             frames.extend_from_slice(&handshake[end + 1..]);
             break;
         }
         ensure!(
             handshake.len() <= 4096,
-            "Login notification handshake exceeds its size limit"
+            "Notification handshake exceeds its size limit"
         );
     }
+    ready();
     let mut received = Instant::now();
     let mut ping = Instant::now();
     loop {
-        alive(control, expires, stop)?;
-        if consume(&mut frames, id)? {
+        alive()?;
+        if consume(&mut frames, &mut handle)? {
             return Ok(());
         }
         ensure!(
             received.elapsed() < Duration::from_secs(30),
-            "Login notifications timed out. Resend the notification"
+            "Notifications timed out"
         );
         if ping.elapsed() >= Duration::from_secs(15) {
             socket
                 .send(Message::Binary(vec![2, 0x91, 6].into()))
-                .context("Cannot keep login notifications alive")?;
+                .context("Cannot keep notifications alive")?;
             ping = Instant::now();
         }
         let Some(message) = read(&mut socket)? else {
@@ -239,7 +286,7 @@ fn listen(
             Message::Binary(bytes) => {
                 ensure!(
                     frames.len() + bytes.len() <= MAX_FRAME * 2,
-                    "Login notification buffer exceeds its size limit"
+                    "Notification buffer exceeds its size limit"
                 );
                 frames.extend_from_slice(&bytes);
             }
@@ -248,41 +295,48 @@ fn listen(
                     .flush()
                     .context("Cannot acknowledge notification ping")?;
             }
-            Message::Text(_) => anyhow::bail!("Expected MessagePack login notifications"),
-            _ => anyhow::bail!("Login notification connection closed. Resend the notification"),
+            Message::Text(_) => anyhow::bail!("Expected MessagePack notifications"),
+            _ => anyhow::bail!("Notification connection closed"),
         }
     }
 }
 
+/// The single argument of the one hub method a connection listens to.
+pub(crate) trait Invocation: for<'de> Deserialize<'de> {
+    const TARGET: &'static str;
+}
 #[derive(Deserialize)]
-struct Notification {
+struct Approval {
     #[serde(rename = "Type", alias = "type", alias = "TYPE")]
     kind: u8,
     #[serde(rename = "Payload", alias = "payload", alias = "PAYLOAD")]
     payload: Payload,
+}
+impl Invocation for Approval {
+    const TARGET: &'static str = "AuthRequestResponseRecieved";
 }
 #[derive(Deserialize)]
 struct Payload {
     #[serde(rename = "Id", alias = "id", alias = "ID")]
     id: String,
 }
-enum Packet {
-    Notification(Notification),
+enum Packet<T> {
+    Notification(T),
     Other,
     Close,
 }
-impl<'de> Deserialize<'de> for Packet {
+impl<'de, T: Invocation> Deserialize<'de> for Packet<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
-        struct PacketVisitor;
-        impl<'de> Visitor<'de> for PacketVisitor {
-            type Value = Packet;
+        struct PacketVisitor<T>(PhantomData<T>);
+        impl<'de, T: Invocation> Visitor<'de> for PacketVisitor<T> {
+            type Value = Packet<T>;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.write_str("SignalR message array")
             }
             fn visit_seq<A: SeqAccess<'de>>(
                 self,
                 mut seq: A,
-            ) -> std::result::Result<Packet, A::Error> {
+            ) -> std::result::Result<Packet<T>, A::Error> {
                 let kind: u8 = seq
                     .next_element()?
                     .ok_or_else(|| serde::de::Error::custom("Missing message type"))?;
@@ -296,11 +350,10 @@ impl<'de> Deserialize<'de> for Packet {
                     let target: &str = seq
                         .next_element()?
                         .ok_or_else(|| serde::de::Error::custom("Missing invocation target"))?;
-                    if target.eq_ignore_ascii_case("AuthRequestResponseRecieved") {
-                        let arguments: Vec<Notification> =
-                            seq.next_element()?.ok_or_else(|| {
-                                serde::de::Error::custom("Missing notification arguments")
-                            })?;
+                    if target.eq_ignore_ascii_case(T::TARGET) {
+                        let arguments: Vec<T> = seq.next_element()?.ok_or_else(|| {
+                            serde::de::Error::custom("Missing notification arguments")
+                        })?;
                         if arguments.len() != 1 {
                             return Err(serde::de::Error::custom(
                                 "Invalid notification argument count",
@@ -321,10 +374,10 @@ impl<'de> Deserialize<'de> for Packet {
                 Ok(result)
             }
         }
-        deserializer.deserialize_seq(PacketVisitor)
+        deserializer.deserialize_seq(PacketVisitor(PhantomData))
     }
 }
-fn packet(bytes: &[u8]) -> Result<Packet> {
+fn packet<T: Invocation>(bytes: &[u8]) -> Result<Packet<T>> {
     // The borrowed pass checks lengths before the cursor pass can allocate an advertised field.
     let mut decoder = rmp_serde::Deserializer::from_read_ref(bytes);
     decoder.set_max_depth(16);
@@ -338,7 +391,10 @@ fn packet(bytes: &[u8]) -> Result<Packet> {
     );
     Ok(packet)
 }
-fn consume(buffer: &mut Vec<u8>, id: &str) -> Result<bool> {
+fn consume<T: Invocation>(
+    buffer: &mut Vec<u8>,
+    handle: &mut impl FnMut(T) -> bool,
+) -> Result<bool> {
     loop {
         let mut length = 0usize;
         let mut prefix = None;
@@ -360,18 +416,16 @@ fn consume(buffer: &mut Vec<u8>, id: &str) -> Result<bool> {
         if buffer.len() < prefix + length {
             return Ok(false);
         }
-        let parsed = packet(&buffer[prefix..prefix + length])?;
+        let parsed = packet::<T>(&buffer[prefix..prefix + length])?;
         buffer.drain(..prefix + length);
         match parsed {
-            Packet::Notification(notification)
-                if notification.kind == 16 && notification.payload.id == id =>
-            {
-                return Ok(true);
+            Packet::Notification(notification) => {
+                if handle(notification) {
+                    return Ok(true);
+                }
             }
-            Packet::Close => {
-                anyhow::bail!("Server closed login notifications. Resend the notification")
-            }
-            _ => {}
+            Packet::Close => anyhow::bail!("Server closed notifications"),
+            Packet::Other => {}
         }
     }
 }

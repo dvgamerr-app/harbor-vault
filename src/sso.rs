@@ -87,6 +87,7 @@ impl View {
 struct Challenge {
     step: LoginStep,
     methods: Vec<LoginStep>,
+    webauthn: Value,
     hint: Option<String>,
     email: String,
     email_token: Zeroizing<String>,
@@ -495,14 +496,41 @@ impl Pending {
     }
     pub(crate) fn complete(&mut self, code: &str, remember: RememberChoice) -> Result<()> {
         self.alive()?;
-        ensure!(
-            !code.trim().is_empty() && code.len() <= 4096 && !code.chars().any(char::is_control),
-            "Enter a verification code"
-        );
-        let Phase::Verification(proof, challenge) = &self.phase else {
+        let Phase::Verification(_, challenge) = &self.phase else {
             anyhow::bail!("No SSO verification is pending");
         };
-        let exchange = self.exchange(proof, Some((challenge.step, code.trim())), remember)?;
+        let step = challenge.step;
+        if step != LoginStep::WebAuthn {
+            ensure!(
+                !code.trim().is_empty()
+                    && code.len() <= 4096
+                    && !code.chars().any(char::is_control),
+                "Enter a verification code"
+            );
+            return self.verify(Some((step, code.trim())), remember);
+        }
+        // A server challenge is single use, so request a fresh one before signing.
+        self.verify(None, RememberChoice::No)?;
+        let Phase::Verification(_, challenge) = &self.phase else {
+            return Ok(());
+        };
+        ensure!(
+            challenge.step == LoginStep::WebAuthn,
+            "Security key sign-in is no longer offered. Sign in again"
+        );
+        let token =
+            login_challenge::security_key_token(&challenge.webauthn, &self.endpoints.identity)?;
+        self.verify(Some((step, &token)), remember)
+    }
+    fn verify(
+        &mut self,
+        factor: Option<(LoginStep, &str)>,
+        remember: RememberChoice,
+    ) -> Result<()> {
+        let Phase::Verification(proof, _) = &self.phase else {
+            anyhow::bail!("No SSO verification is pending");
+        };
+        let exchange = self.exchange(proof, factor, remember)?;
         if matches!(&exchange, Exchange::Challenge(_))
             && let Some(store) = self.store.as_mut()
         {
@@ -617,26 +645,7 @@ impl Pending {
                 .is_some_and(|v| !v.is_empty())
         {
             let providers = &token.0["TwoFactorProviders2"];
-            let methods: Vec<_> = [
-                LoginStep::Email,
-                LoginStep::Authenticator,
-                LoginStep::Yubikey,
-            ]
-            .into_iter()
-            .filter(|method| {
-                method
-                    .provider()
-                    .is_some_and(|id| providers.get(id).is_some())
-            })
-            .collect();
-            let preferred = [
-                LoginStep::Yubikey,
-                LoginStep::Authenticator,
-                LoginStep::Email,
-            ]
-            .into_iter()
-            .find(|method| methods.contains(method))
-            .context("This SSO verification provider is unavailable")?;
+            let (preferred, methods) = login_challenge::two_step(providers)?;
             let step = match &self.phase {
                 Phase::Verification(_, current) if methods.contains(&current.step) => current.step,
                 _ => preferred,
@@ -667,6 +676,7 @@ impl Pending {
             return Ok(Exchange::Challenge(Challenge {
                 step,
                 methods,
+                webauthn: providers["7"].clone(),
                 hint,
                 email,
                 email_token,

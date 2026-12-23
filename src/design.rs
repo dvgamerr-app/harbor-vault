@@ -10,6 +10,29 @@ pub const NAV: u32 = 0x162455;
 pub const NAV_SELECTED: u32 = 0x0d43af;
 pub const INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
 
+/// Four-pixel spacing scale shared by both renderers.
+pub const SPACE_1: f32 = 4.;
+pub const SPACE_2: f32 = 8.;
+pub const SPACE_3: f32 = 12.;
+pub const SPACE_4: f32 = 16.;
+pub const SPACE_6: f32 = 24.;
+pub const SPACE_8: f32 = 32.;
+/// Minimum field height; multiline fields grow with their content.
+pub const CONTROL_HEIGHT: f32 = 40.;
+/// Field and panel corner radii in logical pixels.
+pub const CONTROL_RADIUS: f32 = 8.;
+pub const PANEL_RADIUS: f32 = 12.;
+/// Typography sizes in logical pixels, independent of inherited rem sizes.
+pub const FONT_CAPTION: f32 = 12.;
+pub const FONT_LABEL: f32 = 13.;
+pub const FONT_BODY: f32 = 14.;
+pub const FONT_SECTION: f32 = 16.;
+pub const FONT_SUBHEADING: f32 = 20.;
+pub const FONT_HEADING: f32 = 24.;
+pub const FONT_TITLE: f32 = 28.;
+/// Fixed navigation width also bounds the account trigger's inner content.
+pub const SIDEBAR_WIDTH: f32 = 260.;
+
 #[cfg(feature = "gpui-preview")]
 pub struct NativeAssets;
 #[cfg(feature = "gpui-preview")]
@@ -22,7 +45,14 @@ impl gpui::AssetSource for NativeAssets {
             "icons/chevron-right.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
             "icons/eye.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7S2 12 2 12Z" fill="none" stroke="black" stroke-width="2"/><circle cx="12" cy="12" r="3" fill="none" stroke="black" stroke-width="2"/></svg>"#,
             "icons/eye-off.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m3 3 18 18M10 5.2A12 12 0 0 1 12 5c7 0 10 7 10 7a19 19 0 0 1-3 4M6 6C3.3 8.2 2 12 2 12s3 7 10 7a12 12 0 0 0 5-1M10 10a3 3 0 0 0 4 4" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
+            "icons/search.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" fill="none" stroke="black" stroke-width="2"/><path d="m20 20-3.5-3.5" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/></svg>"#,
+            "icons/loader.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 2v4m0 12v4M2 12h4m12 0h4M4.9 4.9l2.8 2.8m8.6 8.6 2.8 2.8M4.9 19.1l2.8-2.8m8.6-8.6 2.8-2.8" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/></svg>"#,
+            "icons/inbox.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m3 14 3-9h12l3 9v6H3Zm0 0h5l2 3h4l2-3h5" fill="none" stroke="black" stroke-width="2" stroke-linejoin="round"/></svg>"#,
             "icons/info.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="black" stroke-width="2"/><path d="M12 16v-4M12 8h.01" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/></svg>"#,
+            "icons/triangle-alert.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 3 2 21h20ZM12 9v5m0 3h.01" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
+            "icons/close.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/></svg>"#,
+            "icons/lock.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2" fill="none" stroke="black" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/></svg>"#,
+            "icons/download.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
             "icons/row-copy.svg"=>include_bytes!("../assets/icons/row-copy.svg"),
             "icons/row-external-link.svg"=>include_bytes!("../assets/icons/row-external-link.svg"),
             "icons/row-user.svg"=>include_bytes!("../assets/icons/row-user.svg"),
@@ -51,7 +81,14 @@ impl gpui::AssetSource for NativeAssets {
             "icons/chevron-right.svg",
             "icons/eye.svg",
             "icons/eye-off.svg",
+            "icons/search.svg",
+            "icons/loader.svg",
+            "icons/inbox.svg",
             "icons/info.svg",
+            "icons/triangle-alert.svg",
+            "icons/close.svg",
+            "icons/lock.svg",
+            "icons/download.svg",
             "icons/row-copy.svg",
             "icons/row-external-link.svg",
             "icons/row-user.svg",
@@ -106,16 +143,31 @@ pub fn configure_egui(ctx: &eframe::egui::Context) {
     style.visuals.widgets.hovered.weak_bg_fill = color(BRAND_SOFT);
     style.visuals.widgets.hovered.bg_stroke = Stroke::new(1., color(BRAND));
     style.visuals.widgets.active.bg_stroke = Stroke::new(2., color(HEADING));
-    style.visuals.window_corner_radius = 16.into();
-    style.spacing.item_spacing = egui::vec2(12., 12.);
-    style.spacing.button_padding = egui::vec2(16., 10.);
-    style.spacing.interact_size.y = 36.;
-    for (kind, size) in [
-        (TextStyle::Body, 14.),
-        (TextStyle::Button, 14.),
-        (TextStyle::Heading, 24.),
+    style.visuals.window_corner_radius = (PANEL_RADIUS as u8).into();
+    for widgets in [
+        &mut style.visuals.widgets.inactive,
+        &mut style.visuals.widgets.hovered,
+        &mut style.visuals.widgets.active,
+        &mut style.visuals.widgets.noninteractive,
     ] {
-        style.text_styles.insert(kind, FontId::proportional(size));
+        widgets.corner_radius = (CONTROL_RADIUS as u8).into();
+    }
+    style.spacing.item_spacing = egui::vec2(SPACE_4, SPACE_2);
+    style.spacing.button_padding = egui::vec2(SPACE_3, SPACE_2);
+    style.spacing.interact_size.y = CONTROL_HEIGHT;
+    for (kind, size) in [
+        (TextStyle::Small, FONT_CAPTION),
+        (TextStyle::Body, FONT_BODY),
+        (TextStyle::Button, FONT_BODY),
+        (TextStyle::Monospace, FONT_BODY),
+        (TextStyle::Heading, FONT_HEADING),
+    ] {
+        let font = if kind == TextStyle::Monospace {
+            FontId::monospace(size)
+        } else {
+            FontId::proportional(size)
+        };
+        style.text_styles.insert(kind, font);
     }
     ctx.set_theme(egui::ThemePreference::Light);
     ctx.set_style_of(egui::Theme::Light, style);
@@ -130,8 +182,9 @@ pub fn configure_gpui(cx: &mut gpui::App) -> anyhow::Result<()> {
     Theme::change(ThemeMode::Light, None, cx);
     let theme = Theme::global_mut(cx);
     theme.font_family = "Inter".into();
-    theme.font_size = px(14.);
-    theme.radius = px(12.);
+    theme.font_size = px(FONT_BODY);
+    theme.radius = px(CONTROL_RADIUS);
+    theme.radius_lg = px(PANEL_RADIUS);
     theme.colors.background = rgb(0xffffff).into();
     theme.colors.foreground = rgb(BODY).into();
     theme.colors.border = rgb(BORDER).into();
@@ -140,7 +193,7 @@ pub fn configure_gpui(cx: &mut gpui::App) -> anyhow::Result<()> {
     theme.colors.primary_hover = rgb(0x0d43af).into();
     theme.colors.primary_active = rgb(NAV).into();
     theme.colors.primary_foreground = rgb(0xffffff).into();
-    theme.colors.ring = rgb(HEADING).into();
+    theme.colors.ring = rgb(BRAND).into();
     theme.colors.accent = rgb(BRAND_SOFT).into();
     theme.colors.muted = rgb(BACKGROUND).into();
     theme.colors.muted_foreground = rgb(MUTED).into();

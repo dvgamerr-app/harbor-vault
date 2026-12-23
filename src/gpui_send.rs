@@ -346,7 +346,7 @@ impl VaultUi {
                                 .label(label)
                                 .w_full()
                                 .justify_start()
-                                .pl_6()
+                                .pl(px(design::SPACE_6))
                                 .text_color(rgb(0xffffff))
                                 .disabled(self.job.is_some() || self.send.form.is_some())
                                 .when(self.send.filter == kind, |el| {
@@ -363,7 +363,7 @@ impl VaultUi {
             })
             .into_any_element()
     }
-    pub(super) fn send_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+    pub(super) fn send_page(&self, window: &Window, cx: &mut Context<Self>) -> gpui::AnyElement {
         let busy = self.job.is_some() || self.send.form.is_some();
         let policy = self.send.policy.as_ref();
         let create = policy.is_some_and(|p| !p.disabled);
@@ -385,48 +385,54 @@ impl VaultUi {
                             && row.prefixes.iter().any(|s| s.starts_with(query.as_str())))
             })
             .collect::<Vec<_>>();
-        let mut panel = div().size_full().flex().flex_col().gap_4().child(
-            div()
-                .flex()
-                .items_center()
-                .gap_3()
-                .when_some(self.send.query.as_ref(), |el, query| {
-                    el.child(Input::new(query).disabled(busy).w(px(330.)))
-                })
-                .child(
-                    primary_action("new-text-send", "New text Send")
-                        .disabled(
-                            busy || !create
-                                || !policy.is_some_and(|p| {
-                                    p.allowed_types
-                                        .contains(&harbor_vault::send_policy::Kind::Text)
-                                }),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_send_form(None, 0, window, cx)
-                        })),
-                )
-                .child(
-                    action("new-file-send", "New file Send")
-                        .disabled(
-                            busy || !create
-                                || !policy.is_some_and(|p| {
-                                    p.allowed_types
-                                        .contains(&harbor_vault::send_policy::Kind::File)
-                                }),
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_send_form(None, 1, window, cx)
-                        })),
-                )
-                .child(
-                    action("sync-sends", "Sync")
-                        .disabled(busy || !self.remote)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.start_job(JobKind::Sync, |backend| backend.sync(), cx)
-                        })),
-                ),
-        );
+        let mut panel = div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(px(design::SPACE_4))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(design::SPACE_3))
+                    .when_some(self.send.query.as_ref(), |el, query| {
+                        el.child(search_input(query).disabled(busy).w(px(280.)))
+                    })
+                    .child(
+                        primary_action("new-text-send", "New text Send")
+                            .disabled(
+                                busy || !create
+                                    || !policy.is_some_and(|p| {
+                                        p.allowed_types
+                                            .contains(&harbor_vault::send_policy::Kind::Text)
+                                    }),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_send_form(None, 0, window, cx)
+                            })),
+                    )
+                    .child(
+                        action("new-file-send", "New file Send")
+                            .disabled(
+                                busy || !create
+                                    || !policy.is_some_and(|p| {
+                                        p.allowed_types
+                                            .contains(&harbor_vault::send_policy::Kind::File)
+                                    }),
+                            )
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_send_form(None, 1, window, cx)
+                            })),
+                    )
+                    .child(
+                        action("sync-sends", "Sync")
+                            .disabled(busy || !self.remote)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.start_job(JobKind::Sync, |backend| backend.sync(), cx)
+                            })),
+                    ),
+            );
         if !self.send.error.is_empty() {
             panel = panel.child(
                 div()
@@ -444,120 +450,142 @@ impl VaultUi {
             generation: self.send.generation,
         });
         let owner = cx.entity().downgrade();
-        let body =
-            div()
-                .id("send-list-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .flex()
-                        .px_3()
-                        .py_2()
-                        .border_b_1()
-                        .border_color(rgb(LINE))
-                        .text_sm()
-                        .child(div().flex_1().child("Name"))
-                        .child(div().w(px(190.)).child("Deletion date"))
-                        .child(div().w(px(70.)).child("Options")),
-                )
-                .children(rows.iter().enumerate().map(|(index, row)| {
-                    let id = row.id.clone();
-                    let target = target.clone();
-                    let weak = owner.clone();
-                    let readable = row.error.is_none();
-                    let remove = readable
-                        && !row.disabled
-                        && row.auth != send::Access::None
-                        && policy.is_some_and(|p| {
-                            !p.disabled
-                                && p.authentication
-                                    == harbor_vault::send_policy::Authentication::Any
-                        });
-                    div()
-                        .id(("send-row", index))
-                        .flex()
-                        .items_center()
-                        .gap_3()
-                        .px_3()
-                        .py_3()
-                        .border_b_1()
-                        .border_color(rgb(LINE))
-                        .hover(|style| style.bg(rgb(0xf1f4f8)))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    Button::new(("send-name", index))
-                                        .label(row.name.to_string())
-                                        .link()
-                                        .disabled(busy || !readable)
-                                        .on_click(cx.listener({
-                                            let id = id.clone();
-                                            let target = target.clone();
-                                            move |this, _, window, cx| {
-                                                if let (Some(id), Some(target)) = (&id, &target)
-                                                    && this.send_target(target).is_ok()
-                                                {
-                                                    this.open_send_form(
-                                                        Some(id.clone()),
-                                                        0,
-                                                        window,
-                                                        cx,
-                                                    );
-                                                }
+        let body = div()
+            .id("send-list-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .px(px(design::SPACE_3))
+                    .py(px(design::SPACE_2))
+                    .border_b_1()
+                    .border_color(rgb(LINE))
+                    .text_size(px(design::FONT_BODY))
+                    .child(div().flex_1().child("Name"))
+                    .child(div().w(px(190.)).child("Deletion date"))
+                    .child(div().w(px(70.)).child("Options")),
+            )
+            .children(rows.iter().enumerate().map(|(index, row)| {
+                let id = row.id.clone();
+                let target = target.clone();
+                let weak = owner.clone();
+                let readable = row.error.is_none();
+                let remove = readable
+                    && !row.disabled
+                    && row.auth != send::Access::None
+                    && policy.is_some_and(|p| {
+                        !p.disabled
+                            && p.authentication == harbor_vault::send_policy::Authentication::Any
+                    });
+                div()
+                    .id(("send-row", index))
+                    .flex()
+                    .items_center()
+                    .gap(px(design::SPACE_3))
+                    .px(px(design::SPACE_3))
+                    .py(px(design::SPACE_3))
+                    .border_b_1()
+                    .border_color(rgb(LINE))
+                    .hover(|style| style.bg(rgb(0xf1f4f8)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(
+                                Button::new(("send-name", index))
+                                    .link()
+                                    .px_0()
+                                    .justify_start()
+                                    .tooltip(row.name.to_string())
+                                    .child(
+                                        div()
+                                            .w((window.viewport_size().width
+                                                - px(design::SIDEBAR_WIDTH
+                                                    + 64.
+                                                    + 24.
+                                                    + 24.
+                                                    + 190.
+                                                    + 40.))
+                                            .max(px(120.)))
+                                            .truncate()
+                                            .child(row.name.to_string()),
+                                    )
+                                    .disabled(busy || !readable)
+                                    .on_click(cx.listener({
+                                        let id = id.clone();
+                                        let target = target.clone();
+                                        move |this, _, window, cx| {
+                                            if let (Some(id), Some(target)) = (&id, &target)
+                                                && this.send_target(target).is_ok()
+                                            {
+                                                this.open_send_form(
+                                                    Some(id.clone()),
+                                                    0,
+                                                    window,
+                                                    cx,
+                                                );
                                             }
-                                        })),
-                                )
-                                .child(
-                                    div()
-                                        .text_xs()
-                                        .text_color(rgb(MUTED))
-                                        .child(row.error.as_ref().unwrap_or(&row.badges).clone()),
-                                ),
-                        )
-                        .child(
-                            div().w(px(190.)).text_sm().child(
-                                row.deletion
-                                    .map(|date| {
-                                        date.with_timezone(&chrono::Local)
-                                            .format("%Y-%m-%d %H:%M")
-                                            .to_string()
-                                    })
-                                    .unwrap_or_else(|| "—".into()),
+                                        }
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(design::FONT_CAPTION))
+                                    .text_color(rgb(MUTED))
+                                    .child(row.error.as_ref().unwrap_or(&row.badges).clone()),
                             ),
-                        )
-                        .child(
-                            Button::new(("send-options", index))
-                                .label("⋮")
-                                .disabled(busy || id.is_none())
-                                .dropdown_menu(move |menu, _, _| {
-                                    if let (Some(id), Some(target)) = (&id, &target) {
-                                        self::menu(
-                                            weak.clone(),
-                                            target.clone(),
-                                            id.clone(),
-                                            readable,
-                                            remove,
-                                            menu,
-                                        )
-                                    } else {
-                                        menu
-                                    }
-                                }),
-                        )
-                }))
-                .when(rows.is_empty(), |el| {
-                    el.child(div().p_8().text_color(rgb(MUTED)).child(
-                        if self.send.rows.is_empty() {
-                            "Create a Send to securely share text or a file."
-                        } else {
-                            "No Sends match your search and filters."
-                        },
-                    ))
-                });
+                    )
+                    .child(
+                        div().w(px(190.)).text_size(px(design::FONT_BODY)).child(
+                            row.deletion
+                                .map(|date| {
+                                    date.with_timezone(&chrono::Local)
+                                        .format("%Y-%m-%d %H:%M")
+                                        .to_string()
+                                })
+                                .unwrap_or_else(|| "—".into()),
+                        ),
+                    )
+                    .child(
+                        Button::new(("send-options", index))
+                            .label("⋮")
+                            .w(px(design::CONTROL_HEIGHT))
+                            .h(px(design::CONTROL_HEIGHT))
+                            .tooltip("Send actions")
+                            .disabled(busy || id.is_none())
+                            .dropdown_menu(move |menu, _, _| {
+                                if let (Some(id), Some(target)) = (&id, &target) {
+                                    self::menu(
+                                        weak.clone(),
+                                        target.clone(),
+                                        id.clone(),
+                                        readable,
+                                        remove,
+                                        menu,
+                                    )
+                                } else {
+                                    menu
+                                }
+                            }),
+                    )
+            }))
+            .when(rows.is_empty(), |el| {
+                el.child(div().p(px(design::SPACE_8)).text_color(rgb(MUTED)).child(
+                    if !self.remote {
+                        "Sign in to a server account to share text or files with Send."
+                    } else if !self.send.error.is_empty() {
+                        "Your Sends could not be loaded. Review the error and try Sync again."
+                    } else if policy.is_some_and(|p| p.disabled) && self.send.rows.is_empty() {
+                        "No existing Sends. Creating Sends is disabled by your organization."
+                    } else if self.send.rows.is_empty() {
+                        "Create a Send to securely share text or a file."
+                    } else {
+                        "No Sends match your search and filters."
+                    },
+                ))
+            });
         panel.child(body).into_any_element()
     }
     fn copy_send_link(

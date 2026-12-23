@@ -4,6 +4,7 @@ use super::{
 };
 use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
 use gpui_component::{Disableable, WindowExt};
+use harbor_vault::design;
 use std::sync::Arc;
 
 pub(super) struct LoginApprovalBody {
@@ -23,6 +24,7 @@ impl VaultUi {
             return;
         }
         self.close_settings(window, cx);
+        self.push.approval_reviewed();
         self.start_job(
             JobKind::LoadLoginApproval,
             |backend| backend.load_login_request(),
@@ -121,7 +123,7 @@ impl VaultUi {
             }))
             .flex()
             .flex_col()
-            .gap_4()
+            .gap(px(design::SPACE_4))
             .child(format!("Access requested for {}", review.email()))
             .child("Confirm access only if the fingerprint phrase matches the requesting device.")
             .child(detail("FINGERPRINT PHRASE", review.fingerprint().into()))
@@ -131,7 +133,7 @@ impl VaultUi {
             .child(
                 div()
                     .flex()
-                    .gap_2()
+                    .gap(px(design::SPACE_2))
                     .child(
                         primary_action("approve-login-request", "Confirm access")
                             .disabled(busy)

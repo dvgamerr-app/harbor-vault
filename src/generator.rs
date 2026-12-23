@@ -1,7 +1,14 @@
 //! Personal credential generation; no persistence, alias-service or clipboard IO.
-use anyhow::{Result, ensure};
+use crate::{
+    generator_preferences::PasswordType,
+    organizations::{Organization, Status},
+    password_prelogin::property,
+};
+use anyhow::{Context, Result, ensure};
 use rand::{CryptoRng, Rng, rngs::OsRng, seq::SliceRandom};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::BTreeMap;
 use zeroize::Zeroizing;
 
 pub enum UsernameOptions<'a> {
@@ -397,6 +404,218 @@ pub(crate) fn passphrase_with_rng(
         }
         if numbered == Some(index) {
             result.push(char::from(b'0' + rng.gen_range(0..10)));
+        }
+    }
+    Ok(result)
+}
+
+/// Organization requirements for generated passwords and passphrases; the default constrains nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Policy {
+    pub min_length: usize,
+    pub use_uppercase: bool,
+    pub use_lowercase: bool,
+    pub use_numbers: bool,
+    pub min_numbers: usize,
+    pub use_special: bool,
+    pub min_special: usize,
+    pub min_words: usize,
+    pub capitalize: bool,
+    pub include_number: bool,
+    /// The only password algorithm allowed; `None` leaves both available.
+    pub password_type: Option<PasswordType>,
+}
+
+/// Password controls fixed by policy: flags are locked on, numbers are lower bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PasswordLocks {
+    pub min_length: usize,
+    pub uppercase: bool,
+    pub lowercase: bool,
+    pub numbers: bool,
+    pub special: bool,
+    pub min_numbers: usize,
+    pub min_special: usize,
+}
+
+/// Passphrase controls fixed by policy: flags are locked on, `min_words` is a lower bound.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PassphraseLocks {
+    pub min_words: usize,
+    pub capitalize: bool,
+    pub include_number: bool,
+}
+
+impl Policy {
+    pub fn password_locks(&self) -> PasswordLocks {
+        let min_numbers = self.min_numbers.max(usize::from(self.use_numbers)).min(9);
+        let min_special = self.min_special.max(usize::from(self.use_special)).min(9);
+        let required = usize::from(self.use_uppercase)
+            + usize::from(self.use_lowercase)
+            + min_numbers
+            + min_special;
+        PasswordLocks {
+            min_length: self.min_length.max(required).clamp(5, 128),
+            uppercase: self.use_uppercase,
+            lowercase: self.use_lowercase,
+            numbers: min_numbers > 0,
+            special: min_special > 0,
+            min_numbers,
+            min_special,
+        }
+    }
+
+    pub fn passphrase_locks(&self) -> PassphraseLocks {
+        PassphraseLocks {
+            min_words: self.min_words.clamp(3, 20),
+            capitalize: self.capitalize,
+            include_number: self.include_number,
+        }
+    }
+
+    /// Returns the nearest options that satisfy the policy.
+    pub fn apply_password(&self, options: &PasswordOptions) -> PasswordOptions {
+        let locks = self.password_locks();
+        let mut result = *options;
+        result.uppercase |= locks.uppercase;
+        result.lowercase |= locks.lowercase;
+        result.numbers |= self.use_numbers;
+        result.special |= self.use_special;
+        if !(result.uppercase || result.lowercase || result.numbers || result.special) {
+            result.uppercase = true;
+            result.lowercase = true;
+        }
+        // A minimum without its use flag also turns the class on.
+        result.numbers |= locks.numbers;
+        result.special |= locks.special;
+        if result.numbers {
+            result.min_numbers = result.min_numbers.clamp(locks.min_numbers, 9);
+        }
+        if result.special {
+            result.min_special = result.min_special.clamp(locks.min_special, 9);
+        }
+        result.length = result.length.clamp(locks.min_length, 128);
+        if let Ok(length) = result.effective_length() {
+            result.length = length;
+        }
+        result
+    }
+
+    /// Returns the nearest options that satisfy the policy.
+    pub fn apply_passphrase(&self, options: &PassphraseOptions) -> PassphraseOptions {
+        let locks = self.passphrase_locks();
+        PassphraseOptions {
+            words: options.words.clamp(locks.min_words, 20),
+            separator: options.separator.chars().take(1).collect(),
+            capitalize: options.capitalize || locks.capitalize,
+            include_number: options.include_number || locks.include_number,
+        }
+    }
+
+    /// Combines one policy record, keeping the most restrictive values.
+    fn merge(&mut self, data: &Value) -> Result<()> {
+        ensure!(
+            data.is_null() || data.is_object(),
+            "Invalid generator policy data"
+        );
+        let number = |name: &str, current: usize| -> Result<usize> {
+            let value = property(data, name);
+            if value.is_null() {
+                return Ok(current);
+            }
+            let value = value.as_i64().context("Invalid generator policy number")?;
+            Ok(current.max(usize::try_from(value.max(0))?))
+        };
+        let flag = |name: &str, current: bool| -> Result<bool> {
+            let value = property(data, name);
+            if value.is_null() {
+                return Ok(current);
+            }
+            Ok(value.as_bool().context("Invalid generator policy flag")? || current)
+        };
+        self.min_length = number("MinLength", self.min_length)?;
+        self.use_uppercase = flag("UseUpper", self.use_uppercase)?;
+        self.use_lowercase = flag("UseLower", self.use_lowercase)?;
+        self.use_numbers = flag("UseNumbers", self.use_numbers)?;
+        self.min_numbers = number("MinNumbers", self.min_numbers)?;
+        self.use_special = flag("UseSpecial", self.use_special)?;
+        self.min_special = number("MinSpecial", self.min_special)?;
+        self.min_words = number("MinNumberWords", self.min_words)?;
+        self.capitalize = flag("Capitalize", self.capitalize)?;
+        self.include_number = flag("IncludeNumber", self.include_number)?;
+        let kind = property(data, "OverridePasswordType");
+        if self.password_type != Some(PasswordType::Password) && !kind.is_null() {
+            self.password_type = match kind.as_str() {
+                Some("password") => Some(PasswordType::Password),
+                Some("passphrase") => Some(PasswordType::Passphrase),
+                Some("") => None,
+                _ => anyhow::bail!("Invalid generator policy password type"),
+            };
+        }
+        Ok(())
+    }
+}
+
+/// Synced policy facts retained in the encrypted account cache.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) enum PolicyState {
+    Unavailable { reason: String },
+    Ready(Policy),
+}
+
+impl PolicyState {
+    /// Returns `None` when no policy constrains the account.
+    pub(crate) fn from_sync(
+        sync: &Value,
+        organizations: &BTreeMap<String, Organization>,
+    ) -> Option<Self> {
+        match merge_policies(sync, organizations) {
+            Ok(policy) => (policy != Policy::default()).then_some(Self::Ready(policy)),
+            Err(error) => Some(Self::Unavailable {
+                reason: format!("{error:#}"),
+            }),
+        }
+    }
+    pub(crate) fn policy(&self) -> Result<Policy> {
+        match self {
+            Self::Ready(policy) => Ok(*policy),
+            Self::Unavailable { reason } => {
+                anyhow::bail!("Sync to check generator policies: {reason}")
+            }
+        }
+    }
+}
+
+/// Applies to every member including owners and administrators, as in the source client.
+fn merge_policies(sync: &Value, organizations: &BTreeMap<String, Organization>) -> Result<Policy> {
+    let mut result = Policy::default();
+    for policy in crate::restrictions::policies(sync).context("Invalid policy inventory")? {
+        // PolicyType::PasswordGenerator
+        if property(policy, "Type").as_u64() != Some(2) {
+            continue;
+        }
+        let id = property(policy, "OrganizationId")
+            .as_str()
+            .context("Missing generator policy organization")?
+            .parse::<bitwarden_core::OrganizationId>()
+            .context("Invalid generator policy organization")?
+            .to_string();
+        let applicable = organizations.get(&id).is_none_or(|org| {
+            let member = matches!(org.status, Some(Status::Accepted | Status::Confirmed));
+            // Invited and revoked memberships are absent from the source context, which enforces.
+            (!org.is_provider_user && !member)
+                || (org.enabled
+                    && org.use_policies == Some(true)
+                    && !org.is_provider_user
+                    && member)
+        });
+        let enabled = property(policy, "Enabled")
+            .as_bool()
+            .context("Invalid generator policy enabled flag")?;
+        if enabled && applicable {
+            result.merge(property(policy, "Data"))?;
         }
     }
     Ok(result)

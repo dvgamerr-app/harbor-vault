@@ -1,4 +1,5 @@
 use crate::session::verify as verify_binding;
+use crate::ssh_keys;
 use crate::vault::{Contents, Kind};
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -41,74 +42,15 @@ pub fn read_string<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
     *bytes = bytes.get(4 + n..)?;
     Some(value)
 }
+/// The signing pair of an Ed25519 key.
+///
+/// # Errors
+/// Returns an error for invalid keys and other key types.
 pub fn key(secret: &str) -> Result<Ed25519KeyPair> {
-    if let Some(seed) = secret.strip_prefix("ed25519:") {
-        let bytes = zeroize::Zeroizing::new(STANDARD.decode(seed.trim())?);
-        return Ed25519KeyPair::from_seed_unchecked(&bytes)
-            .map_err(|_| anyhow::anyhow!("Invalid Ed25519 seed"));
-    }
-    ensure!(
-        secret.starts_with("-----BEGIN OPENSSH PRIVATE KEY-----"),
-        "Use an Ed25519 OpenSSH private key, or generate a key here"
-    );
-    let text = secret
-        .lines()
-        .filter(|s| !s.starts_with("-----"))
-        .collect::<String>();
-    let bytes = zeroize::Zeroizing::new(STANDARD.decode(text)?);
-    let mut rest = bytes
-        .strip_prefix(b"openssh-key-v1\0")
-        .context("Invalid OpenSSH header")?;
-    ensure!(
-        read_string(&mut rest) == Some(b"none".as_slice()),
-        "Encrypted SSH key imports are not supported yet"
-    );
-    ensure!(
-        read_string(&mut rest) == Some(b"none".as_slice()),
-        "Unsupported SSH key KDF"
-    );
-    ensure!(
-        read_string(&mut rest) == Some(b"".as_slice()),
-        "Unexpected KDF options"
-    );
-    ensure!(
-        rest.get(..4) == Some(1u32.to_be_bytes().as_slice()),
-        "Expected one SSH key"
-    );
-    rest = &rest[4..];
-    let outer_public = read_string(&mut rest).context("Missing public key")?;
-    let mut private = read_string(&mut rest).context("Missing private key")?;
-    ensure!(rest.is_empty(), "Trailing OpenSSH data");
-    ensure!(
-        private.len() >= 8 && private[..4] == private[4..8],
-        "Invalid key check values"
-    );
-    private = &private[8..];
-    ensure!(
-        read_string(&mut private) == Some(b"ssh-ed25519".as_slice()),
-        "Only Ed25519 SSH keys are supported in this build"
-    );
-    let public = read_string(&mut private).context("Missing Ed25519 public key")?;
-    let pair = read_string(&mut private).context("Missing Ed25519 private key")?;
-    ensure!(
-        pair.len() == 64 && public.len() == 32 && pair[32..] == *public,
-        "Inconsistent key material"
-    );
-    let key = Ed25519KeyPair::from_seed_and_public_key(&pair[..32], public)
-        .map_err(|_| anyhow::anyhow!("Invalid Ed25519 key"))?;
-    read_string(&mut private).context("Missing SSH comment")?;
-    ensure!(
-        private
-            .iter()
-            .enumerate()
-            .all(|(i, b)| usize::from(*b) == i + 1),
-        "Invalid OpenSSH padding"
-    );
-    ensure!(
-        public_blob_from_key(&key) == outer_public,
-        "Public key does not match private key"
-    );
-    Ok(key)
+    let key = ssh_keys::parse(secret)?;
+    let pair = key.key_data().ed25519().context("Not an Ed25519 key")?;
+    Ed25519KeyPair::from_seed_and_public_key(&pair.private.to_bytes(), &pair.public.0)
+        .map_err(|_| anyhow::anyhow!("Invalid Ed25519 key"))
 }
 fn public_blob_from_key(key: &Ed25519KeyPair) -> Vec<u8> {
     let mut blob = vec![];
@@ -117,7 +59,7 @@ fn public_blob_from_key(key: &Ed25519KeyPair) -> Vec<u8> {
     blob
 }
 pub fn public_blob(secret: &str) -> Result<Vec<u8>> {
-    Ok(public_blob_from_key(&key(secret)?))
+    Ok(ssh_keys::parse(secret)?.public_key().to_bytes()?)
 }
 pub fn public_line(secret: &str, name: &str) -> Result<String> {
     Ok(public_metadata(secret, name)?.public_key)
@@ -129,9 +71,13 @@ pub struct PublicMetadata {
 }
 pub fn public_metadata(secret: &str, name: &str) -> Result<PublicMetadata> {
     let blob = public_blob(secret)?;
+    let algorithm = read_string(&mut blob.as_slice())
+        .and_then(|name| std::str::from_utf8(name).ok())
+        .context("Missing SSH algorithm")?
+        .to_owned();
     Ok(PublicMetadata {
         public_key: format!(
-            "ssh-ed25519 {} {}",
+            "{algorithm} {} {}",
             STANDARD.encode(&blob),
             name.replace(['\r', '\n'], " ")
         ),
@@ -413,7 +359,16 @@ async fn handle_with_host(
     ensure!(kind == 13, "Unsupported SSH request");
     let blob = read_string(&mut rest).context("Missing SSH public key")?;
     let message = read_string(&mut rest).context("Missing signing payload")?;
-    ensure!(rest == [0, 0, 0, 0], "Unsupported signing flags");
+    let flags = u32::from_be_bytes(rest.try_into().context("Invalid signing flags")?);
+    let rsa = read_string(&mut &blob[..]) == Some(b"ssh-rsa".as_slice());
+    ensure!(
+        if rsa {
+            matches!(flags, ssh_keys::RSA_SHA2_256 | ssh_keys::RSA_SHA2_512)
+        } else {
+            flags == 0
+        },
+        "Unsupported signing flags"
+    );
     let (id, name, generation) = {
         let state = shared.lock().expect("Agent state poisoned");
         ensure!(state.enabled, "SSH agent disabled");
@@ -459,11 +414,7 @@ async fn handle_with_host(
         .iter()
         .find(|i| i.id == id && !i.trash && !i.archived)
         .context("Key removed")?;
-    let key = key(&item.secret)?;
-    let signature = key.sign(message);
-    let mut sig = vec![];
-    put_string(&mut sig, b"ssh-ed25519");
-    put_string(&mut sig, signature.as_ref());
+    let sig = ssh_keys::sign(&ssh_keys::parse(&item.secret)?, message, flags)?;
     let mut response = vec![14];
     put_string(&mut response, &sig);
     Ok(response)

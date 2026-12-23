@@ -243,7 +243,7 @@ impl VaultApp {
             }
         };
         if !fields.is_empty() {
-            ui.add_space(12.);
+            ui.add_space(design::SPACE_3);
             ui.heading("Custom fields");
         }
         for (index, custom) in fields.iter().enumerate() {
@@ -323,7 +323,7 @@ impl VaultApp {
                         }
                     }
                 });
-                ui.add_space(12.);
+                ui.add_space(design::SPACE_3);
             });
         }
     }
@@ -354,8 +354,8 @@ impl VaultApp {
     fn reprompt_form(&mut self, ui: &mut egui::Ui, id: &str) {
         ui.heading("Verify your master password");
         ui.label("This item requires verification before it can be opened.");
-        ui.label("Master password");
-        ui.add(egui::TextEdit::singleline(&mut self.reprompt).password(true));
+        input_label(ui, "Master password");
+        ui.add(text_input(&mut self.reprompt).password(true));
         if ui
             .add_enabled(self.server_job.is_none(), egui::Button::new("Verify"))
             .clicked()
@@ -518,7 +518,7 @@ impl VaultApp {
     }
 
     fn server_login(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(30.0);
+        ui.add_space(design::SPACE_8);
         ui.heading("Connect your existing account");
         ui.label("Use Bitwarden or your self-hosted Vaultwarden server.");
         egui::ComboBox::from_label("Server")
@@ -532,15 +532,15 @@ impl VaultApp {
             self.server_job.is_none() && !self.demo && self.screenshot.is_none(),
             |ui| {
                 if self.server_choice == "Self-hosted" {
-                    ui.label("Server address (https://vault.example.com)");
-                    ui.text_edit_singleline(&mut self.server_url);
+                    input_label(ui, "Server address (https://vault.example.com)");
+                    ui.add(text_input(&mut self.server_url));
                 }
-                ui.label("Email");
-                ui.text_edit_singleline(&mut self.email);
-                ui.label("Master password");
-                ui.add(egui::TextEdit::singleline(&mut self.master).password(true));
-                ui.label("Authenticator code (if enabled)");
-                ui.add(egui::TextEdit::singleline(&mut self.otp).password(true));
+                input_label(ui, "Email");
+                ui.add(text_input(&mut self.email));
+                input_label(ui, "Master password");
+                ui.add(text_input(&mut self.master).password(true));
+                input_label(ui, "Authenticator code (if enabled)");
+                ui.add(text_input(&mut self.otp).password(true));
                 if ui
                     .add_sized(
                         [420., 40.],
@@ -556,7 +556,7 @@ impl VaultApp {
                 }
             },
         );
-        ui.add_space(16.0);
+        ui.add_space(design::SPACE_4);
         ui.label("Your master password stays on this device. Only encrypted vault fields are sent to the server.");
         ui.label("Personal vault: password login, optional authenticator code, sync and login/note/Ed25519 key editing.");
         ui.label("Lock or five minutes of inactivity clears memory and retains an encrypted cache. Unlock saved vault works locally after a successful online sign-in. Sign out removes the saved account.");
@@ -753,22 +753,22 @@ impl VaultApp {
             .show(ui, |ui| {
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.visuals_mut().override_text_color = Some(Color32::from_rgb(221, 230, 237));
-                    ui.add_space(15.0);
+                    ui.add_space(design::SPACE_4);
                     ui.label(
                         RichText::new("Harbor Vault")
-                            .size(24.0)
+                            .size(design::FONT_HEADING)
                             .strong()
                             .color(Color32::WHITE),
                     );
                     ui.label(
                         RichText::new("PASSWORD MANAGER")
-                            .size(10.0)
+                            .size(design::FONT_CAPTION)
                             .color(Color32::from_rgb(135, 160, 177)),
                     );
-                    ui.add_space(32.0);
+                    ui.add_space(design::SPACE_8);
                     ui.label(
                         RichText::new("VAULTS")
-                            .size(10.0)
+                            .size(design::FONT_CAPTION)
                             .color(Color32::from_rgb(135, 160, 177)),
                     );
                     for (icon, label) in [
@@ -802,7 +802,7 @@ impl VaultApp {
                         if ui
                             .add_sized(
                                 [236.0, 36.0],
-                                egui::Button::new(RichText::new(text).size(14.0))
+                                egui::Button::new(RichText::new(text).size(design::FONT_BODY))
                                     .fill(if selected {
                                         design::color(design::NAV_SELECTED)
                                     } else {
@@ -816,9 +816,9 @@ impl VaultApp {
                             self.select_item(None);
                         }
                     }
-                    ui.add_space(24.0);
+                    ui.add_space(design::SPACE_6);
                     ui.separator();
-                    ui.add_space(12.0);
+                    ui.add_space(design::SPACE_3);
                     for (icon, label) in [("G", "Generator"), ("+", "Integrations"), ("?", "About")]
                     {
                         if ui
@@ -834,7 +834,7 @@ impl VaultApp {
                             self.select_item(None);
                         }
                     }
-                    ui.add_space(22.0);
+                    ui.add_space(design::SPACE_6);
                 });
             });
     }
@@ -928,11 +928,11 @@ impl VaultApp {
         }
     }
     fn welcome(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(24.);
+        ui.add_space(design::SPACE_6);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("Harbor Vault").size(28.).strong().color(INK));
+            ui.label(RichText::new("Harbor Vault").size(design::FONT_TITLE).strong().color(INK));
             ui.label(RichText::new("Password Manager").color(MUTED));
-            ui.add_space(20.);
+            ui.add_space(design::SPACE_6);
             egui::ScrollArea::vertical().show(ui,|ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                     egui::Frame::new().fill(Color32::WHITE).stroke(egui::Stroke::new(1.,design::color(design::BORDER)))
@@ -949,12 +949,12 @@ impl VaultApp {
                         }
                         if self.account_mode { self.server_login(ui); } else {
                             ui.heading(if self.exists {"Unlock your vault"} else {"Create a local vault"});
-                            ui.label("Master password");
-                            ui.add(egui::TextEdit::singleline(&mut self.master).password(true).desired_width(420.));
+                            input_label(ui,"Master password");
+                            ui.add(text_input(&mut self.master).password(true).desired_width(420.));
                             if !self.exists {
-                                ui.label("Confirm master password");
-                                ui.add(egui::TextEdit::singleline(&mut self.confirmation).password(true).desired_width(420.));
-                                ui.label(RichText::new("At least 12 characters. The password cannot be recovered.").size(12.).color(MUTED));
+                                input_label(ui,"Confirm master password");
+                                ui.add(text_input(&mut self.confirmation).password(true).desired_width(420.));
+                                ui.label(RichText::new("At least 12 characters. The password cannot be recovered.").size(design::FONT_CAPTION).color(MUTED));
                             }
                             if ui.add_sized([420.,40.],egui::Button::new(RichText::new(if self.exists {"Unlock vault"} else {"Create vault"}).color(Color32::WHITE)).fill(ACCENT)).clicked()
                                 || ui.input(|i| i.key_pressed(egui::Key::Enter)) { let result=self.open_vault(); self.outcome(result); }
@@ -965,10 +965,10 @@ impl VaultApp {
         });
     }
     fn integrations(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(20.0);
+        ui.add_space(design::SPACE_6);
         ui.heading("Integrations");
         ui.label(RichText::new("Use keys from your vault, with explicit approval.").color(MUTED));
-        ui.add_space(22.0);
+        ui.add_space(design::SPACE_6);
         egui::Frame::new().fill(Color32::WHITE).corner_radius(10).inner_margin(24).show(ui,|ui|{
             ui.heading("SSH agent");
             let mut enabled=self.shared.lock().expect("Agent state poisoned").enabled;
@@ -978,13 +978,13 @@ impl VaultApp {
             ui.label(self.shared.lock().expect("Agent state poisoned").status.clone());
             ui.label("Ed25519 · always ask before signing · 60 second approval window");
             ui.label(RichText::new("Locking removes keys from the agent. Forwarding, RSA and ECDSA are pending.").color(MUTED));
-            ui.add_space(10.0);
+            ui.add_space(design::SPACE_3);
             ui.label("Agent endpoint");ui.code(agent::endpoint());
             #[cfg(windows)] ui.label("Windows OpenSSH uses this named pipe. If another agent owns it, this app reports the conflict.");
             #[cfg(unix)] ui.label(format!("Set SSH_AUTH_SOCK to {} in your shell.",agent::endpoint()));
             ui.label("Add the public key to your server, then use ssh normally. No private key file is required.");
         });
-        ui.add_space(20.0);
+        ui.add_space(design::SPACE_6);
         egui::Frame::new().fill(Color32::WHITE).corner_radius(10).inner_margin(24).show(ui,|ui|{
             ui.heading("Passkeys");ui.colored_label(Color32::from_rgb(160,108,34),"OS PROVIDER NOT CONNECTED");
             ui.label("The Rust credential core creates ES256 credentials and signs assertions.");
@@ -992,7 +992,7 @@ impl VaultApp {
             ui.label("macOS: signed Credential Provider extension and entitlements are still required.");
             ui.label("Website passkey registration and sign-in do not work in this build.");
         });
-        ui.add_space(20.0);
+        ui.add_space(design::SPACE_6);
         ui.heading("Server sync");
         if self.remote.is_some() {
             ui.label(format!("Connected as {}", self.email));
@@ -1015,12 +1015,12 @@ impl VaultApp {
         }
     }
     fn generator(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(24.0);
+        ui.add_space(design::SPACE_6);
         ui.heading("Password generator");
-        ui.add_space(20.0);
+        ui.add_space(design::SPACE_6);
         ui.add(egui::Slider::new(&mut self.length, 16..=64).text("characters"));
         ui.add(
-            egui::TextEdit::singleline(&mut self.generator)
+            text_input(&mut self.generator)
                 .font(egui::TextStyle::Monospace)
                 .desired_width(f32::INFINITY),
         );
@@ -1051,21 +1051,21 @@ impl VaultApp {
                 }
                 match self.item_access(&item.id) {server::ItemAccess::PasswordRequired=>{self.reprompt_form(ui,&item.id);return;},server::ItemAccess::Denied=>{ui.label("This item is missing or has an unsupported verification policy.");return;},server::ItemAccess::Allowed=>{}}
                 let can_edit=self.can_edit(&item.id);let can_reveal=self.can_reveal(&item.id);
-                ui.add_space(15.0);
-                ui.label(RichText::new(item.kind.label().to_uppercase()).size(11.0).color(ACCENT).strong());
-                ui.add_space(10.0);ui.label(RichText::new(&item.name).size(29.0).strong());
+                ui.add_space(design::SPACE_4);
+                ui.label(RichText::new(item.kind.label().to_uppercase()).size(design::FONT_CAPTION).color(ACCENT).strong());
+                ui.add_space(design::SPACE_3);ui.label(RichText::new(&item.name).size(design::FONT_TITLE).strong());
                 if matches!(item.kind,Kind::Card|Kind::Identity) && item.details.is_none() && can_reveal {ui.label("Legacy private value. This item keeps the earlier free-text format.");}
                 ui.horizontal(|ui|{
                     if item.kind!=Kind::Passkey && ui.add_enabled(can_edit,egui::Button::new("Edit item")).clicked(){self.revealed_fields.clear();self.revealed_custom_fields.clear();self.editor=Some(item.clone());}
                     if ui.add_enabled(can_edit,egui::Button::new(if item.favorite {"* Favorited"}else{"* Favorite"})).clicked(){let mut data=self.unlocked.as_ref().expect("Vault is unlocked").data.clone();if let Some(i)=data.items.iter_mut().find(|i|i.id==item.id){i.favorite = !i.favorite;}let r=self.commit(data);self.outcome(r);}
                     if ui.add_enabled(self.can_change_trash(&item.id),egui::Button::new(if item.trash {"Restore"}else{"Move to trash"})).clicked(){let mut data=self.unlocked.as_ref().expect("Vault is unlocked").data.clone();if let Some(i)=data.items.iter_mut().find(|i|i.id==item.id){i.trash = !i.trash;}let r=self.commit(data);self.outcome(r);}
                 });
-                ui.add_space(22.0);
+                ui.add_space(design::SPACE_6);
                 egui::ScrollArea::vertical().show(ui,|ui|{
                     egui::Frame::new().fill(Color32::WHITE).corner_radius(10).inner_margin(22).show(ui,|ui|{
                         ui.set_min_width((ui.available_width()-5.0).max(100.0));
                         if item.kind!=Kind::Note || !item.username.is_empty() {field(ui,if item.kind==Kind::Note {"LEGACY USERNAME / NAME"}else{"USERNAME / NAME"},&item.username,false);}
-                        ui.add_space(12.0);
+                        ui.add_space(design::SPACE_3);
                         if !can_reveal {ui.label("Password access is restricted by the server.");} else if item.kind==Kind::Ssh {
                             match agent::public_line(&item.secret,&item.name) {Ok(line)=>field(ui,"PUBLIC KEY",&line,false),Err(e)=>{ui.colored_label(Color32::RED,e.to_string());}}
                             ui.label("Private key stays inside your encrypted vault.");
@@ -1080,38 +1080,38 @@ impl VaultApp {
                                 if raw.is_empty() {continue;}
                                 let value=zeroize::Zeroizing::new(details.display_value(descriptor.key,chrono::Local::now().year()).expect("Known view field"));
                                 if value.is_empty() {continue;}
-                                if section!=descriptor.section {section=descriptor.section;ui.add_space(12.);ui.heading(details.section_title(section));}
+                                if section!=descriptor.section {section=descriptor.section;ui.add_space(design::SPACE_3);ui.heading(details.section_title(section));}
                                 let mut revealed=self.revealed_fields.contains(descriptor.key);
                                 ui.push_id(descriptor.key,|ui| {
                                     if descriptor.sensitive && ui.checkbox(&mut revealed,format!("Show {}",descriptor.label)).changed() {
                                         if revealed {self.revealed_fields.insert(descriptor.key);} else {self.revealed_fields.remove(descriptor.key);}
                                     }
-                                    ui.label(RichText::new(descriptor.label).size(10.).color(MUTED));
+                                    ui.label(RichText::new(descriptor.label).size(design::FONT_CAPTION).color(MUTED));
                                     ui.horizontal_wrapped(|ui| {
                                         ui.label(if descriptor.sensitive&&!revealed {"•".repeat(value.chars().count())} else {value.to_string()});
-                                        if details.can_copy(descriptor.key) && ui.small_button("Copy").clicked()
+                                        if details.can_copy(descriptor.key) && ui.button("Copy").clicked()
                                             && let Some(raw)=details.copy_value(descriptor.key,chrono::Local::now().year()) {
                                             ui.ctx().copy_text(raw);
                                         }
                                     });
                                 });
-                                ui.add_space(10.);
+                                ui.add_space(design::SPACE_3);
                             }
                         } else if item.kind!=Kind::Note || !item.secret.is_empty() {
-                            ui.horizontal(|ui|{ui.label(RichText::new(if item.kind==Kind::Note {"LEGACY PRIVATE VALUE"}else{"PASSWORD / SENSITIVE VALUE"}).size(10.0).color(MUTED));ui.checkbox(&mut self.reveal,"Show");});
+                            ui.horizontal(|ui|{ui.label(RichText::new(if item.kind==Kind::Note {"LEGACY PRIVATE VALUE"}else{"PASSWORD / SENSITIVE VALUE"}).size(design::FONT_CAPTION).color(MUTED));ui.checkbox(&mut self.reveal,"Show");});
                             field(ui,"",&item.secret,!self.reveal);
                         }
-                        ui.add_space(12.0);
+                        ui.add_space(design::SPACE_3);
                         if !item.uri.is_empty() && item.kind!=Kind::Passkey {field(ui,"WEBSITE / REFERENCE",&item.uri,false);}
                         if !item.folder.is_empty(){field(ui,"FOLDER",&item.folder,false);}
                         self.custom_field_details(ui,&item);
                         if !item.notes.is_empty(){field(ui,"NOTES",&item.notes,false);}
                     });
-                    ui.add_space(16.0);ui.label(RichText::new("Stored locally with authenticated encryption").size(12.0).color(MUTED));
+                    ui.add_space(design::SPACE_4);ui.label(RichText::new("Stored locally with authenticated encryption").size(design::FONT_CAPTION).color(MUTED));
                 });
             } else {
-                ui.add_space(100.0);ui.label(RichText::new("A place for everything private.").size(27.0).strong());ui.label("Choose an item, or add your first one.");
-                if self.section=="Passkeys" {ui.add_space(14.0);ui.label("Passkeys are created by website registration requests.\nThe operating system provider is still pending in this build.");}
+                ui.add_space(100.0);ui.label(RichText::new("A place for everything private.").size(design::FONT_TITLE).strong());ui.label("Choose an item, or add your first one.");
+                if self.section=="Passkeys" {ui.add_space(design::SPACE_4);ui.label("Passkeys are created by website registration requests.\nThe operating system provider is still pending in this build.");}
                 else if ui.button("+ Add an item").clicked(){self.editor=Some(Item::new(Kind::Login));}
             }
         });
@@ -1119,8 +1119,13 @@ impl VaultApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(PAPER).inner_margin(32))
             .show(ui, |ui| {
-                ui.label(RichText::new(&self.section).size(24.).strong().color(INK));
-                ui.add_space(20.);
+                ui.label(
+                    RichText::new(&self.section)
+                        .size(design::FONT_HEADING)
+                        .strong()
+                        .color(INK),
+                );
+                ui.add_space(design::SPACE_6);
                 egui::Frame::new()
                     .stroke(egui::Stroke::new(1., design::color(design::BORDER)))
                     .corner_radius(12)
@@ -1130,7 +1135,7 @@ impl VaultApp {
                         ui.horizontal(|ui| {
                             if ui
                                 .add(
-                                    egui::TextEdit::singleline(&mut self.search)
+                                    text_input(&mut self.search)
                                         .hint_text("Search vault")
                                         .desired_width((ui.available_width() - 150.).max(120.)),
                                 )
@@ -1223,7 +1228,7 @@ impl VaultApp {
                                     }
                                 });
                             if items.is_empty() && search_error.is_none() {
-                                ui.add_space(30.);
+                                ui.add_space(design::SPACE_8);
                                 ui.heading(if self.search_applied.is_empty() {
                                     "No items to display"
                                 } else {
@@ -1273,10 +1278,13 @@ impl VaultApp {
             .id(egui::Id::unique("editor"))
             .collapsible(false)
             .resizable(true)
-            .vscroll(true)
             .max_height((ctx.content_rect().height() - 80.).max(200.))
             .default_width(500.0)
             .show(ctx, |ui| {
+                egui::ScrollArea::vertical()
+                    .id_salt("editor-fields")
+                    .max_height((ctx.content_rect().height() - 220.).max(120.))
+                    .show(ui, |ui| {
                 let previous_kind=item.kind;
                 ui.add_enabled_ui(item.details.is_none() && self.remote.is_none(),|ui| {egui::ComboBox::from_label("Type")
                     .selected_text(item.kind.label())
@@ -1292,17 +1300,17 @@ impl VaultApp {
                         details.set(key,item.username.clone()).expect("Primary structured field");
                     }
                 }
-                ui.label("Name");
-                ui.text_edit_singleline(&mut item.name);
+                input_label(ui,"Name");
+                ui.add(text_input(&mut item.name));
                 if item.details.is_none() && (item.kind!=Kind::Note || !item.username.is_empty()) {
-                    ui.label(if item.kind==Kind::Note {"Legacy username / label"}else{"Username / full name"});
-                    ui.text_edit_singleline(&mut item.username);
+                    input_label(ui,if item.kind==Kind::Note {"Legacy username / label"}else{"Username / full name"});
+                    ui.add(text_input(&mut item.username));
                 }
                 if hidden_secret {ui.label("The server hides this item’s private value. Saving metadata preserves it unchanged.");} else if let Some(details)=item.details.as_mut() {
                     let mut section="";
                     let mut detected_brand=None;
                     for descriptor in details.fields() {
-                        if section!=descriptor.section {section=descriptor.section;ui.add_space(14.);ui.heading(section);}
+                        if section!=descriptor.section {section=descriptor.section;ui.add_space(design::SPACE_4);ui.heading(section);}
                         ui.push_id(descriptor.key,|ui| {
                             if let Some(labels)=document_date::labels(descriptor.key) {
                                 let value=details.value_mut(descriptor.key).expect("Known date field");
@@ -1312,7 +1320,7 @@ impl VaultApp {
                                 *value=draft.value();
                                 return;
                             }
-                            ui.label(descriptor.label);
+                            input_label(ui,descriptor.label);
                             let value=details.value_mut(descriptor.key).expect("Known field");
                             let choices=Details::choices(descriptor.key);
                             if choices.is_empty() {
@@ -1320,7 +1328,7 @@ impl VaultApp {
                                 if descriptor.sensitive && ui.checkbox(&mut visible,format!("Show {}",descriptor.label)).changed() {
                                     if visible {self.revealed_fields.insert(descriptor.key);} else {self.revealed_fields.remove(descriptor.key);}
                                 }
-                                let response=ui.add(egui::TextEdit::singleline(value).password(descriptor.sensitive&&!visible).font(if matches!(item.kind,Kind::Passport|Kind::DriversLicense) && descriptor.sensitive {egui::TextStyle::Monospace} else {egui::TextStyle::Body}).desired_width(f32::INFINITY));
+                                let response=ui.add(text_input(value).password(descriptor.sensitive&&!visible).font(if matches!(item.kind,Kind::Passport|Kind::DriversLicense) && descriptor.sensitive {egui::TextStyle::Monospace} else {egui::TextStyle::Body}).desired_width(f32::INFINITY));
                                 if response.changed() && descriptor.key=="number" {detected_brand=Card::brand_for(value);}
                                 if descriptor.key=="pin" {value.retain(|ch|ch.is_ascii_digit());}
                             } else {
@@ -1333,9 +1341,9 @@ impl VaultApp {
                     if let Some(brand)=detected_brand {details.set("brand",brand.into()).expect("Card brand field");}
                     item.username=details.summary().into();
                 } else if item.kind == Kind::Ssh {
-                    ui.label("Private key (Ed25519 OpenSSH format)");
+                    input_label(ui,"Private key (Ed25519 OpenSSH format)");
                     ui.add(
-                        egui::TextEdit::multiline(&mut item.secret)
+                        multiline_input(&mut item.secret)
                             .password(true)
                             .desired_rows(3)
                             .desired_width(f32::INFINITY),
@@ -1344,9 +1352,9 @@ impl VaultApp {
                         item.secret = agent::generate();
                     }
                 } else if item.kind!=Kind::Note || !item.secret.is_empty() {
-                    ui.label(if item.kind==Kind::Note {"Legacy private value"}else{"Password / card details / private value"});
+                    input_label(ui,if item.kind==Kind::Note {"Legacy private value"}else{"Password / card details / private value"});
                     ui.add(
-                        egui::TextEdit::singleline(&mut item.secret)
+                        text_input(&mut item.secret)
                             .password(true)
                             .desired_width(f32::INFINITY),
                     );
@@ -1355,22 +1363,24 @@ impl VaultApp {
                     }
                 }
                 if item.details.is_some() && !item.secret.is_empty() {
-                    ui.label("Legacy private value (preserved)");
-                    ui.add(egui::TextEdit::multiline(&mut item.secret).password(true).desired_rows(3));
+                    input_label(ui,"Legacy private value (preserved)");
+                    ui.add(multiline_input(&mut item.secret).password(true).desired_rows(3));
                 }
                 if (item.details.is_none() && item.kind!=Kind::Note) || !item.uri.is_empty() {
-                    ui.label(if item.kind==Kind::Note {"Legacy URL"}else{"Website / reference"});
-                    ui.text_edit_singleline(&mut item.uri);
+                    input_label(ui,if item.kind==Kind::Note {"Legacy URL"}else{"Website / reference"});
+                    ui.add(text_input(&mut item.uri));
                 }
-                ui.label("Folder");
-                ui.text_edit_singleline(&mut item.folder);
-                ui.label("Notes");
+                input_label(ui,"Folder");
+                ui.add(text_input(&mut item.folder));
+                input_label(ui,"Notes");
                 ui.add(
-                    egui::TextEdit::multiline(&mut item.notes)
+                    multiline_input(&mut item.notes)
                         .desired_rows(4)
                         .desired_width(f32::INFINITY),
                 );
                 ui.checkbox(&mut item.favorite, "Favorite");
+                    });
+                ui.separator();
                 ui.horizontal(|ui| {
                     save = ui
                         .add(
@@ -1436,9 +1446,33 @@ impl VaultApp {
         }
     }
 }
+fn text_input(value: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(value)
+        .font(egui::TextStyle::Body)
+        .margin(egui::vec2(design::SPACE_3, design::SPACE_2))
+        .min_size(egui::vec2(0., design::CONTROL_HEIGHT))
+}
+
+fn multiline_input(value: &mut dyn egui::TextBuffer) -> egui::TextEdit<'_> {
+    egui::TextEdit::multiline(value)
+        .font(egui::TextStyle::Body)
+        .margin(egui::vec2(design::SPACE_3, design::SPACE_2))
+        .min_size(egui::vec2(0., design::CONTROL_HEIGHT))
+}
+
+fn input_label(ui: &mut egui::Ui, label: &str) {
+    ui.add_space(design::SPACE_2);
+    ui.label(
+        RichText::new(label)
+            .size(design::FONT_LABEL)
+            .color(INK)
+            .strong(),
+    );
+}
+
 fn document_date_group(ui: &mut egui::Ui, draft: &mut document_date::DateDraft, labels: [&str; 3]) {
     ui.columns(3, |columns| {
-        columns[0].label(labels[0]);
+        input_label(&mut columns[0], labels[0]);
         let current = draft
             .parts
             .month
@@ -1467,10 +1501,10 @@ fn document_date_group(ui: &mut egui::Ui, draft: &mut document_date::DateDraft, 
         if month_changed {
             draft.mark_edited();
         }
-        columns[1].label(labels[1]);
+        input_label(&mut columns[1], labels[1]);
         if columns[1]
             .add(
-                egui::TextEdit::singleline(&mut draft.parts.day)
+                text_input(&mut draft.parts.day)
                     .char_limit(2)
                     .desired_width(f32::INFINITY),
             )
@@ -1479,10 +1513,10 @@ fn document_date_group(ui: &mut egui::Ui, draft: &mut document_date::DateDraft, 
             draft.mark_edited();
             draft.parts.day = document_date::numeric_edit(&draft.parts.day, 2);
         }
-        columns[2].label(labels[2]);
+        input_label(&mut columns[2], labels[2]);
         if columns[2]
             .add(
-                egui::TextEdit::singleline(&mut draft.parts.year)
+                text_input(&mut draft.parts.year)
                     .char_limit(4)
                     .desired_width(f32::INFINITY),
             )
@@ -1515,13 +1549,20 @@ fn table_item(
             ui.add(
                 egui::Label::new(
                     RichText::new(format!("{name}{}", if favorite { " ★" } else { "" }))
-                        .size(14.)
+                        .size(design::FONT_BODY)
                         .color(ACCENT),
                 )
                 .truncate(),
             );
             if !subtitle.is_empty() {
-                ui.add(egui::Label::new(RichText::new(subtitle).size(12.).color(MUTED)).truncate());
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(subtitle)
+                            .size(design::FONT_CAPTION)
+                            .color(MUTED),
+                    )
+                    .truncate(),
+                );
             }
         },
     );
@@ -1546,7 +1587,7 @@ fn table_item(
 
 fn field(ui: &mut egui::Ui, label: &str, value: &str, hidden: bool) {
     if !label.is_empty() {
-        ui.label(RichText::new(label).size(10.0).color(MUTED));
+        ui.label(RichText::new(label).size(design::FONT_CAPTION).color(MUTED));
     }
     ui.horizontal_wrapped(|ui| {
         ui.label(if hidden {
@@ -1556,7 +1597,7 @@ fn field(ui: &mut egui::Ui, label: &str, value: &str, hidden: bool) {
         } else {
             value
         });
-        if !value.is_empty() && ui.small_button("Copy").clicked() {
+        if !value.is_empty() && ui.button("Copy").clicked() {
             ui.ctx().copy_text(value.to_string());
         }
     });
@@ -1658,7 +1699,7 @@ impl eframe::App for VaultApp {
                             } else {
                                 "Locked"
                             })
-                            .size(12.0)
+                            .size(design::FONT_CAPTION)
                             .color(ACCENT),
                         );
                     });
@@ -1676,7 +1717,7 @@ impl eframe::App for VaultApp {
                         } else {
                             &self.status
                         })
-                        .size(11.0)
+                        .size(design::FONT_CAPTION)
                         .color(MUTED),
                     );
                 }
@@ -1690,9 +1731,8 @@ impl eframe::App for VaultApp {
         } else if self.section == "About" {
             egui::CentralPanel::default().frame(egui::Frame::new().fill(PAPER).inner_margin(40)).show(ui,|ui|{
             ui.heading("Harbor Vault");ui.label("An independent native Rust desktop vault.");ui.label("Interface based on the Bitwarden Desktop design. Inter: SIL Open Font License.");
-            ui.add_space(16.0);ui.label("Implemented: encrypted local vault, item editing, search, favorites, trash, password generation and Ed25519 SSH approval.");
-            ui.label("Pending: full account compatibility, OS passkey providers, biometrics, browser bridge, Send, attachments, organizations, account switching, import/export and installers.");
-            ui.label("This is an early build. Keep a backup of the encrypted vault and use test credentials.");
+            ui.add_space(design::SPACE_4);ui.label("Reference desktop for local vaults, item editing, search and password generation.");
+            ui.label("Use the main Harbor Vault application for account management, Send, attachments and import/export.");
         });
         } else if self.unlocked.is_none() {
             egui::CentralPanel::default()
