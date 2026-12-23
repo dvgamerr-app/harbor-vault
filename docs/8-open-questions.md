@@ -56,8 +56,8 @@ Feature: การส่งมอบ · MVP: parity · Latest: New
 | หัวข้อ | รายละเอียด |
 |---|---|
 | สถานะ | Open |
-| ขาด | updater, signing certificate, ชื่อแอป, การลงทะเบียน `bitwarden://`, website passkey provider, การทดสอบ macOS |
-| ผลต่อการรับงาน | มี NSIS installer แบบไม่ลงนาม; ยังส่งมอบ package ที่ลงนามไม่ได้ และ Duo ใช้ไม่ได้ |
+| ขาด | signing certificate, ชื่อแอป, การลงทะเบียน `bitwarden://`, website passkey provider, การทดสอบ macOS |
+| ผลต่อการรับงาน | มี NSIS installer แบบไม่ลงนาม และ updater ผ่าน GitHub Releases; ยังส่งมอบ package ที่ลงนามไม่ได้ และ Duo ใช้ไม่ได้ |
 | Block | DEP-platform-packaging, FR-passkey-ceremony-complete |
 | ตอบขั้นต่ำ | การตัดสินใจและสิทธิ์/ใบรับรองของแต่ละข้อ |
 | Owner | เจ้าของโครงการ |

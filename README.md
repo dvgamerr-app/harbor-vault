@@ -16,6 +16,16 @@ powershell -ExecutionPolicy Bypass -File installer/build.ps1
 `%LOCALAPPDATA%\Programs\Harbor Vault`. คลังเก็บข้างไฟล์แอป จึงไม่รวมกับคลังของ build ใน `target/`
 และการอัปเกรดหรือถอนการติดตั้งไม่ลบไฟล์คลัง.
 
+### ออกรุ่นใหม่และ updater
+
+1. แก้ `version` ใน `Cargo.toml` และรัน `cargo check` เพื่อปรับ `Cargo.lock` แล้ว commit
+2. push tag ชื่อเดียวกัน เช่น `v0.2.0`; [release.yml](.github/workflows/release.yml) จะ test, build, ลงนาม และเผยแพร่ installer ใน GitHub Releases
+
+แอปที่ติดตั้งจาก Release ตรวจรุ่นใหม่ตอนเปิด และติดตั้งได้จากหน้า About. แอปรับเฉพาะ installer ที่ลายเซ็น Ed25519
+ตรงกับ public key ที่ฝังตอน build; build ในเครื่องไม่มี updater. repo ต้องเป็น public และมี secret
+`UPDATE_SIGNING_KEY` (private key แบบ PEM). ถ้าเปลี่ยน key แอปรุ่นเก่าจะอัปเดตเองไม่ได้ ต้องติดตั้งใหม่ด้วยมือ.
+ลายเซ็นนี้ไม่ใช่ code signing ของ Windows จึงยังมีคำเตือน SmartScreen ตอนติดตั้งครั้งแรก.
+
 Send backend — implemented checkpoint, 2026-12-09
 
 Session/Desktop expose typed send_policy_options for an unlocked server account.

@@ -82,6 +82,7 @@ pub mod system_events;
 pub mod totp;
 pub mod tray;
 mod trusted_device;
+pub mod updater;
 pub mod uri_launch;
 pub mod v2_crypto;
 pub mod vault;

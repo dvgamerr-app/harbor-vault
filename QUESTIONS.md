@@ -22,7 +22,7 @@
 - มีบัญชี Apple Developer และทีมที่จะลงนาม Credential Provider extension หรือไม่?
 - Windows ต้องการติดตั้งเป็น MSIX/Appx ผ่านทางใด และมีใบรับรองลงนามหรือไม่?
 - Windows และ macOS เวอร์ชันต่ำสุดที่ใช้งานจริงคืออะไร?
-- installer แบบ NSIS ต่อผู้ใช้ใช้ได้หรือต้องการแบบอื่น และต้องการ updater แบบใด และอนุญาตให้ลงทะเบียน `bitwarden://` หรือไม่? (Duo ต้องใช้)
+- installer แบบ NSIS ต่อผู้ใช้ใช้ได้หรือต้องการแบบอื่น และอนุญาตให้ลงทะเบียน `bitwarden://` หรือไม่? (Duo ต้องใช้)
 
 คำตอบ:
 
@@ -55,7 +55,7 @@
 - **Passkey ของเว็บไซต์บน Windows/macOS ยังใช้ไม่ได้**: ยังไม่มี Windows COM authenticator adapter/แพ็กเกจลงทะเบียน และ macOS signed extension/IPC
 - passkey core ยังไม่มี OS user verification และไม่อ้างว่า sync แล้ว
 - Duo, legacy PEM SSH key, SSH agent forwarding, peer-process identity และการจำอนุมัติ SSH
-- updater และการลงนาม; มี installer แบบไม่ลงนามแล้ว ([installer/build.ps1](installer/build.ps1)) (tray บน Windows มีแล้ว; autotype และ global shortcut ของมันอยู่หลัง flag ที่ต้นแบบปิดไว้ จึงเลื่อน)
+- ใบรับรอง code signing ของ Windows; มี updater ผ่าน GitHub Releases และ installer แบบไม่ลงนามแล้ว ([installer/build.ps1](installer/build.ps1)) (tray บน Windows มีแล้ว; autotype และ global shortcut ของมันอยู่หลัง flag ที่ต้นแบบปิดไว้ จึงเลื่อน)
 - OS secure memory และ security review
 - ตรวจกับ Bitwarden cloud, SSO จริง และ official clients; ทดสอบ macOS จริงและเทียบ runtime ต้นทาง
 

@@ -1,0 +1,46 @@
+# Push a tag such as v0.2.0 to publish that version. It must match Cargo.toml.
+name: Release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    # Has NSIS, Rust and the Windows SDK.
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "Tag $GITHUB_REF_NAME does not match version $version"; exit 1; }
+          echo "SETUP=target/release/harbor-vault-$version-setup.exe" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Read the public update key
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          key=$(node installer/update-key.mjs public)
+          echo "HARBOR_UPDATE_KEY=$key" >> "$GITHUB_ENV"
+          echo "HARBOR_UPDATE_REPOSITORY=$GITHUB_REPOSITORY" >> "$GITHUB_ENV"
+      - name: Test
+        run: cargo test --locked
+      - name: Build the installer
+        run: powershell -ExecutionPolicy Bypass -File installer/build.ps1
+      - name: Sign the installer
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: node installer/update-key.mjs sign "$SETUP" "$VERSION"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" "$SETUP" "$SETUP.sig" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes --title "Harbor Vault $VERSION"

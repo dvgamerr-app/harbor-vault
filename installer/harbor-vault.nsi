@@ -4,6 +4,7 @@ Unicode true
 !include MUI2.nsh
 !include LogicLib.nsh
 !include WordFunc.nsh
+!include FileFunc.nsh
 !include StrFunc.nsh
 ${Using:StrFunc} UnStrStr
 
@@ -45,6 +46,31 @@ VIAddVersionKey LegalCopyright ""
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+; The app starts its own update with /S /UPDATE and is still exiting at that point.
+Var Update
+Function .onInit
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/UPDATE" $1
+  ${IfNot} ${Errors}
+    StrCpy $Update 1
+  ${EndIf}
+FunctionEnd
+
+!macro WaitClosed FILE
+  StrCpy $1 0
+  ${Do}
+    ClearErrors
+    FileOpen $0 "$INSTDIR\${FILE}" a
+    ${IfNot} ${Errors}
+      FileClose $0
+      ${ExitDo}
+    ${EndIf}
+    Sleep 500
+    IntOp $1 $1 + 1
+  ${LoopUntil} $1 >= 60
+!macroend
+
 ; Windows refuses to open a running program for writing.
 !macro RequireClosed FILE
   ${If} ${FileExists} "$INSTDIR\${FILE}"
@@ -59,8 +85,21 @@ VIAddVersionKey LegalCopyright ""
   ${EndIf}
 !macroend
 
+; A browser may keep its proxy running. Windows still lets a running program be renamed.
+!macro SetAsideProxy
+  Delete "$INSTDIR\harbor-vault-proxy.old"
+  ${If} ${FileExists} "$INSTDIR\harbor-vault-proxy.exe"
+  ${AndIfNot} ${FileExists} "$INSTDIR\harbor-vault-proxy.old"
+    Rename "$INSTDIR\harbor-vault-proxy.exe" "$INSTDIR\harbor-vault-proxy.old"
+  ${EndIf}
+!macroend
+
 Section
+  ${If} $Update == 1
+    !insertmacro WaitClosed harbor-vault.exe
+  ${EndIf}
   !insertmacro RequireClosed harbor-vault.exe
+  !insertmacro SetAsideProxy
   !insertmacro RequireClosed harbor-vault-proxy.exe
   SetOutPath "$INSTDIR"
   File "${RELEASE}\harbor-vault.exe"
@@ -80,6 +119,10 @@ Section
   WriteRegStr HKCU "${UNINSTALL}" QuietUninstallString '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKCU "${UNINSTALL}" NoModify 1
   WriteRegDWORD HKCU "${UNINSTALL}" NoRepair 1
+  Delete "$INSTDIR\harbor-vault-proxy.old"
+  ${If} $Update == 1
+    Exec '"$INSTDIR\harbor-vault.exe"'
+  ${EndIf}
 SectionEnd
 
 ; Another copy of the app may own the shared manifest; then its registration stays.
@@ -151,6 +194,7 @@ Section Uninstall
   Delete "${SHORTCUTS}\${NAME}.lnk"
   Delete "$INSTDIR\harbor-vault.exe"
   Delete "$INSTDIR\harbor-vault-proxy.exe"
+  Delete "$INSTDIR\harbor-vault-proxy.old"
   Delete "$INSTDIR\uninstall.exe"
   RMDir /r "$INSTDIR\licenses"
   ; The vault and account caches live beside the program, so the folder goes only when empty.

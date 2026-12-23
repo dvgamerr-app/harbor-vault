@@ -13,7 +13,7 @@
 - นอก scope/เลื่อน: PAM/access request, manual key rotation, V1 → V2 auto-upgrade,
   autotype และ global shortcut ของ autotype
 - installer: NSIS แบบไม่ลงนาม ต่อผู้ใช้ (`installer/`)
-- รอเจ้าของ: updater, signing certificate, ชื่อแอป, `bitwarden://`
+- รอเจ้าของ: signing certificate, ชื่อแอป, `bitwarden://`
   registration (รวม Duo), website passkey provider, ทดสอบ macOS, บัญชีทดสอบ
   Bitwarden cloud และ SSO
 
