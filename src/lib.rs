@@ -34,6 +34,8 @@ mod key_connector;
 pub mod launch;
 pub mod login_challenge;
 pub mod native_messaging;
+#[cfg(feature = "gpui-preview")]
+pub mod note_markdown;
 pub mod notifications;
 pub mod organizations;
 mod ownership_events;

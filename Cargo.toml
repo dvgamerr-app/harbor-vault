@@ -8,7 +8,7 @@ autobins = false
 
 [features]
 default = ["gpui-preview"]
-gpui-preview = ["dep:gpui", "dep:gpui-component"]
+gpui-preview = ["dep:gpui", "dep:gpui-component", "dep:markdown"]
 
 [[bin]]
 name = "harbor-vault"
@@ -31,6 +31,7 @@ path = "src/native_proxy.rs"
 [dependencies]
 gpui = { version = "0.2.2", optional = true }
 gpui-component = { version = "0.5.1", optional = true, default-features = false }
+markdown = { version = "1", optional = true }
 eframe = { version = "0.37", default-features = false, features = ["default_fonts", "glow", "x11", "wayland"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde = { version = "1", features = ["derive"] }

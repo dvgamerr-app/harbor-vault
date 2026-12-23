@@ -1296,6 +1296,8 @@ struct VaultUi {
     auth_scroll: gpui::ScrollHandle,
     details_focus: gpui::FocusHandle,
     details_was_open: bool,
+    /// Source and Markdown of the note on screen, so it is parsed once.
+    note_display: Option<(String, Option<SharedString>)>,
     revealed: bool,
     revealed_fields: std::collections::HashSet<&'static str>,
     revealed_custom_fields: std::collections::HashSet<usize>,
@@ -2596,6 +2598,7 @@ impl VaultUi {
             auth_scroll: gpui::ScrollHandle::new(),
             details_focus: cx.focus_handle(),
             details_was_open: false,
+            note_display: None,
             revealed: false,
             revealed_fields: Default::default(),
             revealed_custom_fields: Default::default(),
@@ -4855,8 +4858,12 @@ impl VaultUi {
             cx.new(|cx| {
                 let mut state = InputState::new(window, cx).masked(index == 2);
                 if index == 4 || (index == 2 && item.kind == Kind::Ssh) {
-                    let rows = if index == 4 { 5 } else { 3 };
-                    state = state.auto_grow(rows, rows);
+                    state = if index == 4 && item.kind == Kind::Note {
+                        state.multi_line(true)
+                    } else {
+                        let rows = if index == 4 { 5 } else { 3 };
+                        state.auto_grow(rows, rows)
+                    };
                 }
                 state.set_value(values[index].clone(), window, cx);
                 state
@@ -5051,7 +5058,24 @@ impl VaultUi {
         cx.notify();
     }
 
-    fn floating_details(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The kind shown in the item panel, from the open draft or the selected item.
+    fn panel_kind(&self) -> Option<Kind> {
+        self.editor
+            .as_ref()
+            .map(|editor| editor.original.kind)
+            .or_else(|| {
+                let id = self.selected.as_ref()?;
+                self.data
+                    .items
+                    .iter()
+                    .find(|item| &item.id == id)
+                    .map(|item| item.kind)
+            })
+    }
+
+    fn floating_details(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Secure notes are documents, so they cover the whole list panel.
+        let full = self.panel_kind() == Some(Kind::Note);
         div()
             .id("details-overlay")
             .track_focus(&self.details_focus)
@@ -5059,7 +5083,7 @@ impl VaultUi {
             .right_0()
             .top_0()
             .bottom_0()
-            .w(px(460.))
+            .map(|el| if full { el.left_0() } else { el.w(px(460.)) })
             .flex()
             .flex_col()
             .occlude()
@@ -5160,7 +5184,14 @@ impl VaultUi {
                             .track_scroll(&self.details_scroll)
                             .p(px(design::SPACE_6))
                             .pr(px(design::SPACE_6))
-                            .child(self.details(cx)),
+                            .when(full, |el| el.flex().flex_col())
+                            .child(
+                                div()
+                                    .when(full, |el| {
+                                        el.flex_grow().flex_shrink_0().flex().flex_col()
+                                    })
+                                    .child(self.details(window, cx)),
+                            ),
                     )
                     .child(
                         div().absolute().inset_0().child(
@@ -6562,6 +6593,7 @@ impl VaultUi {
                     .when(index==2 && editor.original.kind==Kind::Login, |el|el.child(self.totp_editor(editor,cx))).into_any_element()
                 }),
             )
+            .when(editor.original.kind==Kind::Note,|el|el.flex_grow().child(note_editor(&editor.fields[4],busy)))
             .when(editor.original.kind==Kind::Ssh,|el|el.child(self.ssh_editor(editor,cx)))
             .children(editor.details_fields.iter().enumerate().map(|(index,input)| {
                 let section=index==0 || editor.details_fields[index-1].field.section!=input.field.section;
@@ -6599,7 +6631,7 @@ impl VaultUi {
                     move |_,window,cx|folder.update(cx,|state,cx|state.focus(window,cx))
                 }))
                 .child(select_input(&editor.folder).w_full().disabled(busy)))
-            .when(!editor.details_fields.is_empty() || matches!(editor.original.kind,Kind::Note|Kind::Ssh),|el|el.child(field("Notes",&editor.fields[4],busy)))
+            .when(!editor.details_fields.is_empty() || editor.original.kind==Kind::Ssh,|el|el.child(field("Notes",&editor.fields[4],busy)))
             .child(self.custom_fields_editor(editor,cx))
             .when(hidden_secret,|el|el.child("The server hides this item's private value. Saving metadata preserves it unchanged."))
     }
@@ -7472,7 +7504,7 @@ impl VaultUi {
         }
     }
 
-    fn details(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn details(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self
             .job
             .as_ref()
@@ -7587,6 +7619,9 @@ impl VaultUi {
                     el.child("Legacy private value. This item keeps the earlier free-text format.")
                 },
             )
+            .when(item.kind == Kind::Note && !item.notes.is_empty(), |el| {
+                el.flex_grow().child(self.note_document(item, window, cx))
+            })
             .when(item.kind == Kind::Ssh, |el| {
                 el.child(self.ssh_details(item, can_reveal, cx))
             })
@@ -7617,7 +7652,7 @@ impl VaultUi {
                     _=>el,
                 }
             })
-            .when(!item.notes.is_empty(), |el| el.child(self.notes_details(item,cx)))
+            .when(item.kind != Kind::Note && !item.notes.is_empty(), |el| el.child(self.notes_details(item,cx)))
             .into_any_element()
     }
 }
@@ -7700,6 +7735,30 @@ fn search_input(state: &Entity<InputState>) -> Input {
 }
 fn field(label: &'static str, state: &Entity<InputState>, disabled: bool) -> impl IntoElement {
     field_with_input(label, state, text_input(state).disabled(disabled))
+}
+/// Secure-note Markdown source, filling the height left in the panel.
+fn note_editor(state: &Entity<InputState>, disabled: bool) -> impl IntoElement {
+    let target = state.clone();
+    div()
+        .flex_grow()
+        .flex()
+        .flex_col()
+        .gap(px(design::SPACE_2))
+        .child(
+            field_label("Notes (Markdown)")
+                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+                    target.update(cx, |state, cx| state.focus(window, cx))
+                }),
+        )
+        .child(note_area(text_input(state).h_full().disabled(disabled)))
+}
+/// Takes the height left in the panel; its content scrolls inside.
+fn note_area(content: impl IntoElement) -> impl IntoElement {
+    div()
+        .flex_grow()
+        .min_h(px(320.))
+        .relative()
+        .child(div().absolute().inset_0().child(content))
 }
 /// The single label style above every input and dropdown.
 fn field_label(label: impl Into<SharedString>) -> gpui::Div {
@@ -11818,6 +11877,21 @@ impl Render for VaultUi {
             }
         }
         self.details_was_open = details_open;
+        let note = self
+            .selected
+            .as_ref()
+            .filter(|_| details_open && self.editor.is_none())
+            .and_then(|id| self.data.items.iter().find(|item| &item.id == id))
+            .filter(|item| item.kind == Kind::Note)
+            .map(|item| &item.notes);
+        if self.note_display.as_ref().map(|(source, _)| source) != note {
+            self.note_display = note.map(|source| {
+                (
+                    source.clone(),
+                    harbor_vault::note_markdown::display(source).map(Into::into),
+                )
+            });
+        }
         let body = if !self.opened {
             self.auth(cx).into_any_element()
         } else {
@@ -11898,7 +11972,7 @@ impl Render for VaultUi {
                             },
                         ))
                         .when(details_open, |el| {
-                            el.child(self.floating_details(cx))
+                            el.child(self.floating_details(window, cx))
                         })
                         .when(self.page == "Send" && self.send.is_open(), |el| {
                             el.child(self.send_drawer(cx))

@@ -427,6 +427,45 @@ impl VaultUi {
             )
     }
 
+    /// A secure note rendered as Markdown; copying still gives the original source.
+    pub(super) fn note_document(
+        &self,
+        item: &Item,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let Some((_, Some(markdown))) = &self.note_display else {
+            return self.notes_details(item, cx).into_any_element();
+        };
+        let document = gpui_component::text::TextView::markdown(
+            SharedString::from(format!("note-{}", item.id)),
+            markdown.clone(),
+            window,
+            cx,
+        )
+        .scrollable(true);
+        div()
+            .flex_grow()
+            .flex()
+            .flex_col()
+            .gap(px(design::SPACE_2))
+            .p(px(design::SPACE_3))
+            .bg(rgb(0xffffff))
+            .rounded(px(design::PANEL_RADIUS))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(design::FONT_CAPTION))
+                    .text_color(rgb(MUTED))
+                    .child("Notes")
+                    .child(self.copy_notes_button(item, cx)),
+            )
+            .child(note_area(document))
+            .into_any_element()
+    }
+
     pub(super) fn notes_details(&self, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {
         detail_row("Notes", div().whitespace_normal().child(item.notes.clone()))
             .bg(rgb(0xffffff))
