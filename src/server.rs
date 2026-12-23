@@ -394,13 +394,9 @@ fn premium_from_profile(profile: &Value) -> Result<bool> {
             _ => anyhow::bail!("Invalid account premium entitlement"),
         }
     };
-    if personal.is_null() && organization.is_null() {
-        flag(legacy)
-    } else {
-        let personal = flag(personal)?;
-        let organization = flag(organization)?;
-        Ok(personal || organization)
-    }
+    let personal = flag(personal)?;
+    let organization = flag(organization)?;
+    Ok(personal || organization)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
