@@ -125,6 +125,13 @@ pub(crate) fn classify(status: StatusCode, value: &Value) -> Result<Reply> {
         return Ok(Reply::Token);
     }
     if status == StatusCode::BAD_REQUEST {
+        ensure!(
+            !matches!(
+                value["error"].as_str(),
+                Some("version_header_missing" | "invalid_client_version")
+            ),
+            "This server requires a newer app version. Update Harbor Vault and sign in again."
+        );
         if let Some(providers) = value["TwoFactorProviders2"]
             .as_object()
             .filter(|providers| !providers.is_empty())

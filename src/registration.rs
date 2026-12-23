@@ -175,8 +175,22 @@ pub fn start(
     if response.status() == reqwest::StatusCode::NO_CONTENT {
         return Ok(StartResult::CheckEmail);
     }
+    // Servers send the bare token as text/plain; JSON replies carry it quoted, or null.
+    let plain_text = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/plain"));
     let bytes = reply_bytes(response)?;
-    let reply = Json(serde_json::from_slice(&bytes).context("Invalid registration reply")?);
+    let reply = Json(if plain_text {
+        Value::String(
+            std::str::from_utf8(&bytes)
+                .context("Invalid registration reply")?
+                .to_owned(),
+        )
+    } else {
+        serde_json::from_slice(&bytes).context("Invalid registration reply")?
+    });
     match &reply.0 {
         Value::Null => Ok(StartResult::CheckEmail),
         Value::String(token) => {

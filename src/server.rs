@@ -123,8 +123,32 @@ impl Endpoints {
     }
 }
 
+/// A short, single-line excerpt of a server failure body, without its markup.
+fn failure_text(bytes: &[u8]) -> String {
+    let body = String::from_utf8_lossy(bytes);
+    let mut tag = false;
+    let text: String = body
+        .chars()
+        .map(|c| {
+            tag = c == '<' || (tag && c != '>');
+            if tag || c == '>' || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        "The reply was empty".into()
+    } else {
+        format!("Reply: {}", text.chars().take(160).collect::<String>())
+    }
+}
+
 pub(crate) fn response(response: reqwest::blocking::Response) -> Result<Value> {
     let status = response.status();
+    let path = response.url().path().to_owned();
     let mut bytes = Zeroizing::new(Vec::new());
     response
         .take(32 * 1024 * 1024 + 1)
@@ -140,6 +164,11 @@ pub(crate) fn response(response: reqwest::blocking::Response) -> Result<Value> {
                 "Two-step login required. Enter your authenticator code; other providers are not supported yet"
             );
         }
+        ensure!(
+            !status.is_server_error(),
+            "The server failed with {status} at {path}. {}",
+            failure_text(&bytes)
+        );
         bail!(
             "Server returned {status}. Check your credentials, verification code and server address"
         );
@@ -346,11 +375,18 @@ fn field(v: &Value, name: &str, key: &[u8]) -> Result<String> {
     }
 }
 
+/// Bitwarden Desktop release whose protocol this client follows; servers refuse sign-in without
+/// it, and refuse V2 accounts when it is too old.
+const CLIENT_VERSION: &str = "2026.12.0";
+
 fn premium_from_profile(profile: &Value) -> Result<bool> {
     use crate::password_prelogin::property;
-    let personal = property(profile, "PremiumPersonally");
+    // The API names the personal flag "premium"; "premiumPersonally" is the client-side name.
+    let personal = match property(profile, "PremiumPersonally") {
+        Value::Null => property(profile, "Premium"),
+        value => value,
+    };
     let organization = property(profile, "PremiumFromOrganization");
-    let legacy = property(profile, "Premium");
     let flag = |value: &Value| -> Result<bool> {
         match value {
             Value::Null => Ok(false),
@@ -1224,7 +1260,22 @@ impl Session {
     }
 
     pub(crate) fn client() -> Result<Client> {
+        let mut headers = reqwest::header::HeaderMap::new();
+        headers.insert(
+            "Bitwarden-Client-Version",
+            reqwest::header::HeaderValue::from_static(CLIENT_VERSION),
+        );
+        for (name, value) in [
+            ("Bitwarden-Client-Name", "desktop"),
+            ("Device-Type", crate::login_challenge::device_type()),
+            ("Accept", "application/json"),
+            ("Cache-Control", "no-store"),
+            ("Pragma", "no-cache"),
+        ] {
+            headers.insert(name, reqwest::header::HeaderValue::from_static(value));
+        }
         Ok(Client::builder()
+            .default_headers(headers)
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(30))
             .user_agent("HarborVault/0.1")
