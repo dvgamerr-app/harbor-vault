@@ -265,7 +265,7 @@ impl VaultUi {
             Ok((value, kind)) if !value.is_empty() => {
                 self.copy_to_clipboard(value, window, cx);
                 self.error.clear();
-                self.status = "Value copied to clipboard.".into();
+                self.toasts.copied("Value copied to clipboard.");
                 if field.event(kind).is_some()
                     && let Some(backend) = self.backend.as_mut()
                     && let Err(error) = backend.collect_row_copy_event(id, field)

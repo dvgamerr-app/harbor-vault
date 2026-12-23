@@ -61,7 +61,7 @@ impl VaultUi {
     ) {
         if self.job.is_some()
             || !self.opened
-            || self.settings_dialog_body.is_none()
+            || !self.shows_app_settings()
             || self.capture.confirming
             || self.capture.prevent == prevent
         {

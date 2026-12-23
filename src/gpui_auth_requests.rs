@@ -19,11 +19,10 @@ impl Render for LoginApprovalBody {
     }
 }
 impl VaultUi {
-    pub(super) fn load_login_approval(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn load_login_approval(&mut self, cx: &mut Context<Self>) {
         if !self.opened || !self.remote || self.job.is_some() {
             return;
         }
-        self.close_settings(window, cx);
         self.push.approval_reviewed();
         self.start_job(
             JobKind::LoadLoginApproval,

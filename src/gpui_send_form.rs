@@ -853,24 +853,6 @@ impl VaultUi {
                         },
                     ))),
             )
-            .when(!self.error.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px(px(design::SPACE_6))
-                        .py(px(design::SPACE_2))
-                        .text_color(rgb(0xb91c1c))
-                        .child(self.error.clone()),
-                )
-            })
-            .when(!self.status.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px(px(design::SPACE_6))
-                        .py(px(design::SPACE_2))
-                        .text_color(rgb(MUTED))
-                        .child(self.status.clone()),
-                )
-            })
             .child(fields)
             .child(
                 div()

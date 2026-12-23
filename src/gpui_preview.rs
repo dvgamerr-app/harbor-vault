@@ -66,6 +66,10 @@ mod row_copy_ui;
 mod row_menu_ui;
 #[path = "gpui_send.rs"]
 mod send_ui;
+#[path = "gpui_settings.rs"]
+mod settings_ui;
+#[path = "gpui_toast.rs"]
+mod toast_ui;
 #[path = "gpui_vault_scope.rs"]
 mod vault_scope_ui;
 use creation_ui::CreationUi;
@@ -99,11 +103,14 @@ mod session_timeout_ui;
 #[cfg(target_os = "windows")]
 #[path = "gpui_tray.rs"]
 mod tray_ui;
+#[path = "gpui_update.rs"]
+mod update_ui;
 #[cfg(target_os = "windows")]
 use capture_ui::CaptureUi;
 use session_timeout_ui::TimeoutUi;
 #[cfg(target_os = "windows")]
 use tray_ui::TrayUi;
+use update_ui::UpdateUi;
 #[path = "gpui_password_change.rs"]
 mod password_change_ui;
 #[path = "gpui_signup.rs"]
@@ -130,7 +137,6 @@ actions!(
     ]
 );
 actions!(harbor_generator, [CancelGenerator]);
-actions!(harbor_settings, [CancelSettings]);
 #[cfg(target_os = "windows")]
 actions!(harbor_capture, [ConfirmCapture, CancelCapture]);
 actions!(harbor_login, [CancelLogin]);
@@ -147,7 +153,6 @@ actions!(
     [SubmitAttachmentUpload, CancelAttachmentUpload]
 );
 actions!(harbor_password_history, [ClosePasswordHistory]);
-actions!(harbor_generated_history, [CloseGeneratedHistory]);
 actions!(harbor_send, [SubmitSend, CancelSend]);
 const FILTERS: [(Filter, &str); 13] = [
     (Filter::All, "All items"),
@@ -641,14 +646,6 @@ enum TransferMode {
 struct TransferPasswords {
     master: Zeroizing<String>,
     file: Zeroizing<String>,
-}
-impl TransferMode {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Import => "Import data",
-            Self::Export => "Export vault",
-        }
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1251,7 +1248,6 @@ struct VaultUi {
     page: &'static str,
     settings_tab: usize,
     settings_focus: gpui::FocusHandle,
-    settings_dialog_body: Option<Entity<SettingsDialogBody>>,
     login_approval_review: Option<harbor_vault::auth_requests::Review>,
     login_approval_body: Option<Entity<auth_requests_ui::LoginApprovalBody>>,
     login_approval_focus: gpui::FocusHandle,
@@ -1259,7 +1255,6 @@ struct VaultUi {
     history_item: Option<String>,
     history_focus: gpui::FocusHandle,
     transfer_mode: Option<TransferMode>,
-    transfer_dialog_body: Option<Entity<TransferDialogBody>>,
     transfer_picker: Option<Task<()>>,
     attachment_picker: attachments_ui::Picker,
     ownership: ownership_ui::OwnershipUi,
@@ -1282,7 +1277,8 @@ struct VaultUi {
     generator_options: generator_preferences::Options,
     generator_settings_error: String,
     generator_history_error: String,
-    generated_history_body: Option<Entity<GeneratedHistoryDialogBody>>,
+    /// 0 shows the generator and 1 its history.
+    generator_tab: usize,
     generated_history_account: Option<ActiveAccount>,
     generated_history_confirm: bool,
     generated_history_generation: u64,
@@ -1338,6 +1334,7 @@ struct VaultUi {
     approvals: tokio::sync::mpsc::Receiver<agent::Approval>,
     pending_approval: Option<agent::Approval>,
     ssh_dialog_open: bool,
+    update: UpdateUi,
     agent_status: String,
     clipboard: Option<clipboard::OwnedCopy>,
     clipboard_delay: clipboard::Delay,
@@ -1346,6 +1343,7 @@ struct VaultUi {
     tray: TrayUi,
     /// Why a session ended without the user asking.
     session_notice: String,
+    toasts: toast_ui::Toasts,
     push: PushUi,
     quick: QuickUnlockUi,
     minimize_on_copy: bool,
@@ -1435,27 +1433,8 @@ struct GeneratorDraft {
 struct GeneratorDialogBody {
     owner: gpui::WeakEntity<VaultUi>,
 }
-struct SettingsDialogBody {
-    owner: gpui::WeakEntity<VaultUi>,
-}
-struct TransferDialogBody {
-    owner: gpui::WeakEntity<VaultUi>,
-}
 struct PasswordHistoryDialogBody {
     owner: gpui::WeakEntity<VaultUi>,
-}
-struct GeneratedHistoryDialogBody {
-    owner: gpui::WeakEntity<VaultUi>,
-}
-impl Render for GeneratedHistoryDialogBody {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(owner) = self.owner.upgrade() else {
-            return div().into_any_element();
-        };
-        owner.update(cx, |this, cx| {
-            this.generated_history_view(window, cx).into_any_element()
-        })
-    }
 }
 impl Render for PasswordHistoryDialogBody {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1464,16 +1443,6 @@ impl Render for PasswordHistoryDialogBody {
         };
         owner.update(cx, |this, cx| {
             this.password_history_view(window, cx).into_any_element()
-        })
-    }
-}
-impl Render for TransferDialogBody {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(owner) = self.owner.upgrade() else {
-            return div().into_any_element();
-        };
-        owner.update(cx, |this, cx| {
-            this.transfer_view(window, cx).into_any_element()
         })
     }
 }
@@ -1486,16 +1455,6 @@ impl Render for RepromptDialogBody {
             return div().into_any_element();
         };
         owner.update(cx, |this, cx| this.reprompt_form(cx).into_any_element())
-    }
-}
-impl Render for SettingsDialogBody {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(owner) = self.owner.upgrade() else {
-            return div().into_any_element();
-        };
-        owner.update(cx, |this, cx| {
-            this.settings_view(window, cx).into_any_element()
-        })
     }
 }
 impl Render for GeneratorDialogBody {
@@ -1545,17 +1504,20 @@ impl Render for GeneratorDialogBody {
                     div()
                         .flex()
                         .gap(px(design::SPACE_2))
-                        .child(
-                            primary_action("use-generated", label)
-                                .disabled(
-                                    this.generated.is_empty()
-                                        || !this.generator_error.is_empty()
-                                        || !this.login_generator_allowed(target),
-                                )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.apply_draft_generator(window, cx)
-                                })),
-                        )
+                        // History has its own copy buttons.
+                        .when(this.generator_tab == 0, |el| {
+                            el.child(
+                                primary_action("use-generated", label)
+                                    .disabled(
+                                        this.generated.is_empty()
+                                            || !this.generator_error.is_empty()
+                                            || !this.login_generator_allowed(target),
+                                    )
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.apply_draft_generator(window, cx)
+                                    })),
+                            )
+                        })
                         .child(action("cancel-generator", "Cancel").on_click(cx.listener(
                             |this, _, window, cx| this.close_draft_generator(window, cx),
                         ))),
@@ -2364,7 +2326,6 @@ impl VaultUi {
             page: "Vault",
             settings_tab: 0,
             settings_focus: cx.focus_handle(),
-            settings_dialog_body: None,
             login_approval_review: None,
             login_approval_body: None,
             login_approval_focus: cx.focus_handle(),
@@ -2372,7 +2333,6 @@ impl VaultUi {
             history_item: None,
             history_focus: cx.focus_handle(),
             transfer_mode: None,
-            transfer_dialog_body: None,
             transfer_picker: None,
             attachment_picker: Default::default(),
             ownership: Default::default(),
@@ -2395,7 +2355,7 @@ impl VaultUi {
             generator_options: Default::default(),
             generator_settings_error: String::new(),
             generator_history_error: String::new(),
-            generated_history_body: None,
+            generator_tab: 0,
             generated_history_account: None,
             generated_history_confirm: false,
             generated_history_generation: 0,
@@ -2466,11 +2426,13 @@ impl VaultUi {
             approvals,
             pending_approval: None,
             ssh_dialog_open: false,
+            update: UpdateUi::new(),
             agent_status: "Disabled".into(),
             clipboard: None,
             clipboard_delay: clipboard::Delay::default(),
             timeout,
             session_notice: String::new(),
+            toasts: Default::default(),
             push: PushUi::default(),
             quick: QuickUnlockUi::new(window, cx),
             minimize_on_copy: false,
@@ -2487,6 +2449,7 @@ impl VaultUi {
         };
         this.bind_auth_inputs(window, cx);
         this.bind_generator_inputs(window, cx);
+        this.check_update(window, cx);
         this
     }
 
@@ -2944,16 +2907,13 @@ impl VaultUi {
             || self.row_menu.premium
             || self.ownership.is_open()
             || self.job.is_some()
-            || self.generated_history_body.is_some()
             || self.history_dialog_body.is_some()
-            || self.transfer_dialog_body.is_some()
             || self.transfer_picker.is_some()
             || self.folder_dialog.is_some()
             || self.custom_field_dialog.is_some()
             || self.item_batch.is_some()
             || self.generator_draft.is_some()
             || self.uri_match_confirmation.is_some()
-            || self.settings_dialog_body.is_some()
             || self.login_approval_body.is_some()
             || self.reprompt_dialog_body.is_some()
             || self.delete_confirmation.is_some()
@@ -4089,7 +4049,8 @@ impl VaultUi {
         let online_account = (reset == SessionReset::Lock)
             .then(|| self.online_account.clone())
             .flatten();
-        let generated_history = self.generated_history_body.take().is_some();
+        let generated_history = self.generated_history_confirm;
+        self.generator_tab = 0;
         let ownership_dialog = self.ownership.invalidate();
         self.generated_history_account = None;
         self.generated_history_confirm = false;
@@ -4106,7 +4067,6 @@ impl VaultUi {
         self.transfer_mode = None;
         self.transfer_path = None;
         self.reset_transfer_password(window, cx);
-        let transfer_dialog = self.transfer_dialog_body.take().is_some();
         let batch_dialog = self.item_batch.take().is_some();
         self.item_batch_body = None;
         self.batch_password = input(window, cx, "Master password", true);
@@ -4117,7 +4077,6 @@ impl VaultUi {
         self.folder_dialog_body = None;
         let generator_dialog = self.generator_draft.take().is_some();
         let uri_match_dialog = self.uri_match_confirmation.take().is_some();
-        let settings_dialog = self.settings_dialog_body.take().is_some();
         let login_approval_dialog = self.login_approval_body.take().is_some();
         self.login_approval_review = None;
         let reprompt_dialog = self.reprompt_dialog_body.take().is_some();
@@ -4130,10 +4089,8 @@ impl VaultUi {
             || batch_dialog
             || generator_dialog
             || uri_match_dialog
-            || settings_dialog
             || login_approval_dialog
             || reprompt_dialog
-            || transfer_dialog
             || history_dialog
             || generated_history
             || ownership_dialog
@@ -4297,10 +4254,9 @@ impl VaultUi {
             window.close_dialog(cx);
         }
         if self.pending_approval.is_some()
-            || self.generated_history_body.is_some()
+            || self.generated_history_confirm
             || self.history_dialog_body.is_some()
-            || self.transfer_dialog_body.is_some()
-            || self.settings_dialog_body.is_some()
+            || self.transfer_picker.is_some()
             || self.login_approval_body.is_some()
             || self.reprompt_dialog_body.is_some()
         {
@@ -4408,7 +4364,7 @@ impl VaultUi {
         };
         self.copy_to_clipboard(value, window, cx);
         self.error.clear();
-        self.status = "Username copied to clipboard.".into();
+        self.toasts.copied("Username copied to clipboard.");
         cx.notify();
     }
 
@@ -4975,25 +4931,6 @@ impl VaultUi {
                             ),
                     ),
             )
-            .when(!self.error.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px(px(design::SPACE_4))
-                        .py(px(design::SPACE_2))
-                        .text_color(rgb(0xa13333))
-                        .child(self.error.clone()),
-                )
-            })
-            .when(self.error.is_empty() && !self.status.is_empty(), |el| {
-                el.child(
-                    div()
-                        .px(px(design::SPACE_4))
-                        .py(px(design::SPACE_2))
-                        .bg(rgb(design::BRAND_SOFT))
-                        .text_color(rgb(design::BRAND))
-                        .child(self.status.clone()),
-                )
-            })
             .child(
                 div()
                     .relative()
@@ -5084,7 +5021,7 @@ impl VaultUi {
                                         }
                                         _ => true,
                                     })
-                                    .map(|(filter, label)| {
+                                    .filter_map(|(filter, label)| {
                                         let count = self
                                             .data
                                             .items
@@ -5100,45 +5037,55 @@ impl VaultUi {
                                                         .matches(&self.vault_scope, &item.id))
                                             })
                                             .count();
-                                        Button::new(SharedString::from(format!("nav-{label}")))
-                                            .custom(nav_style(cx))
-                                            .child(
-                                                div()
-                                                    .text_color(rgb(0xffffff))
-                                                    .child(format!("{label}   {count}")),
-                                            )
-                                            .w_full()
-                                            .justify_start()
-                                            .h(px(36.))
-                                            .text_color(rgb(0xffffff))
-                                            .when(
-                                                self.page == "Vault"
-                                                    && self.folder_in_view.is_none()
-                                                    && self.filter == filter,
-                                                |el| el.bg(rgb(design::NAV_SELECTED)),
-                                            )
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                if this.navigate(cx) {
-                                                    this.page = "Vault";
-                                                    this.filter = filter;
-                                                    if matches!(
-                                                        filter,
-                                                        Filter::Trash | Filter::Archive
-                                                    ) {
-                                                        this.vault_scope = VaultScope::All;
-                                                    }
-                                                    this.folder_in_view = None;
-                                                    this.reset_folder_options(window, cx);
-                                                    this.select_item(None);
-                                                }
-                                                cx.notify();
-                                            }))
+                                        // An empty type stays while it is open.
+                                        if count == 0
+                                            && matches!(filter, Filter::Kind(_))
+                                            && self.filter != filter
+                                        {
+                                            return None;
+                                        }
+                                        Some(
+                                            Button::new(SharedString::from(format!("nav-{label}")))
+                                                .custom(nav_style(cx))
+                                                .child(nav_row(
+                                                    nav_icon(label),
+                                                    format!("{label}   {count}"),
+                                                ))
+                                                .w_full()
+                                                .justify_start()
+                                                .h(px(36.))
+                                                .text_color(rgb(0xffffff))
+                                                .when(
+                                                    self.page == "Vault"
+                                                        && self.folder_in_view.is_none()
+                                                        && self.filter == filter,
+                                                    |el| el.bg(rgb(design::NAV_SELECTED)),
+                                                )
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        if this.navigate(cx) {
+                                                            this.page = "Vault";
+                                                            this.filter = filter;
+                                                            if matches!(
+                                                                filter,
+                                                                Filter::Trash | Filter::Archive
+                                                            ) {
+                                                                this.vault_scope = VaultScope::All;
+                                                            }
+                                                            this.folder_in_view = None;
+                                                            this.reset_folder_options(window, cx);
+                                                            this.select_item(None);
+                                                        }
+                                                        cx.notify();
+                                                    },
+                                                )),
+                                        )
                                     }),
                             )
                             .child(
                                 Button::new("manage-folders")
                                     .custom(nav_style(cx))
-                                    .label("My folders")
+                                    .child(nav_row(nav_icon("My folders"), "My folders"))
                                     .w_full()
                                     .justify_start()
                                     .h(px(36.))
@@ -5157,7 +5104,6 @@ impl VaultUi {
                                         cx.notify();
                                     })),
                             )
-                            .child(self.send_navigation(cx))
                             .child(
                                 div()
                                     .px(px(design::SPACE_4))
@@ -5165,67 +5111,26 @@ impl VaultUi {
                                     .pb(px(design::SPACE_2))
                                     .text_size(px(design::FONT_CAPTION))
                                     .text_color(rgb(0xb4c2d4))
-                                    .child("TOOLS & SETTINGS"),
+                                    .child("TOOLS"),
                             )
-                            .children(
-                                [
-                                    "Generator",
-                                    "Generator history",
-                                    "Import data",
-                                    "Export vault",
-                                    "Settings",
-                                    "About",
-                                ]
-                                .into_iter()
-                                .map(|page| {
-                                    Button::new(page)
-                                        .custom(nav_style(cx))
-                                        .child(div().text_color(rgb(0xffffff)).child(page))
-                                        .w_full()
-                                        .justify_start()
-                                        .h(px(36.))
-                                        .text_color(rgb(0xffffff))
-                                        .when(self.page == page, |el| {
-                                            el.bg(rgb(design::NAV_SELECTED))
-                                        })
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            if page == "Generator history" {
-                                                this.open_generated_history(window, cx);
-                                                return;
-                                            }
-                                            if page == "Settings" {
-                                                this.open_settings(window, cx);
-                                                return;
-                                            }
-                                            if page == "Import data" {
-                                                this.open_transfer(
-                                                    TransferMode::Import,
-                                                    window,
-                                                    cx,
-                                                );
-                                                return;
-                                            }
-                                            if page == "Export vault" {
-                                                this.open_transfer(
-                                                    TransferMode::Export,
-                                                    window,
-                                                    cx,
-                                                );
-                                                return;
-                                            }
-                                            if this.navigate(cx) {
-                                                this.page = page;
-                                                this.folder_in_view = None;
-                                                this.reset_folder_options(window, cx);
-                                                this.select_item(None);
-                                                if page == "Generator" {
-                                                    this.regenerate(window, cx);
-                                                }
-                                            }
-                                            cx.notify();
-                                        }))
-                                }),
-                            ),
+                            .children(["Generator", "Send", "Settings"].map(|page| {
+                                let label = if page == "Settings" && self.update.available() {
+                                    "Settings · Update available"
+                                } else {
+                                    page
+                                };
+                                Button::new(page)
+                                    .custom(nav_style(cx))
+                                    .child(nav_row(nav_icon(page), label))
+                                    .w_full()
+                                    .justify_start()
+                                    .h(px(36.))
+                                    .text_color(rgb(0xffffff))
+                                    .when(self.page == page, |el| el.bg(rgb(design::NAV_SELECTED)))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.open_tool(page, window, cx)
+                                    }))
+                            })),
                     )
                     .child(
                         div().absolute().inset_0().child(
@@ -5944,61 +5849,29 @@ impl VaultUi {
     }
 
     fn notices(&self) -> gpui::Div {
-        let messages = div()
+        div()
             .flex()
             .flex_col()
             .gap(px(design::SPACE_2))
             .text_size(px(design::FONT_BODY))
-            .when(!self.preference_notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_color(rgb(0xa13333))
-                        .child(self.preference_notice.clone()),
-                )
-            })
-            .when(!self.sharing_notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_color(rgb(0xa13333))
-                        .child(self.sharing_notice.clone()),
-                )
-            })
             .children(
-                self.timeout
-                    .notices()
-                    .chain((!self.session_notice.is_empty()).then_some(&self.session_notice))
-                    .map(|notice| div().text_color(rgb(0xa13333)).child(notice.clone())),
-            )
-            .children(
-                self.push
-                    .notices()
+                self.notice_texts()
+                    .into_iter()
                     .map(|notice| div().text_color(rgb(0xa13333)).child(notice)),
             )
-            .when(!self.window_notice.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_color(rgb(0xa13333))
-                        .text_size(px(design::FONT_BODY))
-                        .child(self.window_notice.clone()),
-                )
-            });
+    }
+
+    /// Standing problems, each until its cause goes away.
+    fn notice_texts(&self) -> Vec<String> {
+        let mut texts = vec![self.preference_notice.clone(), self.sharing_notice.clone()];
+        texts.extend(self.timeout.notices().cloned());
+        texts.push(self.session_notice.clone());
+        texts.extend(self.push.notices());
+        texts.push(self.window_notice.clone());
         #[cfg(target_os = "windows")]
-        let messages = messages.when(!self.capture.error.is_empty(), |el| {
-            el.child(
-                div()
-                    .text_color(rgb(0xa13333))
-                    .child(self.capture.error.clone()),
-            )
-        });
-        #[cfg(target_os = "windows")]
-        let messages = messages.when(!self.tray.error.is_empty(), |el| {
-            el.child(
-                div()
-                    .text_color(rgb(0xa13333))
-                    .child(self.tray.error.clone()),
-            )
-        });
-        messages
+        texts.extend([self.capture.error.clone(), self.tray.error.clone()]);
+        texts.retain(|text| !text.is_empty());
+        texts
     }
 
     fn ssh_editable(&self) -> bool {
@@ -6057,7 +5930,7 @@ impl VaultUi {
         match result {
             Ok(value) => {
                 self.copy_to_clipboard(Zeroizing::new(value), window, cx);
-                self.status = "SSH field copied.".into();
+                self.toasts.copied("SSH field copied.");
             }
             Err(error) => self.error = error.to_string(),
         }
@@ -6478,7 +6351,6 @@ impl VaultUi {
             || self.row_menu.premium
             || self.job.is_some()
             || self.reprompt_dialog_body.is_some()
-            || self.settings_dialog_body.is_some()
             || self.login_approval_body.is_some()
             || self.item_batch.is_some()
             || self.folder_dialog.is_some()
@@ -6796,7 +6668,7 @@ impl VaultUi {
                                         match result {
                                             Ok((value, hidden)) => {
                                                 this.copy_to_clipboard(value, window, cx);
-                                                this.status = "Custom field copied.".into();
+                                                this.toasts.copied("Custom field copied.");
                                                 if hidden {
                                                     this.record_selected_event(Some(
                                                         server::CipherEventKind::HiddenFieldCopied,
@@ -6991,7 +6863,7 @@ impl VaultUi {
                                                     window,
                                                     cx,
                                                 );
-                                                this.status = "Field copied.".into();
+                                                this.toasts.copied("Field copied.");
                                                 this.record_field_copy(key);
                                             }
                                             cx.notify();
@@ -7289,6 +7161,41 @@ impl VaultUi {
             .when(item.kind != Kind::Note && !item.notes.is_empty(), |el| el.child(self.notes_details(item,cx)))
             .into_any_element()
     }
+}
+
+/// The icon of a navigation row or page, by its label.
+fn nav_icon(label: &str) -> gpui_component::Icon {
+    let path = match label {
+        "All items" => "icons/nav-all.svg",
+        "Favorites" => "icons/nav-favorites.svg",
+        "Logins" => "icons/nav-login.svg",
+        "Secure notes" => "icons/nav-note.svg",
+        "Cards" => "icons/nav-card.svg",
+        "Identities" => "icons/nav-identity.svg",
+        "SSH keys" => "icons/nav-ssh.svg",
+        "Archive" => "icons/nav-archive.svg",
+        "Trash" => "icons/nav-trash.svg",
+        "My folders" => "icons/folder.svg",
+        "Send" => "icons/nav-send.svg",
+        "Generator" => "icons/nav-generator.svg",
+        "Generator history" => "icons/nav-history.svg",
+        "Import data" => "icons/nav-import.svg",
+        "Export vault" => "icons/nav-export.svg",
+        "Settings" => "icons/nav-settings.svg",
+        "About" => "icons/info.svg",
+        _ => "icons/nav-vaults.svg",
+    };
+    gpui_component::Icon::default().path(path)
+}
+
+fn nav_row(icon: gpui_component::Icon, label: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(design::SPACE_3))
+        .text_color(rgb(0xffffff))
+        .child(icon.size(px(18.)))
+        .child(label.into())
 }
 
 fn nav_style(cx: &App) -> ButtonCustomVariant {
@@ -7703,6 +7610,7 @@ impl VaultUi {
             .as_ref()
             .and_then(|editor| editor.item(cx).website_uri().map(str::to_owned))
             .unwrap_or_default();
+        self.generator_tab = 0;
         self.generator_draft = Some(GeneratorDraft {
             target,
             existing: self.data.items.iter().any(|item| item.id == id),
@@ -7736,14 +7644,12 @@ impl VaultUi {
     fn finish_draft_generator(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let draft = self.generator_draft.take();
         self.generator_dialog_body = None;
+        self.generator_tab = 0;
         self.forwarder.generation = self.forwarder.generation.wrapping_add(1);
         self.generator.mode = GeneratorUi::preferred_mode(&self.generator_options);
         self.clear_clipboard(cx);
         self.generated = Zeroizing::new(String::new());
         self.generator_error.clear();
-        if self.status == "Generated value copied." {
-            self.status.clear();
-        }
         window.blur();
         if let Some(draft) = draft
             && let Some(editor) = &self.editor
@@ -7873,11 +7779,28 @@ impl VaultUi {
         ));
     }
 
+    fn open_tool(&mut self, page: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.navigate(cx) {
+            cx.notify();
+            return;
+        }
+        self.page = page;
+        self.folder_in_view = None;
+        self.reset_folder_options(window, cx);
+        self.select_item(None);
+        match page {
+            "Generator" => {
+                self.generator_tab = 0;
+                self.regenerate(window, cx);
+            }
+            "Send" => self.show_send_page(window, cx),
+            _ => self.show_settings(window, cx),
+        }
+        cx.notify();
+    }
+
     fn regenerate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.clear_clipboard(cx);
-        if self.status == "Generated value copied." {
-            self.status.clear();
-        }
         let options = &mut self.generator.password;
         if !options.uppercase && !options.lowercase && !options.numbers && !options.special {
             options.uppercase = true;
@@ -8124,6 +8047,27 @@ impl VaultUi {
     }
 
     fn generator_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(design::SPACE_4))
+            .child(
+                TabBar::new("generator-tabs")
+                    .underline()
+                    .selected_index(self.generator_tab)
+                    .children(["Generator", "History"].map(|label| Tab::new().label(label)))
+                    .on_click(
+                        cx.listener(|this, index, _, cx| this.change_generator_tab(*index, cx)),
+                    ),
+            )
+            .child(if self.generator_tab == 1 {
+                self.generated_history_view(cx)
+            } else {
+                self.generator_form(cx).into_any_element()
+            })
+    }
+
+    fn generator_form(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let password = self.generator.mode == GeneratorMode::Password;
         let passphrase = self.generator.mode == GeneratorMode::Passphrase;
         let username = self.generator.mode == GeneratorMode::Username;
@@ -8298,16 +8242,9 @@ impl VaultUi {
                                 window,
                                 cx,
                             );
-                            this.status = "Generated value copied.".into();
+                            this.toasts.copied("Generated value copied.");
                             cx.notify();
                         })),
-                    )
-                    .child(
-                        action("open-generated-history", "Generator history").on_click(
-                            cx.listener(|this, _, window, cx| {
-                                this.open_generated_history(window, cx)
-                            }),
-                        ),
                     ),
             )
             .when(!self.generator_error.is_empty(), |el| {
@@ -8495,7 +8432,7 @@ impl VaultUi {
 
     fn generated_history_backend(&self) -> Result<&DesktopVault> {
         anyhow::ensure!(
-            self.opened && self.job.is_none() && self.generated_history_body.is_some(),
+            self.opened && self.job.is_none() && self.generator_tab == 1,
             "Unlock the vault to view generator history"
         );
         let backend = self.backend.as_ref().context("Vault is unavailable")?;
@@ -8506,113 +8443,20 @@ impl VaultUi {
         Ok(backend)
     }
 
-    fn open_generated_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.opened
-            || self.job.is_some()
-            || self.generated_history_body.is_some()
-            || self.ssh_dialog_open
-            || self.history_dialog_body.is_some()
-            || self.settings_dialog_body.is_some()
-            || self.login_approval_body.is_some()
-            || self.transfer_dialog_body.is_some()
-            || self.reprompt_dialog_body.is_some()
-            || self.folder_dialog.is_some()
-            || self.custom_field_dialog.is_some()
-            || self.item_batch.is_some()
-            || self.uri_match_confirmation.is_some()
-            || self.delete_confirmation.is_some()
-        {
+    fn change_generator_tab(&mut self, tab: usize, cx: &mut Context<Self>) {
+        if !self.opened || self.job.is_some() || tab > 1 {
             return;
         }
-        if self.generator_draft.is_none() && !self.navigate(cx) {
-            cx.notify();
-            return;
-        }
-        let account = match self
+        self.generated_history_account = self
             .backend
             .as_ref()
-            .context("Vault is unavailable")
-            .and_then(DesktopVault::active_account)
-        {
-            Ok(account) => account,
-            Err(error) => {
-                self.error = format!("{error:#}");
-                cx.notify();
-                return;
-            }
-        };
-        self.generated_history_account = Some(account);
+            .and_then(|backend| backend.active_account().ok());
         self.generated_history_confirm = false;
         self.generated_history_generation = self.generated_history_generation.wrapping_add(1);
-        let generation = self.generated_history_generation;
+        self.generator_tab = tab;
         self.error.clear();
-        self.status.clear();
-        let owner = cx.entity().downgrade();
-        let body = cx.new(|_| GeneratedHistoryDialogBody {
-            owner: owner.clone(),
-        });
-        self.generated_history_body = Some(body.clone());
-        window.open_dialog(cx, move |dialog, _, _| {
-            let close = owner.clone();
-            dialog
-                .title("Generator history")
-                .w(px(680.))
-                .keyboard(false)
-                .child(body.clone())
-                .on_close(move |_, window, cx| {
-                    let restore = close.clone();
-                    if let Err(error) = close.update(cx, |this, cx| {
-                        if this.generated_history_generation != generation {
-                            return;
-                        }
-                        this.finish_generated_history(window, cx);
-                    }) {
-                        eprintln!("Generator history view closed: {error}");
-                    }
-                    window.defer(cx, move |window, cx| {
-                        if let Err(error) = restore.update(cx, |this, _| {
-                            if this.opened
-                                && this.generated_history_body.is_none()
-                                && this.generated_history_generation == generation.wrapping_add(1)
-                            {
-                                this.focus_after_generated_history(window);
-                            }
-                        }) {
-                            eprintln!("Generator history focus could not be restored: {error}");
-                        }
-                    });
-                })
-                .footer(|_, _, _, _| Vec::<gpui::AnyElement>::new())
-        });
-        self.generated_history_focus.focus(window);
+        self.notify_folder_dialog(cx);
         cx.notify();
-    }
-
-    fn focus_after_generated_history(&self, window: &mut Window) {
-        if let Some(draft) = &self.generator_draft {
-            draft.focus.focus(window);
-        } else {
-            self.details_focus.focus(window);
-        }
-    }
-
-    fn finish_generated_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.generated_history_body = None;
-        self.generated_history_account = None;
-        self.generated_history_confirm = false;
-        self.generated_history_generation = self.generated_history_generation.wrapping_add(1);
-        self.focus_after_generated_history(window);
-        cx.notify();
-    }
-
-    fn close_generated_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.generated_history_confirm {
-            return;
-        }
-        if self.generated_history_body.take().is_some() {
-            window.close_dialog(cx);
-        }
-        self.finish_generated_history(window, cx);
     }
 
     fn copy_generated_history(
@@ -8643,7 +8487,7 @@ impl VaultUi {
             Ok(value) => {
                 self.copy_to_clipboard(value, window, cx);
                 self.error.clear();
-                self.status = "Generated credential copied.".into();
+                self.toasts.copied("Generated credential copied.");
             }
             Err(error) => {
                 self.status.clear();
@@ -8657,7 +8501,7 @@ impl VaultUi {
     fn clear_generated_history(&mut self, generation: u64, cx: &mut Context<Self>) -> bool {
         if generation != self.generated_history_generation
             || !self.generated_history_confirm
-            || self.generated_history_body.is_none()
+            || self.generator_tab != 1
             || !self.opened
             || self.job.is_some()
         {
@@ -8717,7 +8561,7 @@ impl VaultUi {
                     if let Err(error)=close.update(cx,|this,cx| {if this.generated_history_generation==generation{this.generated_history_confirm=false;this.notify_folder_dialog(cx);}}){eprintln!("Generator history confirmation closed: {error}");}
                     window.defer(cx,move|window,cx| {
                         if let Err(error)=restore.update(cx,|this,_| {
-                            if this.opened&&this.generated_history_generation==generation&&this.generated_history_body.is_some(){this.generated_history_focus.focus(window);}
+                            if this.opened&&this.generated_history_generation==generation&&this.generator_tab==1{this.generated_history_focus.focus(window);}
                         }){eprintln!("Generator history focus could not be restored: {error}");}
                     });
                 })
@@ -8725,7 +8569,10 @@ impl VaultUi {
         cx.notify();
     }
 
-    fn generated_history_view(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn generated_history_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        if self.job.is_some() {
+            return div().child("Working…").into_any_element();
+        }
         let result = self
             .generated_history_backend()
             .and_then(DesktopVault::generator_history);
@@ -8835,25 +8682,11 @@ impl VaultUi {
                 .into_any_element(),
         };
         div()
-            .key_context("HarborGeneratedHistory")
             .track_focus(&self.generated_history_focus)
-            .on_action(cx.listener(|this, _: &CloseGeneratedHistory, window, cx| {
-                this.close_generated_history(window, cx);
-                cx.stop_propagation();
-            }))
             .flex()
             .flex_col()
             .gap(px(design::SPACE_4))
-            .child(
-                div()
-                    .id("generated-history-scroll")
-                    .max_h((window.viewport_size().height - px(300.)).max(px(160.)))
-                    .overflow_y_scroll()
-                    .child(content),
-            )
-            .when(!self.error.is_empty(), |el| {
-                el.child(div().text_color(rgb(0xa13333)).child(self.error.clone()))
-            })
+            .child(content)
             .when(!self.generator_history_error.is_empty(), |el| {
                 el.child(
                     div()
@@ -8861,16 +8694,16 @@ impl VaultUi {
                         .child(self.generator_history_error.clone()),
                 )
             })
-            .when(!self.status.is_empty(), |el| {
-                el.child(div().text_color(rgb(MUTED)).child(self.status.clone()))
-            })
             .child(
-                primary_action("clear-generated-history", "Clear history")
-                    .disabled(!can_clear)
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.request_clear_generated_history(window, cx)
-                    })),
+                div().flex().child(
+                    action("clear-generated-history", "Clear history")
+                        .disabled(!can_clear)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.request_clear_generated_history(window, cx)
+                        })),
+                ),
             )
+            .into_any_element()
     }
 
     fn open_password_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -8956,7 +8789,7 @@ impl VaultUi {
             Ok(value) => {
                 self.copy_to_clipboard(value, window, cx);
                 self.error.clear();
-                self.status = "Password copied.".into();
+                self.toasts.copied("Password copied.");
             }
             Err(error) => {
                 self.status.clear();
@@ -9086,73 +8919,9 @@ impl VaultUi {
             .when(!self.error.is_empty(), |el| {
                 el.child(div().text_color(rgb(0xa13333)).child(self.error.clone()))
             })
-            .when(!self.status.is_empty(), |el| {
-                el.child(div().text_color(rgb(MUTED)).child(self.status.clone()))
-            })
             .child(primary_action("close-password-history", "Close").on_click(
                 cx.listener(|this, _, window, cx| this.close_password_history(window, cx)),
             ))
-    }
-
-    fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.opened
-            || self.generated_history_body.is_some()
-            || self.history_dialog_body.is_some()
-            || self.job.is_some()
-            || self.settings_dialog_body.is_some()
-            || self.login_approval_body.is_some()
-            || self.transfer_dialog_body.is_some()
-            || self.reprompt_dialog_body.is_some()
-            || self.generator_draft.is_some()
-            || self.folder_dialog.is_some()
-            || self.item_batch.is_some()
-            || self.uri_match_confirmation.is_some()
-            || self.ssh_dialog_open
-            || self.delete_confirmation.is_some()
-        {
-            return;
-        }
-        if self.editor.as_ref().is_some_and(|editor| editor.dirty(cx)) {
-            self.error = "Save your changes or choose Cancel before opening Settings.".into();
-            cx.notify();
-            return;
-        }
-        self.settings_tab = 0;
-        self.error.clear();
-        self.status.clear();
-        #[cfg(target_os = "windows")]
-        self.tray.refresh_start_at_login();
-        self.reset_timeout_controls(window, cx);
-        self.quick.invalidate();
-        let owner = cx.entity().downgrade();
-        let body = cx.new(|_| SettingsDialogBody {
-            owner: owner.clone(),
-        });
-        self.settings_dialog_body = Some(body.clone());
-        let title = if self.remote {
-            format!("Settings · {}", self.email.read(cx).value())
-        } else {
-            "Settings · This device".into()
-        };
-        window.open_dialog(cx, move |dialog, _, _| {
-            let close = owner.clone();
-            dialog
-                .title(title.clone())
-                .w(px(820.))
-                .keyboard(false)
-                .child(body.clone())
-                .on_close(move |_, _, cx| {
-                    if let Err(error) = close.update(cx, |this, cx| {
-                        this.settings_dialog_body = None;
-                        cx.notify();
-                    }) {
-                        eprintln!("Settings view closed: {error}");
-                    }
-                })
-                .footer(|_, _, _, _| Vec::<gpui::AnyElement>::new())
-        });
-        self.settings_focus.focus(window);
-        cx.notify();
     }
 
     fn reset_transfer_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -9191,56 +8960,29 @@ impl VaultUi {
         }
     }
 
-    fn open_transfer(&mut self, mode: TransferMode, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.opened || self.ssh_dialog_open || !self.navigate(cx) {
-            return;
-        }
-        self.transfer_generation = self.transfer_generation.wrapping_add(1);
+    fn begin_transfer(&mut self, mode: TransferMode, window: &mut Window, cx: &mut Context<Self>) {
         self.transfer_mode = Some(mode);
         let choices = FileChoice::choices(mode == TransferMode::Import, self.remote);
         self.transfer_format.update(cx, |state, cx| {
             state.set_items(choices, window, cx);
             state.set_selected_value(&FileChoice::Json, window, cx)
         });
-        self.transfer_path = None;
-        self.status.clear();
-        self.reset_transfer_password(window, cx);
-        let owner = cx.entity().downgrade();
-        let body = cx.new(|_| TransferDialogBody { owner });
-        self.transfer_dialog_body = Some(body.clone());
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .title(mode.title())
-                .w(px(680.))
-                .keyboard(false)
-                .overlay_closable(false)
-                .close_button(false)
-                .child(body.clone())
-                .footer(|_, _, _, _| Vec::<gpui::AnyElement>::new())
-        });
-        if mode == TransferMode::Export {
-            self.transfer_password
-                .update(cx, |state, cx| state.focus(window, cx));
-        } else {
-            self.transfer_focus.focus(window);
-        }
-        cx.notify();
+        self.finish_transfer(window, cx);
     }
 
+    /// Clears the form, including its passwords, for another file.
     fn finish_transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.transfer_generation = self.transfer_generation.wrapping_add(1);
         self.transfer_picker = None;
-        self.transfer_mode = None;
         self.transfer_path = None;
         self.reset_transfer_password(window, cx);
-        if self.transfer_dialog_body.take().is_some() {
-            window.close_dialog(cx);
-        }
-        self.details_focus.focus(window);
         cx.notify();
     }
 
     fn cancel_transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.job.is_none() && self.transfer_picker.is_none() {
+            return;
+        }
         if let Some(control) = self.job.as_ref().and_then(|job| job.transfer.as_ref())
             && !control.cancel()
         {
@@ -9493,7 +9235,7 @@ impl VaultUi {
         self.notify_folder_dialog(cx);
     }
 
-    fn transfer_view(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn transfer_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.transfer_mode.unwrap_or(TransferMode::Import);
         let busy = self.job.is_some() || self.transfer_picker.is_some();
         let committing = self
@@ -9563,9 +9305,7 @@ impl VaultUi {
                             this.transfer_password.update(cx,|state,cx|state.set_masked(!this.transfer_password_visible,window,cx));
                             this.notify_folder_dialog(cx);
                         })))))
-                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Choose a new file name when saving. Existing files will be kept.")))
-            .when(!self.error.is_empty(),|el|el.child(div().text_color(rgb(0xa13333)).child(self.error.clone())))
-            .when(!self.status.is_empty(),|el|el.child(div().text_color(rgb(MUTED)).child(self.status.clone())));
+                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Choose a new file name when saving. Existing files will be kept.")));
         div()
             .key_context("HarborTransfer")
             .track_focus(&self.transfer_focus)
@@ -9576,13 +9316,7 @@ impl VaultUi {
             .flex()
             .flex_col()
             .gap(px(design::SPACE_4))
-            .child(
-                div()
-                    .id("transfer-form-scroll")
-                    .max_h((window.viewport_size().height - px(300.)).max(px(160.)))
-                    .overflow_y_scroll()
-                    .child(form),
-            )
+            .child(form)
             .child(
                 div()
                     .flex()
@@ -9605,186 +9339,16 @@ impl VaultUi {
                             cx.listener(|this, _, window, cx| this.submit_transfer(window, cx)),
                         ),
                     )
-                    .child(
-                        action("cancel-transfer", "Cancel")
-                            .disabled(committing)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.cancel_transfer(window, cx)),
-                            ),
-                    ),
+                    .when(busy, |el| {
+                        el.child(
+                            action("cancel-transfer", "Cancel")
+                                .disabled(committing)
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.cancel_transfer(window, cx)
+                                })),
+                        )
+                    }),
             )
-    }
-
-    fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        #[cfg(target_os = "windows")]
-        self.cancel_capture_confirmation(window, cx);
-        if self.settings_dialog_body.take().is_some() {
-            window.close_dialog(cx);
-        }
-        cx.notify();
-    }
-
-    fn change_settings_tab(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.opened || self.settings_dialog_body.is_none() || index >= 3 {
-            return;
-        }
-        self.settings_tab = index;
-        self.settings_focus.focus(window);
-        self.notify_folder_dialog(cx);
-        cx.notify();
-    }
-
-    fn settings_view(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = ["Security", "Account preferences", "App preferences"];
-        let panel = div().flex().flex_col().gap(px(design::SPACE_4));
-        let panel = match self.settings_tab {
-            0 => panel.child(div().text_size(px(design::FONT_SECTION)).font_weight(gpui::FontWeight::SEMIBOLD).child("Session timeout"))
-                .child(self.timeout_settings(cx))
-                .when(self.remote, |view| view.child(self.quick_unlock_settings(cx)))
-                .child(detail("STORAGE", if self.remote { "Server account · encrypted local cache and HTTPS sync".into() } else { self.path.display().to_string() }))
-                .when(self.remote, |view| view.child(action("review-login-requests", "Review login requests")
-                    .disabled(self.job.is_some()).on_click(cx.listener(|this, _, window, cx| this.load_login_approval(window, cx))))),
-            1 => panel.child(div().flex().flex_col().gap(px(design::SPACE_2))
-                .child(field_label("Clear clipboard").on_mouse_down(gpui::MouseButton::Left, {
-                    let state = self.clipboard_choice.clone(); move |_, window, cx| state.update(cx, |state, cx| state.focus(window, cx))
-                }))
-                .child(select_input(&self.clipboard_choice).w_full().disabled(self.job.is_some()))
-                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Clear copied values after this interval. Applies to future copies on this device; Lock also clears a value that still belongs to this app.")))
-                .child(div().flex().flex_col().gap(px(design::SPACE_2))
-                    .child(Checkbox::new("minimize-on-copy").h(px(32.)).items_center().label("Minimize when copying to clipboard").checked(self.minimize_on_copy)
-                        .disabled(self.job.is_some()).on_click(cx.listener(|this, checked, window, cx| {
-                            this.save_clipboard_options(clipboard::Options { delay: this.clipboard_delay, minimize_on_copy: *checked }, window, cx);
-                        })))
-                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Minimize application when copying an item's data to the clipboard.")))
-                .child(self.row_copy_preference(cx)),
-            _ => panel.child(div().text_size(px(design::FONT_SECTION)).font_weight(gpui::FontWeight::SEMIBOLD).child("SSH agent"))
-                .child(detail("STATUS", self.agent_status.clone()))
-                .child(action("toggle-ssh", if self.agent.lock().expect("Agent state poisoned").enabled { "Disable SSH agent" } else { "Enable SSH agent" })
-                    .disabled(self.job.is_some()).on_click(cx.listener(|this, _, _, cx| {
-                        let enabled = this.agent.lock().expect("Agent state poisoned").enabled; this.set_agent_enabled(!enabled, cx);
-                    })))
-                .child(detail("AGENT ENDPOINT", agent::endpoint()))
-                .child("Ed25519, RSA and ECDSA · ask before every signature · 60 second approval window. Lock or a vault operation removes keys and cancels pending approvals.")
-        };
-        // Browser registration status belongs to app settings, not to every page.
-        let panel = panel.when(self.settings_tab == 2, |panel| {
-            panel.child(detail(
-                "BROWSER INTEGRATION",
-                if self.browser_notice.is_empty() {
-                    #[cfg(target_os = "windows")]
-                    {
-                        if self.browser_registration.is_some() {
-                            "Connecting to supported browsers…".to_owned()
-                        } else {
-                            "Connected to supported browsers.".to_owned()
-                        }
-                    }
-                    #[cfg(not(target_os = "windows"))]
-                    {
-                        "Browser connection is available on Windows.".to_owned()
-                    }
-                } else {
-                    self.browser_notice.clone()
-                },
-            ))
-        });
-        #[cfg(target_os = "windows")]
-        let panel = panel.when(self.settings_tab == 2, |panel| {
-            panel
-                .child(self.tray_settings(cx))
-                .child(self.capture_settings(cx))
-        });
-        div()
-            .key_context("HarborSettings")
-            .flex()
-            .flex_col()
-            .gap(px(design::SPACE_4))
-            .on_action(cx.listener(|this, _: &CancelSettings, window, cx| {
-                this.close_settings(window, cx);
-                cx.stop_propagation();
-            }))
-            .child(
-                div()
-                    .id("settings-tabs-focus")
-                    .track_focus(&self.settings_focus)
-                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                        if event.keystroke.modifiers != gpui::Modifiers::default() || event.is_held
-                        {
-                            return;
-                        }
-                        let index = match event.keystroke.key.as_str() {
-                            "right" | "down" => (this.settings_tab + 1) % 3,
-                            "left" | "up" => (this.settings_tab + 2) % 3,
-                            "home" => 0,
-                            "end" => 2,
-                            "space" | "enter" => this.settings_tab,
-                            _ => return,
-                        };
-                        cx.stop_propagation();
-                        this.change_settings_tab(index, window, cx);
-                    }))
-                    .child(
-                        TabBar::new("settings-tabs")
-                            .underline()
-                            .selected_index(self.settings_tab)
-                            .children(tabs.into_iter().map(|label| Tab::new().label(label)))
-                            .on_click(cx.listener(|this, index, window, cx| {
-                                this.change_settings_tab(*index, window, cx)
-                            })),
-                    ),
-            )
-            .child(
-                div()
-                    .id("settings-panel-scroll")
-                    .max_h((window.viewport_size().height - px(340.)).max(px(160.)))
-                    .overflow_y_scroll()
-                    .child(panel),
-            )
-            .when(!self.error.is_empty(), |view| {
-                view.child(
-                    div()
-                        .text_size(px(design::FONT_BODY))
-                        .text_color(rgb(0xb91c1c))
-                        .child(self.error.clone()),
-                )
-            })
-            .when(!self.status.is_empty(), |view| {
-                view.child(
-                    div()
-                        .text_size(px(design::FONT_BODY))
-                        .text_color(rgb(MUTED))
-                        .child(self.status.clone()),
-                )
-            })
-            .child(
-                div().flex().justify_end().child(
-                    action("close-settings", "Close").on_click(
-                        cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
-                    ),
-                ),
-            )
-    }
-
-    fn tools(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let card = div()
-            .max_w(px(680.))
-            .w_full()
-            .p(px(design::SPACE_6))
-            .bg(rgb(0xffffff))
-            .border_1()
-            .border_color(rgb(LINE))
-            .rounded(px(design::PANEL_RADIUS))
-            .flex()
-            .flex_col()
-            .gap(px(design::SPACE_4));
-        match self.page {
-            "Generator" => self.generator_view(cx).into_any_element(),
-            _ => card.child(div().text_size(px(design::FONT_SUBHEADING)).font_weight(gpui::FontWeight::SEMIBOLD).child("Harbor Vault"))
-                .child("An independent native password manager.")
-                .child("Interface based on the Bitwarden Desktop design and source components. Inter is licensed under the SIL Open Font License.")
-                .child(div().text_color(rgb(MUTED)).child("Manage local and server vaults, organize items, generate passwords, and import or export vault data."))
-                .into_any_element(),
-        }
     }
 
     fn open_folder(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -10507,19 +10071,10 @@ impl VaultUi {
         if let Some(body) = &self.login_approval_body {
             body.update(cx, |_, cx| cx.notify());
         }
-        if let Some(body) = &self.generated_history_body {
-            body.update(cx, |_, cx| cx.notify());
-        }
         if let Some(body) = &self.history_dialog_body {
             body.update(cx, |_, cx| cx.notify());
         }
-        if let Some(body) = &self.transfer_dialog_body {
-            body.update(cx, |_, cx| cx.notify());
-        }
         if let Some(body) = &self.reprompt_dialog_body {
-            body.update(cx, |_, cx| cx.notify());
-        }
-        if let Some(body) = &self.settings_dialog_body {
             body.update(cx, |_, cx| cx.notify());
         }
         if let Some(body) = &self.generator_dialog_body {
@@ -11001,14 +10556,6 @@ impl VaultUi {
             .border_1()
             .border_color(rgb(LINE))
             .bg(rgb(0xffffff))
-            .when_some(self.vault_directory.view_notice, |el, notice| {
-                el.child(
-                    div()
-                        .p(px(design::SPACE_3))
-                        .text_color(rgb(0xb91c1c))
-                        .child(notice),
-                )
-            })
             .child(
                 div()
                     .p(px(design::SPACE_4))
@@ -11369,6 +10916,11 @@ impl Render for VaultUi {
             self.folder_overflow_focus.focus(window);
         }
         self.queue_reprompt(window, cx);
+        if self.transfer_mode.is_some() && self.page != "Settings" {
+            self.transfer_mode = None;
+            self.finish_transfer(window, cx);
+        }
+        self.sync_toasts(window, cx);
         let title = if self.page == "Vault" {
             FILTERS
                 .iter()
@@ -11435,7 +10987,7 @@ impl Render for VaultUi {
                                         .items_center()
                                         .justify_center()
                                         .text_color(rgb(design::BRAND))
-                                        .child("▦"),
+                                        .child(nav_icon(title).size(px(20.))),
                                 )
                                 .child(if self.page == "Vault" && self.folder_in_view.is_some() {
                                     self.folder_header(cx).into_any_element()
@@ -11461,8 +11013,10 @@ impl Render for VaultUi {
                                     } else {
                                         self.table(cx).into_any_element()
                                     }
+                                } else if self.page == "Settings" {
+                                    self.settings_page(cx)
                                 } else if self.page == "Send" {
-                                    self.send_page(window, cx)
+                                    self.send_page(cx)
                                 } else if self.page == "My folders" {
                                     self.folders_page(cx).into_any_element()
                                 } else {
@@ -11470,19 +11024,10 @@ impl Render for VaultUi {
                                         .id("tools-content")
                                         .flex_1()
                                         .overflow_y_scroll()
-                                        .child(self.tools(cx))
+                                        .child(self.generator_view(cx))
                                         .into_any_element()
                                 }),
                         )
-                        .child(div().px(px(design::SPACE_8)).pb(px(design::SPACE_3)).child(
-                            if window.has_active_dialog(cx) {
-                                div()
-                            } else if details_open || self.send.is_open() && self.page == "Send" {
-                                self.notices()
-                            } else {
-                                self.messages()
-                            },
-                        ))
                         .when(details_open, |el| {
                             el.child(self.floating_details(window, cx))
                         })
@@ -11529,6 +11074,16 @@ impl Render for VaultUi {
             .on_scroll_wheel(cx.listener(|this, _, _, _| this.last_input = Instant::now()))
             .child(body)
             .children(Root::render_dialog_layer(window, cx))
+            .children(self.copy_note())
+            .children(self.toast_layer(
+                // Keeps the buttons at the foot of an open drawer reachable.
+                if self.opened && (details_open || self.page == "Send" && self.send.is_open()) {
+                    72.
+                } else {
+                    0.
+                },
+                cx,
+            ))
     }
 }
 
@@ -11583,7 +11138,6 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                 KeyBinding::new("escape", CancelItemBatch, Some("HarborItemBatch")),
                 KeyBinding::new("enter", ConfirmItemBatch, Some("HarborItemBatch")),
                 KeyBinding::new("escape", CancelGenerator, Some("HarborGenerator")),
-                KeyBinding::new("escape", CancelSettings, Some("HarborSettings")),
                 KeyBinding::new("escape", CancelLoginApproval, Some("HarborLoginApproval")),
                 KeyBinding::new("escape", CancelLogin, Some("HarborLoginVerification")),
                 KeyBinding::new("escape", CancelPasswordHint, Some("HarborPasswordHint")),
@@ -11596,7 +11150,6 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                 KeyBinding::new("enter", SubmitAttachmentUpload, Some("HarborAttachmentUpload")),
                 KeyBinding::new("escape", CancelAttachmentUpload, Some("HarborAttachmentUpload")),
                 KeyBinding::new("escape", ClosePasswordHistory, Some("HarborPasswordHistory")),
-                KeyBinding::new("escape", CloseGeneratedHistory, Some("HarborGeneratedHistory")),
                 KeyBinding::new("ctrl-enter", SubmitSend, Some("HarborSend")),
                 KeyBinding::new("escape", CancelSend, Some("HarborSend")),
                 KeyBinding::new("escape", CloseDetails, Some("HarborVault")),

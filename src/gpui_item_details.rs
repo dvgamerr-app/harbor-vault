@@ -269,7 +269,7 @@ impl VaultUi {
                                 .map(|item| Zeroizing::new(item.secret.clone()))
                             {
                                 this.copy_to_clipboard(value, window, cx);
-                                this.status = "Password copied to clipboard.".into();
+                                this.toasts.copied("Password copied to clipboard.");
                                 this.record_field_copy("password");
                                 cx.notify();
                             }
@@ -335,7 +335,7 @@ impl VaultUi {
                         match result {
                             Ok(code) => {
                                 this.copy_to_clipboard(code.value, window, cx);
-                                this.status = "Verification code copied.".into();
+                                this.toasts.copied("Verification code copied.");
                             }
                             Err(error) => this.error = error.to_string(),
                         }
@@ -494,7 +494,7 @@ impl VaultUi {
                     .map(|item| Zeroizing::new(item.notes.clone()))
                 {
                     this.copy_to_clipboard(value, window, cx);
-                    this.status = "Notes copied.".into();
+                    this.toasts.copied("Notes copied.");
                     cx.notify();
                 }
             }))
