@@ -1,11 +1,7 @@
 //! Desktop-wide tray preferences, the Windows notification area icon and start at login.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    path::Path,
-};
+use std::{fs::File, io::Read, path::Path};
 
 #[cfg(target_os = "windows")]
 #[path = "tray_windows.rs"]
@@ -38,10 +34,6 @@ impl Options {
 /// # Errors
 /// Fails on unreadable, oversized, invalid or half-written settings, which stay on disk.
 pub fn load(base: &Path) -> Result<Options> {
-    ensure!(
-        !base.with_extension("tray-settings.pending").try_exists()?,
-        "Tray settings have a pending update; existing files retained"
-    );
     let file = match File::open(base.with_extension("tray-settings")) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Options::default()),
@@ -63,14 +55,6 @@ pub fn save(base: &Path, options: Options) -> Result<()> {
     load(base).context("Previous tray settings retained")?;
     let bytes = serde_json::to_vec(&options)?;
     let pending = base.with_extension("tray-settings.pending");
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&pending)
-        .context("Cannot save tray settings; existing pending file retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, base.with_extension("tray-settings"))
-        .context("Cannot replace tray settings; previous and pending files retained")
+    crate::atomic_file::replace(&pending, &base.with_extension("tray-settings"), &bytes)
+        .context("Cannot replace tray settings; previous data retained")
 }

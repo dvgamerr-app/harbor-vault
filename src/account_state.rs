@@ -2,11 +2,7 @@
 use crate::server::SavedAccount;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    io::{Read, Write},
-    path::Path,
-};
+use std::{fs, io::Read, path::Path};
 
 const MAX_BYTES: usize = 8192;
 
@@ -72,21 +68,8 @@ pub fn save(base: &Path, active: Option<&ActiveAccount>) -> Result<()> {
     );
     let path = base.with_extension("preferences");
     let pending = path.with_extension("preferences.pending");
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&pending)
-        .context("Cannot remember account; previous pending startup settings were retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, &path)
-        .context("Cannot replace startup settings; previous and pending files were retained")?;
+    crate::atomic_file::replace(&pending, &path, &bytes)
+        .context("Cannot replace startup settings; previous data retained")?;
     Ok(())
 }
 

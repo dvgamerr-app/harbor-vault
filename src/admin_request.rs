@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
@@ -129,16 +129,8 @@ impl Store {
                 .context("Invalid admin approval directory")?,
         )?;
         let pending = self.path.with_extension("pending");
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&pending)
-            .context("Cannot save admin approval; previous pending record retained")?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(pending, &self.path)
-            .context("Cannot replace admin approval record; previous and pending files retained")
+        crate::atomic_file::replace(&pending, &self.path, &bytes)
+            .context("Cannot replace admin approval record; previous data retained")
     }
     pub(crate) fn clear(&self) -> Result<()> {
         match fs::remove_file(&self.path) {

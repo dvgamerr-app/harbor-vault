@@ -4,7 +4,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     path::PathBuf,
 };
 
@@ -47,13 +47,6 @@ impl Store {
         Ok(file)
     }
     fn read(&self) -> Result<Option<CopyMode>> {
-        ensure!(
-            !self
-                .base
-                .with_extension("appearance-settings.pending")
-                .try_exists()?,
-            "Appearance settings have a pending update; existing files retained"
-        );
         let file = match File::open(self.base.with_extension("appearance-settings")) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -87,14 +80,11 @@ impl Store {
             copy_buttons: mode,
         })?;
         let pending = self.base.with_extension("appearance-settings.pending");
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&pending)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(pending, self.base.with_extension("appearance-settings"))
-            .context("Cannot replace appearance settings; previous and pending files retained")
+        crate::atomic_file::replace(
+            &pending,
+            &self.base.with_extension("appearance-settings"),
+            &bytes,
+        )
+        .context("Cannot replace appearance settings; previous data retained")
     }
 }

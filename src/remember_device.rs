@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
@@ -168,19 +168,8 @@ impl Store {
                 .context("No remembered device directory")?,
         )?;
         let pending = self.path.with_extension("pending");
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&pending)
-            .context(
-                "Cannot save remembered device; previous pending encrypted file was retained",
-            )?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&pending, &self.path).context(
-            "Remembered device save failed; previous file and pending encrypted data were retained",
-        )?;
+        crate::atomic_file::replace(&pending, &self.path, &bytes)
+            .context("Remembered device save failed; previous data retained")?;
         self.dirty = false;
         Ok(())
     }

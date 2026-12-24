@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
@@ -274,21 +274,8 @@ fn write(base: &Path, account: &ActiveAccount, master: &[u8], entries: &[Entry])
     }
     builder.recursive(true).create(directory)?;
     let pending = path.with_extension("pending");
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&pending)
-        .context("Cannot save generator history; previous pending file retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, &path)
-        .context("Cannot replace generator history; previous and pending files retained")
+    crate::atomic_file::replace(&pending, &path, &bytes)
+        .context("Cannot replace generator history; previous data retained")
 }
 
 pub fn track(

@@ -5,7 +5,7 @@ use fs2::FileExt;
 use serde_json::{Value, json};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -155,7 +155,7 @@ impl Plan {
 
 /// Registers the source host name without taking over another desktop installation.
 /// # Errors
-/// Reports missing proxy, invalid/pending files, unavailable registry and partial-write failures.
+/// Reports missing proxy, invalid files, unavailable registry and partial-write failures.
 pub fn register_current() -> Result<Outcome> {
     let executable = std::env::current_exe()?;
     let proxy = executable
@@ -264,10 +264,6 @@ fn read_manifest(path: &Path) -> Result<Option<Value>> {
         .map(Some)
 }
 fn validate_manifest(path: &Path, desired: &Value) -> Result<()> {
-    ensure!(
-        !path.with_extension("pending").try_exists()?,
-        "Browser host manifest has a pending write; existing files were retained"
-    );
     if let Some(current) = read_manifest(path)? {
         let old_path = current["path"]
             .as_str()
@@ -295,14 +291,6 @@ fn write_manifest(path: &Path, desired: &Value) -> Result<()> {
     }
     let pending = path.with_extension("pending");
     let bytes = serde_json::to_vec_pretty(desired)?;
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&pending)
-        .context("Cannot stage browser host manifest; existing data was retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, path)
-        .context("Cannot replace browser host manifest; previous and pending data were retained")
+    crate::atomic_file::replace(&pending, path, &bytes)
+        .context("Cannot replace browser host manifest; existing data was retained")
 }

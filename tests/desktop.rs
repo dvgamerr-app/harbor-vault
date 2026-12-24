@@ -99,17 +99,17 @@ fn failed_save_keeps_previous_data_and_invalid_draft_does_not_write() -> anyhow:
     item.name.clear();
     assert!(app.save_item(item.clone()).is_err());
     item.name = "Changed".into();
-    std::fs::write(
-        fixture.path().with_extension("pending"),
-        b"interrupted-save-fixture",
-    )?;
-    assert!(app.save_item(item).is_err());
+    // A folder in the way makes the write fail.
+    let blocked = fixture.path().with_extension("pending");
+    std::fs::create_dir(&blocked)?;
+    assert!(app.save_item(item.clone()).is_err());
     assert_eq!(app.contents().items[0].name, "Account");
     assert_eq!(app.contents().items[0].id, id);
-    assert_eq!(
-        std::fs::read(fixture.path().with_extension("pending"))?,
-        b"interrupted-save-fixture"
-    );
+    std::fs::remove_dir(&blocked)?;
+    std::fs::write(&blocked, b"interrupted-save-fixture")?;
+    app.save_item(item)?;
+    assert_eq!(app.contents().items[0].name, "Changed");
+    assert!(!blocked.exists());
     Ok(())
 }
 #[test]

@@ -7,8 +7,8 @@ use anyhow::{Context, Result, ensure};
 use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    fs::{File, OpenOptions},
+    io::Read,
     path::Path,
 };
 const MAX_BYTES: usize = 16384;
@@ -31,10 +31,6 @@ fn locked(base: &Path) -> Result<File> {
     Ok(file)
 }
 fn read(base: &Path) -> Result<Vec<SavedAccount>> {
-    ensure!(
-        !base.with_extension("account-order.pending").try_exists()?,
-        "Account activity order has a pending update"
-    );
     let file = match File::open(base.with_extension("account-order")) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -94,14 +90,6 @@ pub(crate) fn remember(base: &Path, account: &SavedAccount, known: &[SavedAccoun
         "Account activity order exceeds its size limit"
     );
     let pending = base.with_extension("account-order.pending");
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&pending)
-        .context("Cannot stage account activity; existing data retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(pending, base.with_extension("account-order"))
-        .context("Cannot replace account activity; existing and pending files retained")
+    crate::atomic_file::replace(&pending, &base.with_extension("account-order"), &bytes)
+        .context("Cannot replace account activity; previous data retained")
 }

@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
@@ -143,16 +143,8 @@ impl Store {
                 .context("Invalid trusted-device directory")?,
         )?;
         let pending = self.path.with_extension("pending");
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&pending)
-            .context("Cannot save trusted-device proof; previous pending file retained")?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(pending, &self.path)
-            .context("Cannot replace trusted-device proof; previous and pending files retained")
+        crate::atomic_file::replace(&pending, &self.path, &bytes)
+            .context("Cannot replace trusted-device proof; previous data retained")
     }
     pub(crate) fn choice(&self) -> Choice {
         self.secret.choice.unwrap_or_default()
