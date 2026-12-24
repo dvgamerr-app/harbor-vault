@@ -149,7 +149,7 @@ fn failure_text(bytes: &[u8]) -> String {
 }
 
 /// The explanation of a refused request, or nothing when the reply has none.
-fn failure_reason(reply: &Value) -> String {
+pub(crate) fn failure_reason(reply: &Value) -> String {
     let message = crate::password_prelogin::property(reply, "Message");
     message
         .as_str()
