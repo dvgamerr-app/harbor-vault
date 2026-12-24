@@ -3,6 +3,8 @@ name = "harbor-vault"
 version = "0.1.0"
 edition = "2024"
 rust-version = "1.95"
+description = "Native Windows desktop client for Bitwarden and Vaultwarden accounts, with a separate local vault and an SSH agent"
+license = "GPL-3.0-only"
 default-run = "harbor-vault"
 autobins = false
 

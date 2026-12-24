@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Harbor Vault: a native Windows client for Bitwarden and Vaultwarden</title>
+<meta name="description" content="A native Windows desktop client for your Bitwarden or Vaultwarden account, written in Rust, with an SSH agent and a separate offline vault.">
+<meta name="color-scheme" content="light dark">
+<meta property="og:title" content="Harbor Vault">
+<meta property="og:description" content="A native Windows desktop client for your Bitwarden or Vaultwarden account, written in Rust.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://dvgamerr.app/harbor-vault/">
+<meta property="og:image" content="https://dvgamerr.app/harbor-vault/screenshots/vault.png">
+<link rel="canonical" href="https://dvgamerr.app/harbor-vault/">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<style>
+/* Colours follow a printed harbour chart: blue shallows, buff land, magenta notes. */
+:root{--water:#e3f0f8;--deep:#fbfdfe;--line:#a5c8de;--ink:#162455;--text:#3b4a66;--land:#f3e3b4;--land-ink:#4c3c0c;--note:#a3195b;--brand:#175ddc;--link:#175ddc;--on-brand:#fff;--rule:#c5d8e6}
+@media (prefers-color-scheme:dark){:root{--water:#0c1a38;--deep:#091329;--line:#21437a;--ink:#e6eefb;--text:#b0c0da;--land:#3a3216;--land-ink:#f0dfa8;--note:#f58ab8;--brand:#2f7bf6;--link:#8fb8ff;--on-brand:#061022;--rule:#23365c}}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+@media (prefers-reduced-motion:reduce){html{scroll-behavior:auto}}
+body{margin:0;background:var(--deep);color:var(--text);font:17px/1.65 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+.wrap{width:min(1120px,100% - 40px);margin-inline:auto}
+a{color:var(--link)}
+:focus-visible{outline:3px solid var(--note);outline-offset:3px;border-radius:4px}
+h1,h2,h3{color:var(--ink);line-height:1.15;margin:0;text-wrap:balance}
+h1,h2{font-family:"Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;font-weight:700;letter-spacing:-.01em}
+h1{font-size:clamp(2.5rem,6.4vw,4.5rem)}
+h2{font-size:clamp(1.75rem,3.6vw,2.5rem)}
+h3{font-size:1.08rem}
+p{margin:0}
+img{display:block;max-width:100%;height:auto}
+code,pre{font-family:"Cascadia Mono",Consolas,ui-monospace,monospace}
+nav{display:flex;flex-wrap:wrap;gap:8px 26px;align-items:center;padding:22px 0}
+nav a{color:var(--ink);text-decoration:none}
+nav a:hover{text-decoration:underline}
+.brand{display:flex;gap:10px;align-items:center;font-weight:650;margin-right:auto}
+
+.hero{position:relative;background:var(--water);overflow:hidden}
+.chart{position:absolute;inset:0 0 0 auto;width:42%;height:100%;pointer-events:none;overflow:visible}
+.chart g{fill:none;stroke:var(--line);stroke-width:1.5}
+.hero .wrap{position:relative}
+.lead{padding:clamp(36px,7vw,84px) 0 48px;max-width:780px}
+.lead p{font-size:1.24rem;max-width:35em;margin:22px 0 30px}
+.go{display:flex;flex-wrap:wrap;gap:12px}
+.btn{display:inline-block;padding:13px 22px;border-radius:8px;border:1.5px solid var(--brand);background:var(--brand);color:var(--on-brand);font-weight:650;text-decoration:none}
+.btn.plain{background:var(--deep);color:var(--ink);border-color:var(--line)}
+.btn:hover{filter:brightness(1.08)}
+.lead small{display:block;margin-top:16px;font-size:.94rem}
+.shot{border:1px solid var(--line);border-radius:12px;box-shadow:0 22px 50px -24px #16245599}
+.hero .shot{width:100%;border-bottom:0;border-radius:12px 12px 0 0;margin-bottom:-1px}
+
+section{padding:clamp(56px,8vw,96px) 0}
+.what{display:grid;grid-template-columns:1fr 2fr;gap:32px 64px}
+dl{margin:0;border-top:1px solid var(--rule)}
+dl div{display:grid;grid-template-columns:11.5em 1fr;gap:4px 24px;padding:17px 0;border-bottom:1px solid var(--rule)}
+dt{color:var(--ink);font-weight:650}
+dd{margin:0}
+
+.ssh{background:var(--water)}
+.ssh .wrap{display:grid;grid-template-columns:5fr 6fr;gap:40px 56px;align-items:center}
+.ssh p{margin:18px 0}
+pre{margin:0;padding:15px 18px;background:#0f1a3d;color:#e6eefb;border-radius:8px;overflow-x:auto;font-size:.92rem;line-height:1.7}
+
+.ssh .shot{aspect-ratio:4/3;object-fit:cover}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:28px;margin-top:34px}
+.two figure{margin:0}
+figcaption{margin-top:14px}
+figcaption b{color:var(--ink)}
+
+.start ol{list-style:none;padding:0;margin:34px 0 0;display:grid;gap:26px;counter-reset:n}
+.start li{counter-increment:n;display:grid;grid-template-columns:2.6em 1fr}
+.start li::before{content:counter(n);font:italic 700 1.7rem/1.1 "Palatino Linotype",Palatino,Georgia,serif;color:var(--note)}
+.start li>div{min-width:0}
+.src{margin-top:44px;padding-top:32px;border-top:1px solid var(--rule)}
+.src p{margin:8px 0 16px}
+.copy{position:relative}
+.copy pre{padding-right:96px}
+.copy button{position:absolute;top:10px;right:10px;font-family:inherit;font-size:.85rem;font-weight:600;line-height:1;padding:9px 12px;border-radius:6px;border:1px solid #4a62a8;background:#1d2c60;color:#fff;cursor:pointer}
+
+.land{background:var(--land);color:var(--land-ink)}
+.land h2,.land a,.land b{color:inherit}
+.land .wrap{display:grid;grid-template-columns:1fr 2fr;gap:24px 64px}
+.land ul{margin:0;padding-left:1.1em;display:grid;gap:12px}
+
+.star{text-align:center}
+.star p{max-width:34em;margin:16px auto 28px}
+.star .go{justify-content:center}
+footer{border-top:1px solid var(--rule);padding:32px 0 48px;font-size:.94rem}
+footer p+p{margin-top:8px}
+@media (max-width:820px){.what,.ssh .wrap,.two,.land .wrap{grid-template-columns:minmax(0,1fr)}dl div{grid-template-columns:1fr}.chart{display:none}.hero .shot{width:170%;max-width:none}.copy pre{padding-right:18px}.copy button{position:static;margin-top:10px}}
+</style>
+</head>
+<body>
+<header class="hero">
+  <svg class="chart" viewBox="640 0 560 800" preserveAspectRatio="xMaxYMin slice" aria-hidden="true">
+    <path d="M1200 0H905c18 58 66 66 82 118 18 58-28 96 8 150 40 60 128 40 205 78Z" fill="var(--land)"/>
+    <g>
+      <path d="M868 0c20 74 76 84 86 138 12 64-40 106 4 172 48 70 150 58 242 92"/>
+      <path d="M816 0c22 92 88 104 92 162 4 70-50 122 0 196 56 80 180 78 292 106"/>
+    </g>
+  </svg>
+  <div class="wrap">
+    <nav aria-label="Main">
+      <a class="brand" href="#top"><img src="icon.svg" width="30" height="30" alt="">Harbor Vault</a>
+      <a href="#ssh">SSH</a>
+      <a href="#install">Install</a>
+      <a href="#limits">Limits</a>
+      <a href="https://github.com/dvgamerr-app/harbor-vault">GitHub</a>
+    </nav>
+    <div class="lead" id="top">
+      <h1>Your vault, in a real Windows app</h1>
+      <p>Harbor Vault is a desktop client for your Bitwarden or Vaultwarden account, written in Rust. It keeps passwords, one-time codes and SSH keys together, without running a browser underneath.</p>
+      <div class="go">
+        <a class="btn" href="#install">Install on Windows</a>
+        <a class="btn plain" href="https://github.com/dvgamerr-app/harbor-vault">View the source</a>
+      </div>
+      <small>Free and open source under GPL-3.0. Early software: <a href="#limits">read the limits first</a>.</small>
+    </div>
+    <img class="shot" src="screenshots/vault.png" width="1536" height="864" alt="Harbor Vault showing a list of items and an open login with its password hidden and a verification code">
+  </div>
+</header>
+
+<main>
+<section>
+  <div class="wrap what">
+    <h2>What you can do with it</h2>
+    <dl>
+      <div><dt>Keep your server</dt><dd>Sign in to Bitwarden US or EU, or your own Vaultwarden over HTTPS.</dd></div>
+      <div><dt>Or use none</dt><dd>A local vault is one encrypted file on your computer. No account needed.</dd></div>
+      <div><dt>Store more than logins</dt><dd>Cards, identities, Markdown notes and SSH keys, with custom fields and folders.</dd></div>
+      <div><dt>Read codes offline</dt><dd>Verification codes sit beside the password they belong to.</dd></div>
+      <div><dt>Move in and out</dt><dd>Import and export Bitwarden JSON, CSV, password-protected JSON and ZIP with attachments.</dd></div>
+      <div><dt>Send a secret</dt><dd>Share text or a file by link from a server account.</dd></div>
+      <div><dt>Walk away</dt><dd>It locks after five minutes out of focus. Copied secrets are cleared after five minutes and stay out of clipboard history.</dd></div>
+    </dl>
+  </div>
+</section>
+
+<section class="ssh" id="ssh">
+  <div class="wrap">
+    <div>
+      <h2>SSH asks you first</h2>
+      <p>Turn on the SSH agent and <code>ssh</code> and <code>git</code> use the keys in your vault through the standard Windows OpenSSH pipe. Private keys are not written to disk unencrypted.</p>
+      <p>Each prompt shows the key and the server. Approving a known server covers that key and server until the vault locks; for an unknown server it covers one request. A prompt you ignore expires after 60 seconds.</p>
+      <pre><code>ssh-add -L</code></pre>
+    </div>
+    <img class="shot" src="screenshots/ssh-approval.png" width="1536" height="864" loading="lazy" alt="Approve SSH sign-in prompt with the server, key fingerprint, and Decline and Approve buttons">
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <h2>Making and adding logins</h2>
+    <div class="two">
+      <figure><img class="shot" src="screenshots/generator.png" width="1536" height="864" loading="lazy" alt="Generator page with a generated password and its options"><figcaption><b>Generator.</b> Passwords of 5 to 128 characters, passphrases of 3 to 20 words, and usernames. Past results stay in History.</figcaption></figure>
+      <figure><img class="shot" src="screenshots/add-login.png" width="1536" height="864" loading="lazy" alt="New login form with name, folder, username, password and authenticator key"><figcaption><b>Item form.</b> Generate a username or password inside the field, and paste an authenticator key to get codes.</figcaption></figure>
+    </div>
+  </div>
+</section>
+
+<section class="start" id="install" style="background:var(--water)">
+  <div class="wrap">
+    <h2>Install on Windows</h2>
+    <ol>
+      <li><div><h3>Download the installer</h3><p>Take <code>harbor-vault-&lt;version&gt;-setup.exe</code> from the <a href="https://github.com/dvgamerr-app/harbor-vault/releases/latest">latest release</a>.</p></div></li>
+      <li><div><h3>Run it</h3><p>No administrator rights needed. It is not code-signed, so SmartScreen may warn you: choose More info, then Run anyway.</p></div></li>
+      <li><div><h3>Choose Local vault or Server account</h3><p>A local vault needs a master password of at least 12 characters. It cannot be recovered, so back up your vault file.</p></div></li>
+    </ol>
+    <div class="src">
+      <h3>Or build it from source</h3>
+      <p>You need Rust 1.95 or newer and the MSVC build tools.</p>
+      <div class="copy"><pre><code id="cmd">git clone https://github.com/dvgamerr-app/harbor-vault.git
+cd harbor-vault
+cargo run --bin harbor-vault</code></pre><button type="button" id="copy">Copy</button></div>
+      <p style="margin-top:16px">Updates, backups and common problems are in the <a href="https://github.com/dvgamerr-app/harbor-vault/blob/main/docs/install.md">install guide</a>.</p>
+    </div>
+  </div>
+</section>
+
+<section class="land" id="limits">
+  <div class="wrap">
+    <h2>Before you rely on it</h2>
+    <ul>
+      <li><b>No independent security audit yet.</b> Keep a backup and an official client at hand.</li>
+      <li>Sign-in, sync and organizations were tested with a local Vaultwarden 1.38.0. Bitwarden's own cloud, single sign-on and Windows Hello are written but not yet tested for real.</li>
+      <li>Duo, website passkeys and SSH agent forwarding are not supported.</li>
+      <li>Windows only for now. The code has not been run on macOS or Linux.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="star">
+  <div class="wrap">
+    <h2>Help it along</h2>
+    <p>A star helps other people find the project. If something breaks, an issue with the steps to repeat it helps even more.</p>
+    <div class="go">
+      <a class="btn" href="https://github.com/dvgamerr-app/harbor-vault">Star on GitHub</a>
+      <a class="btn plain" href="https://github.com/dvgamerr-app/harbor-vault/issues">Report an issue</a>
+      <a class="btn plain" href="https://github.com/sponsors/dvgamerr">Sponsor</a>
+    </div>
+  </div>
+</section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p><a href="https://github.com/dvgamerr-app/harbor-vault">Source</a> · <a href="https://github.com/dvgamerr-app/harbor-vault/blob/main/LICENSE">GPL-3.0</a> · <a href="https://github.com/dvgamerr-app/harbor-vault/blob/main/README.th.md" lang="th">ภาษาไทย</a></p>
+    <p>An independent project. Not affiliated with or endorsed by Bitwarden, Inc. or the Vaultwarden project. Screenshots use made-up data.</p>
+  </div>
+</footer>
+<script>
+document.getElementById('copy').addEventListener('click', async e => {
+  try { await navigator.clipboard.writeText(document.getElementById('cmd').textContent); e.target.textContent = 'Copied'; }
+  catch { e.target.textContent = 'Press Ctrl+C'; getSelection().selectAllChildren(document.getElementById('cmd')); }
+  setTimeout(() => e.target.textContent = 'Copy', 2000);
+});
+</script>
+</body>
+</html>
