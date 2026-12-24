@@ -10,6 +10,10 @@ use zeroize::Zeroizing;
 const FLAG: &str = "pm-27060-password-prelogin-from-sdk";
 const MAX_REPLY: u64 = 1024 * 1024;
 const MAX_SALT: usize = 1024;
+const HOSTED: [&str; 2] = [
+    "https://identity.bitwarden.com",
+    "https://identity.bitwarden.eu",
+];
 
 /// Uses the source BaseResponse precedence, including a present null overriding other spellings.
 pub(crate) fn property<'a>(value: &'a Value, name: &str) -> &'a Value {
@@ -145,6 +149,8 @@ pub(crate) fn fetch(
     control.check()?;
     let response = client
         .post(format!("{}/accounts/prelogin/password", endpoints.identity))
+        // The US cloud gives an unofficial "desktop" the same made-up settings for every account.
+        .header("Bitwarden-Client-Name", "cli")
         .json(&json!({"email":email}))
         .send()
         .context("Cannot reach password prelogin")?;
@@ -166,7 +172,12 @@ pub(crate) fn fetch(
     }
     let response = json_response(response)?;
     let settings = if property(&response, "KdfSettings").is_null() {
-        // The US cloud answers this endpoint in the legacy shape, which has no salt either.
+        // Older self-hosted servers answer in this shape. The cloud uses it only for made-up
+        // settings, for example after too many requests, and they make the right password fail.
+        ensure!(
+            !HOSTED.contains(&endpoints.identity.as_str()),
+            "Bitwarden did not return the encryption settings of this account. Wait a few minutes, then sign in again"
+        );
         let settings = legacy_settings(&response);
         ensure_safe(&settings)?;
         settings
