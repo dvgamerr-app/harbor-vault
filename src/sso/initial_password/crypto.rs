@@ -89,6 +89,7 @@ pub(super) fn make(request: Request<'_>) -> Result<Keys> {
                 .and_then(NonZeroU32::new)
                 .context("Invalid existing account KDF")
         };
+        crate::server::validate_kdf(settings)?;
         let kdf = match settings["kdf"].as_u64() {
             Some(0) => Kdf::PBKDF2 {
                 iterations: number("kdfIterations")?,

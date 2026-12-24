@@ -156,7 +156,9 @@ impl Callback {
                 ) {
                     eprintln!("Cannot display the SSO callback rejection: {reply_error:#}");
                 }
-                Err(error)
+                // Any local program can reach this port, so a bad request must not end sign-in.
+                eprintln!("Ignored an invalid SSO callback: {error:#}");
+                Ok(None)
             }
         }
     }

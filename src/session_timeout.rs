@@ -9,13 +9,7 @@ use anyhow::{Context, Result, ensure};
 use bitwarden_api_api::models::PolicyType;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{
-    collections::BTreeMap,
-    fs,
-    io::{Read, Write},
-    path::Path,
-    time::Duration,
-};
+use std::{collections::BTreeMap, fs, io::Read, path::Path, time::Duration};
 
 const MAX_BYTES: usize = 65536;
 /// Numeric choices; the Windows desktop source offers no "Immediately".
@@ -217,28 +211,43 @@ impl Policy {
         sync: &Value,
         organizations: &BTreeMap<String, Organization>,
     ) -> Option<Self> {
-        for row in crate::restrictions::policies(sync)? {
+        let enforced = |org: &Organization| {
+            org.enabled
+                && org.use_policies == Some(true)
+                && matches!(org.status, Some(Status::Accepted | Status::Confirmed))
+                && !org.is_owner()
+        };
+        let strictest = || {
+            let (id, _) = organizations.iter().find(|(_, org)| enforced(org))?;
+            Some(Self {
+                organization: id.clone(),
+                rule: Rule::Immediately,
+                action: None,
+            })
+        };
+        let Some(rows) = crate::restrictions::policies(sync) else {
+            return strictest();
+        };
+        for row in rows {
             if property(row, "Enabled").as_bool() != Some(true)
                 || property(row, "Type").as_i64() != Some(PolicyType::MaximumVaultTimeout.as_i64())
             {
                 continue;
             }
-            let owner = property(row, "OrganizationId")
-                .as_str()?
-                .parse::<bitwarden_core::OrganizationId>()
-                .ok()?
-                .to_string();
-            if !organizations.get(&owner).is_some_and(|org| {
-                org.enabled
-                    && org.use_policies == Some(true)
-                    && matches!(org.status, Some(Status::Accepted | Status::Confirmed))
-                    && !org.is_owner()
-            }) {
+            let Some(owner) = property(row, "OrganizationId")
+                .as_str()
+                .and_then(|id| id.parse::<bitwarden_core::OrganizationId>().ok())
+                .map(|id| id.to_string())
+            else {
+                return strictest();
+            };
+            if !organizations.get(&owner).is_some_and(enforced) {
                 continue;
             }
             let data = property(row, "Data");
+            // The policy is on without a limit, so another organization's may still apply.
             if data.is_null() {
-                return None;
+                continue;
             }
             let custom = || {
                 property(data, "Minutes")
@@ -498,21 +507,8 @@ pub fn save_preference(base: &Path, account: &ActiveAccount, choice: Preference)
     );
     let path = base.with_extension("session-settings");
     let pending = base.with_extension("session-settings.pending");
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&pending)
-        .context("Cannot save session settings; previous pending file retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, &path)
-        .context("Cannot replace session settings; previous and pending files retained")?;
+    crate::atomic_file::replace(&pending, &path, &bytes)
+        .context("Cannot replace session settings; previous data retained")?;
     Ok(())
 }
 /// The saved timeout, before policy.

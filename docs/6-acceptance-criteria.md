@@ -1354,7 +1354,7 @@ Feature: SSO และอุปกรณ์ที่เชื่อถือ
     And listener ปิดก่อนแลก token และไม่รับ code ซ้ำ
   Scenario: browser ทดลอง connection แล้วปิด
     Given listener จอง localhost address ครบทั้ง IPv4/IPv6 บนพอร์ตเดียวกัน
-    When connection ว่างหรือ request ที่ยังไม่ครบถูกปิดก่อน callback จริง
+    When connection ว่าง request ที่ยังไม่ครบ หรือ request ที่ method/host/state ไม่ถูกต้องเข้ามาก่อน callback จริง
     Then ยังรอ callback เดิม โดยไม่ทิ้ง attempt หรือสร้าง token/cache
     And ถ้า address ใดของพอร์ตถูกใช้อยู่ ให้ลองพอร์ตถัดไป
   Scenario: ยืนยันตัวตนแล้วแต่ยังไม่ได้ปลดล็อก
@@ -1493,9 +1493,9 @@ Feature: SSO และอุปกรณ์ที่เชื่อถือ
     When master proof Sync และ cache commit สำเร็จ
     Then เปิด key และรายการเดิม ลบ checkpoint และใช้ offline cache เดิมได้
   Scenario: เขียน checkpoint ไม่สำเร็จ
-    Given มี pending file หรือ storage ใช้งานไม่ได้
+    Given storage ใช้งานไม่ได้
     When validated grant พยายาม checkpoint
-    Then แจ้งการบันทึกล้มเหลวและเก็บ previous/pending bytes
+    Then แจ้งการบันทึกล้มเหลวและเก็บไฟล์เดิม โดย pending file ที่ค้างอยู่ไม่ขวางการบันทึกครั้งต่อไป
     And grant ใน memory ยังต้องตรวจ master proof ไม่แสดงว่าเปิด vault แล้ว
   Scenario Outline: คืนบัญชี SSO หลัง access token ใกล้หมดหรือหมดอายุ
     Given DPAPI record ตรวจ binding แล้วและมี refresh token
@@ -1526,8 +1526,8 @@ Feature: SSO และอุปกรณ์ที่เชื่อถือ
     Given refresh worker อาจรับ token หรือเขียน rotated checkpoint แล้ว
     When Cancel หรือ Lock ก่อนเปิด vault
     Then ลบ scoped checkpoint และไม่คืน route จาก late result
-    When pending file ขวางการบันทึก rotated token
-    Then เก็บ previous/pending bytes และแจ้งว่าไม่สามารถจำ session ใหม่
+    When บันทึก rotated token ไม่สำเร็จ
+    Then เก็บไฟล์เดิมและแจ้งว่าไม่สามารถจำ session ใหม่
     And ไม่อ้างว่า rotation ถูกย้อนกลับหรือรายการเปิดสำเร็จ
   Scenario: access token หมดอายุขณะค้างหน้าปลดล็อก
     Given authenticated locked account ยังมี refresh token แต่ bearer หมดอายุ
@@ -1542,7 +1542,7 @@ Feature: SSO และอุปกรณ์ที่เชื่อถือ
     And ถ้า profile ยังผิด ต้องไม่เรียก Sync หรือสร้าง cache
     And ล้าง pending check เฉพาะเมื่อ identity/key/reset guards ผ่านทั้งหมด
   Scenario: เขียน rotated checkpoint ไม่สำเร็จแต่ยังคง token ใน memory
-    Given storage มี pending file ที่ต้องเก็บไว้
+    Given storage เขียนไม่ได้
     When refresh ได้ token ใหม่แต่ save ล้มเหลว
     Then รายงานข้อผิดพลาดและคง token ใหม่ใน memory กับ pending profile check
     And retry ใน process เดิมตรวจ profile และ master proof ด้วย token ใหม่ได้
@@ -2244,9 +2244,9 @@ Feature: จำ Username options โดยไม่ปะปน output และ
     Then ใช้ account email/domain ตาม source โดยไม่ rewrite และไม่ทับค่าที่ตั้งเอง
     And บัญชีหรือ region อื่นไม่รับตัวเลือกนั้น
   Scenario: รักษาไฟล์เมื่อบันทึกไม่ได้
-    Given settings เสียหรือมี pending file ค้าง
+    Given settings เสียหรือเขียนไม่ได้
     When เปลี่ยนตัวเลือกแล้ว save ล้มเหลว
-    Then เก็บไฟล์เดิมและ pending ไว้พร้อมแจ้งข้อผิดพลาด
+    Then เก็บไฟล์เดิมไว้พร้อมแจ้งข้อผิดพลาด
   Scenario: แยก draft context จาก navigation และ storage
     Given หน้า Generator เลือก Password/Passphrase แล้วเปิด Username จาก Login draft ที่มี URL
     When เปลี่ยน algorithm แล้วปิด draft generator
@@ -2273,7 +2273,7 @@ Feature: เก็บและเปิดดูค่าเก่าตาม�
     When เปลี่ยน favorite หรือ Save โดย password และ Hidden fields ไม่เปลี่ยน
     Then ไม่เพิ่มประวัติซ้ำ
   Scenario: บันทึกล้มเหลว
-    Given local vault มีประวัติและมี pending file ค้าง
+    Given local vault มีประวัติและเขียนไฟล์ไม่ได้
     When เปลี่ยน password แล้ว Save ล้มเหลว
     Then ประวัติใน session และไฟล์คลังเดิมไม่เปลี่ยน
   Scenario: เปิดดูและ Copy ตามสิทธิ์
@@ -3643,7 +3643,7 @@ Feature: Minimize when copying to clipboard
     Then clipboard ได้ค่าโดยหน้าต่างไม่ minimize
     And rejected/disabled Copy หรือ clearing clipboard ไม่ทำให้ minimize
   Scenario: Failure และการตรวจรับ
-    Given settings เสียหรือมี pending file เดิม
+    Given settings เสียหรือเขียนไม่ได้
     When เปลี่ยน checkbox
     Then แจ้ง error ภายใน Settings และคง checkbox/effective option/ไฟล์เดิม
     And unknown boolean value ต้องถูกปฏิเสธโดยไม่ overwrite
@@ -3779,9 +3779,9 @@ Feature: Restore Windows position and size after close
   Scenario: Visibility, persistence failure and close guard
     Given ตำแหน่งเดิมอยู่นอกทุกจอหรือ titlebar เข้าถึงไม่ได้
     Then fit ขนาดและย้ายกลับจอหลัก
-    Given shared หรือ legacy geometry เสีย/เกินขนาด/overflow หรือ pending file มีอยู่
+    Given shared หรือ legacy geometry เสีย/เกินขนาด/overflow
     Then ยังเปิดหน้าต่างและใช้งาน vault ได้ตาม auth เดิม โดยแสดง placement notice แยกจาก auth error
-    And ไม่ overwrite ไฟล์เดิม รวม pending แม้ geometry ที่จะ save เหมือนเดิม
+    And ไม่ overwrite ไฟล์เดิม แม้ geometry ที่จะ save เหมือนเดิม
     And Lock/Unlock ไม่ล้าง placement notice และ capture preference อ่านจาก sidecar ของตนเองได้
     Given LOCALAPPDATA หาย/relative หรือสร้าง directory ไม่ได้
     Then เปิดหน้าต่างพร้อม unavailable notice และไม่อ้างว่า restore/save ตำแหน่งสำเร็จ
@@ -3852,7 +3852,7 @@ Feature: Encrypted generated credential history
   Scenario: Account encryption and write failure
     Given history ใช้ authenticated encryption แยก purpose/account และ padding 2048 bytes
     Then public settings ไม่มี generated credential หรือ history
-    When key ผิด ไฟล์เสีย หรือ pending file ขวางการเขียน
+    When key ผิด ไฟล์เสีย หรือเขียนไฟล์ไม่ได้
     Then แจ้ง error โดยคงไฟล์เดิมและไม่เผย plaintext ใน error/Debug
     And generated output ที่ถูกต้องยังใช้งานได้แม้บันทึก history ไม่สำเร็จ
   Scenario: Read and copy current history
@@ -3864,7 +3864,9 @@ Feature: Encrypted generated credential history
     Given เปิด history ซ้อนบน draft generator และ history ไม่ว่าง
     When กด Clear history แล้ว Escape
     Then ยกเลิก confirmation และคง history พร้อมคืน focus ให้ history
-    When ยืนยัน Clear history ด้วย Enter
+    When กด Enter ขณะ focus อยู่ที่ Cancel
+    Then ยกเลิกโดยไม่ล้าง history
+    When กด Tab ไปที่ปุ่ม Clear history แล้วกด Enter
     Then เก็บ encrypted empty history และปิดเฉพาะ confirmation
     And Clear ของ empty history ใช้งานไม่ได้
     When กด Escape ที่ history
