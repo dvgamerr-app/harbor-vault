@@ -734,7 +734,7 @@ Feature: GPUI เป็นทางเปิดหลัก
     Given build ด้วย Cargo default features
     When เปิด <entry>
     Then แสดง GPUI vault application บน monitor และ bounds ที่จำไว้ หรือ OS default เมื่อยังไม่มีค่า
-    And ใช้ harbor.vault, harbor.accounts และ harbor.lock เดิมข้าง executable
+    And ใช้ harbor.vault, harbor.accounts และ harbor.lock เดิมข้าง executable หรือใน ~/Library/Application Support/Harbor Vault ของ user บน macOS
     And ไม่เปิด egui reference หรือเริ่ม SSH listener โดยอัตโนมัติ
 
     Examples:
@@ -2393,9 +2393,9 @@ Feature: อนุมัติกุญแจต่อ server จนกว่า
     When OpenSSH ขอเซ็น payload
     Then focus หน้าต่างและแสดงชื่อ key, fingerprint, payload digest และ host binding
     And แสดงว่าระบุ requesting process ไม่ได้
-    And หน้าต่างอยู่บนสุดและ focus อยู่ที่ปุ่ม Approve แต่ไม่รับการกดภายใน 500 ms แรก
+    And หน้าต่างเดิมย่อไปมุมขวาล่างของจอ อยู่บนสุดและ focus อยู่ที่ปุ่ม Approve แต่ไม่รับการกดภายใน 500 ms แรก
     When กด Approve หรือ Enter ก่อนครบ 60 วินาที
-    Then เซ็นหลังตรวจ vault generation ซ้ำ และหน้าต่างเลิกอยู่บนสุด
+    Then เซ็นหลังตรวจ vault generation ซ้ำ และหน้าต่างกลับไปขนาด ตำแหน่ง และสถานะเดิม
     And key เดิมกับ host key เดิมไม่ถามอีกจนกว่าจะ Lock สลับบัญชี หรือปิด agent
     And server อื่น หรือคำขอที่ไม่มี host binding ต้องถามใหม่
 ```
@@ -2410,7 +2410,7 @@ Feature: ยกเลิก SSH ใน native · MVP: GPUI · Latest: New
 @FR-ssh-request-authorize @AC-ssh-native-cancel
 Feature: คำขอที่ไม่อนุมัติไม่มีลายเซ็น
   Scenario Outline: ยกเลิกคำขอค้าง
-    Given หน้าอนุมัติ SSH เต็มหน้าต่างกำลังรอคำตอบ
+    Given หน้าอนุมัติ SSH กำลังรอคำตอบ
     When <event>
     Then OpenSSH ได้ผลล้มเหลวโดยไม่สร้างลายเซ็น
     And กลับไปหน้าเดิมโดยไม่เก็บ grant

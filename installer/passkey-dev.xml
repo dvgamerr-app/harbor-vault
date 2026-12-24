@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Development package that registers Harbor Vault as a Windows passkey provider. -->
+<Package xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+    xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+    xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+    xmlns:com="http://schemas.microsoft.com/appx/manifest/com/windows10"
+    xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
+    xmlns:desktop6="http://schemas.microsoft.com/appx/manifest/desktop/windows10/6"
+    xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+    IgnorableNamespaces="uap uap3 com desktop desktop6 rescap">
+  <Identity Name="HarborVault.Dev" Publisher="CN=Harbor Vault Dev" ProcessorArchitecture="x64" Version="0.1.0.0" />
+  <Properties>
+    <DisplayName>Harbor Vault (dev)</DisplayName>
+    <PublisherDisplayName>Harbor Vault Dev</PublisherDisplayName>
+    <Logo>logo.png</Logo>
+    <!-- Without these, Windows gives the packaged app its own diverging copy of the vault files. -->
+    <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization>
+    <desktop6:RegistryWriteVirtualization>disabled</desktop6:RegistryWriteVirtualization>
+  </Properties>
+  <Resources>
+    <Resource Language="en-us" />
+  </Resources>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.26100.0" MaxVersionTested="10.0.26300.0" />
+  </Dependencies>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust" />
+    <rescap:Capability Name="unvirtualizedResources" />
+  </Capabilities>
+  <Applications>
+    <Application Id="HarborVault" Executable="harbor-vault.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements DisplayName="Harbor Vault (dev)" Description="Harbor Vault development package"
+          BackgroundColor="transparent" Square150x150Logo="logo.png" Square44x44Logo="logo.png" />
+      <Extensions>
+        <com:Extension Category="windows.comServer">
+          <com:ComServer>
+            <com:ExeServer Executable="harbor-vault-passkey.exe" Arguments="serve" DisplayName="Harbor Vault passkeys">
+              <!-- CLSID in src/passkey_provider/signed.rs -->
+              <com:Class Id="db98b120-a4d9-4283-bfb9-5c32327d6234" DisplayName="Harbor Vault passkeys" />
+            </com:ExeServer>
+          </com:ComServer>
+        </com:Extension>
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="harbor-vault-passkey.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="harbor-vault-passkey.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
+    </Application>
+  </Applications>
+</Package>

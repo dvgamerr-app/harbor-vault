@@ -537,6 +537,38 @@ pub(crate) fn login_subtitle(item: &Item) -> Result<String> {
         .map_or_else(|| Ok(String::new()), |row| text(row, "userName"))
 }
 
+/// The first passkey of an imported login.
+pub(crate) fn passkey(item: &Item) -> Result<Option<crate::passkey::Passkey>> {
+    if item.transfer_metadata.is_none() {
+        return Ok(None);
+    }
+    let original = metadata(item)?;
+    let Some(row) = original.0["login"]["fido2Credentials"].get(0) else {
+        return Ok(None);
+    };
+    crate::passkey::Passkey::from_login(item, |name| text(row, name)).map(Some)
+}
+
+/// Signs in with the first passkey of an imported login and stores its next counter.
+pub(crate) fn sign_passkey(
+    item: &mut Item,
+    question: &crate::passkey::Question,
+) -> Result<(Vec<u8>, u32)> {
+    let stored = passkey(item)?.context("The passkey no longer exists")?;
+    let mut original = metadata(item)?;
+    let row = &mut original.0["login"]["fido2Credentials"][0];
+    // Imported passkeys came from a synced account, so websites know them as backed up.
+    let (answer, counter) =
+        crate::passkey::sign_login(question, &stored, |name| text(row, name), true)?;
+    if counter != 0 {
+        row["counter"] = counter.to_string().into();
+        let serialized = serde_json::to_string(&original.0)?;
+        item.transfer_metadata.zeroize();
+        item.transfer_metadata = Some(serialized);
+    }
+    Ok((answer, counter))
+}
+
 /// Converts personal CSV to the same validated item metadata as JSON imports.
 pub fn parse_csv(bytes: &[u8]) -> Result<Contents> {
     let document = csv_document(bytes)?;

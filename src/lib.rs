@@ -41,6 +41,8 @@ pub mod notifications;
 pub mod organizations;
 mod ownership_events;
 pub mod passkey;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+pub mod passkey_provider;
 pub mod password_change;
 pub mod password_display;
 pub mod password_history;
@@ -91,5 +93,8 @@ pub mod vault_appearance;
 pub mod vault_transfer;
 mod webauthn_login;
 #[cfg(target_os = "windows")]
+pub mod window_placement;
+#[cfg(target_os = "macos")]
+#[path = "window_placement_macos.rs"]
 pub mod window_placement;
 pub mod window_state;

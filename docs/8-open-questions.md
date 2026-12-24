@@ -42,7 +42,7 @@ Feature: การรับรองต้นแบบ · MVP: parity · Latest:
 |---|---|
 | สถานะ | Open |
 | ขาด | package/เครื่องทดสอบ OS passkey และหลักฐาน remote SSH/Unix transport |
-| ผลต่อการรับงาน | Windows OpenSSH local sign/verify ผ่านแล้ว; OS passkey ยังไม่มี adapter ใน native |
+| ผลต่อการรับงาน | Windows OpenSSH local sign/verify ผ่านแล้ว; OS passkey มี adapter บน Windows ผ่านแพ็กเกจทดสอบ แต่ยังไม่มีแพ็กเกจที่ลงนาม |
 | Block | FR-ssh-request-authorize, FR-passkey-ceremony-complete |
 | ตอบขั้นต่ำ | platform และวิธีทดสอบ native provider บนเครื่องที่ให้สิทธิ์แล้ว |
 | Owner | ผู้ดูแลเครื่อง |

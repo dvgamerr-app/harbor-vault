@@ -208,17 +208,23 @@ impl Drop for Tray {
 
 /// Shows the window of an instance that already has a tray icon; true when one was asked to.
 pub fn reveal_running() -> bool {
+    // SAFETY: a stale handle only makes the call fail.
+    allow_foreground().is_some_and(|hwnd| unsafe { PostMessageW(hwnd, REVEAL, 0, 0) } != 0)
+}
+
+/// Lets the running instance bring its own windows to the front. Returns its icon window.
+pub fn allow_foreground() -> Option<HWND> {
     // SAFETY: the class name is terminated, and a stale handle only makes these calls fail.
     unsafe {
         let hwnd = FindWindowW(wide(CLASS).as_ptr(), ptr::null());
         if hwnd.is_null() {
-            return false;
+            return None;
         }
         let mut process = 0;
         GetWindowThreadProcessId(hwnd, &mut process);
         // Only the instance the user just started may hand over the foreground.
         AllowSetForegroundWindow(process);
-        PostMessageW(hwnd, REVEAL, 0, 0) != 0
+        Some(hwnd)
     }
 }
 

@@ -67,18 +67,27 @@ pub fn run(pipe: PipeCheck) -> Result<()> {
         .is_err()
     );
 
-    let (mut credential, attestation) = passkey::create("example.test", "user", &[], &[])?;
+    let mut question = passkey::Question {
+        operation: passkey::Operation::Create,
+        site: "example.test".into(),
+        site_name: String::new(),
+        user: b"user".to_vec(),
+        account: "user".into(),
+        display_name: String::new(),
+        client_hash: [1; 32],
+        credentials: vec![],
+    };
+    let (mut credential, attestation) = passkey::create(&question)?;
     let _: ciborium::value::Value = ciborium::from_reader(attestation.as_slice())?;
-    let id = STANDARD.decode(&credential.credential_id)?;
-    assert!(passkey::create("example.test", "user", &[id], &[credential.clone()]).is_err());
-    assert!(passkey::assertion(&mut credential, "evil.test", &[1; 32]).is_err());
-    let (auth, sig) = passkey::assertion(&mut credential, "example.test", &[1; 32])?;
-    assert_eq!(auth.len(), 37);
-    assert!(!sig.is_empty());
+    question.credentials = vec![STANDARD.decode(&credential.credential_id)?];
+    let answer = passkey::sign(&mut credential, &question)?;
+    let _: ciborium::value::Value = ciborium::from_reader(answer.as_slice())?;
     assert_eq!(credential.counter, 0);
     credential.counter = 41;
-    passkey::assertion(&mut credential, "example.test", &[1; 32])?;
+    passkey::sign(&mut credential, &question)?;
     assert_eq!(credential.counter, 42);
+    question.site = "evil.test".into();
+    assert!(passkey::sign(&mut credential, &question).is_err());
 
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()

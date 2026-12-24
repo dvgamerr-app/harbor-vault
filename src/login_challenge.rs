@@ -110,10 +110,10 @@ impl LoginGrant {
 }
 
 #[derive(Debug)]
-struct LoginRejected(&'static str);
+struct LoginRejected(String);
 impl fmt::Display for LoginRejected {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.0)
+        formatter.write_str(&self.0)
     }
 }
 impl std::error::Error for LoginRejected {}
@@ -152,17 +152,26 @@ pub(crate) fn classify(status: StatusCode, value: &Value) -> Result<Reply> {
             "This account requires single sign-on."
         );
     }
-    Err(LoginRejected(
-        if value["error_description"]
-            .as_str()
-            .is_some_and(|text| text.contains("Invalid New Device OTP"))
-        {
-            "Invalid verification code"
-        } else {
-            "Server rejected sign-in. Check your credentials or verification code"
-        },
-    )
-    .into())
+    Err(LoginRejected(rejection(status, value)).into())
+}
+
+/// Tells what the server said, since a wrong password is only one of the possible reasons.
+fn rejection(status: StatusCode, value: &Value) -> String {
+    let description = value["error_description"].as_str().unwrap_or_default();
+    if description.contains("Invalid New Device OTP") {
+        return "Invalid verification code".into();
+    }
+    let reason = server::failure_reason(crate::password_prelogin::property(value, "ErrorModel"));
+    if reason.is_empty() {
+        return format!("Server rejected sign-in ({status})");
+    }
+    if description == "invalid_username_or_password" {
+        // Bitwarden US and EU keep separate accounts and give this answer for an unknown one.
+        return format!(
+            "Server rejected sign-in: {reason} Also check that you chose the right server."
+        );
+    }
+    format!("Server rejected sign-in: {reason}")
 }
 
 /// The method to show first, in Desktop's order, and every supported method the server offers.
@@ -203,7 +212,7 @@ pub(crate) fn two_step(providers: &Value) -> Result<(LoginStep, Vec<LoginStep>)>
 pub(crate) fn security_key_token(options: &Value, identity: &str) -> Result<Zeroizing<String>> {
     let request = crate::webauthn_login::Request::new(options, identity)?;
     let assertion = crate::webauthn_login::assert(&request).context(LoginRejected(
-        "Security key verification failed or was cancelled",
+        "Security key verification failed or was cancelled".into(),
     ))?;
     Ok(Zeroizing::new(request.token(&assertion)))
 }
@@ -474,7 +483,7 @@ impl PendingLogin {
     ) -> Result<Option<LoginGrant>> {
         self.ensure_alive()?;
         if code.is_empty() && self.step != LoginStep::WebAuthn {
-            return Err(LoginRejected("Enter a verification code").into());
+            return Err(LoginRejected("Enter a verification code".into()).into());
         }
         self.remember_choice = if self.step == LoginStep::NewDevice {
             RememberChoice::No
