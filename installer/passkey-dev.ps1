@@ -38,6 +38,35 @@ $start = [BitConverter]::ToUInt32($icon, $entry + 12)
 $end = $start + [BitConverter]::ToUInt32($icon, $entry + 8) - 1
 [IO.File]::WriteAllBytes("$folder\logo.png", $icon[$start..$end])
 
+# Windows draws the icon on a plate in the accent color unless the package has unplated images.
+$images = "$root\target\passkey-dev-images"
+$null = New-Item -ItemType Directory -Force $images
+Copy-Item "$folder\logo.png" $images
+Add-Type -AssemblyName System.Drawing
+$logo = [Drawing.Image]::FromFile("$images\logo.png")
+foreach ($size in 16, 20, 24, 32, 40, 48, 64, 256) {
+    $image = New-Object Drawing.Bitmap $size, $size
+    $canvas = [Drawing.Graphics]::FromImage($image)
+    $canvas.InterpolationMode = 'HighQualityBicubic'
+    $canvas.PixelOffsetMode = 'HighQuality'
+    $canvas.DrawImage($logo, 0, 0, $size, $size)
+    foreach ($form in 'unplated', 'lightunplated') {
+        $image.Save("$images\logo.targetsize-${size}_altform-$form.png")
+    }
+    $canvas.Dispose()
+    $image.Dispose()
+}
+$logo.Dispose()
+Copy-Item "$images\*.png" $folder
+$makepri = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\makepri.exe" | Select-Object -Last 1
+if (-not $makepri) { throw 'makepri.exe is missing; install the Windows SDK' }
+$config = "$root\target\passkey-dev-pri.xml"
+$output = & $makepri createconfig /cf $config /dq en-US /o
+if (-not $LASTEXITCODE) {
+    $output = & $makepri new /pr $images /cf $config /mn "$folder\AppxManifest.xml" /of "$folder\resources.pri" /o
+}
+if ($LASTEXITCODE) { throw "makepri failed: $output" }
+
 Add-AppxPackage -Register "$folder\AppxManifest.xml" -ForceUpdateFromAnyVersion
 Invoke-Provider register
 Get-Content $log -Tail 1
