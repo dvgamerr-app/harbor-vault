@@ -1,4 +1,5 @@
 use super::*;
+use harbor_vault::row_actions::Action;
 
 fn detail_row(label: impl Into<SharedString>, value: impl IntoElement) -> gpui::Div {
     div()
@@ -61,24 +62,6 @@ impl VaultUi {
             .items_center()
             .gap(px(design::SPACE_1))
             .child(
-                primary_action("edit", "Edit")
-                    .disabled(busy || !can_edit)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if !this.current_detail_target(&edit_id, &edit_account, generation) {
-                            return;
-                        }
-                        if let Some(item) = this
-                            .data
-                            .items
-                            .iter()
-                            .find(|item| item.id == edit_id)
-                            .cloned()
-                        {
-                            this.begin_edit(item, window, cx);
-                        }
-                    })),
-            )
-            .child(
                 toolbar_icon(
                     "favorite",
                     "icons/row-menu-star.svg",
@@ -109,7 +92,36 @@ impl VaultUi {
                     );
                 })),
             )
-            .child(self.row_more_button(item, cx))
+            .children(self.item_action_buttons(
+                item,
+                &[
+                    Action::Archive,
+                    Action::Unarchive,
+                    Action::AssignCollections,
+                    Action::Clone,
+                ],
+                cx,
+            ))
+            .child(
+                action("edit", "Edit")
+                    .icon("icons/row-menu-edit.svg")
+                    .ml(px(design::SPACE_1))
+                    .disabled(busy || !can_edit)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if !this.current_detail_target(&edit_id, &edit_account, generation) {
+                            return;
+                        }
+                        if let Some(item) = this
+                            .data
+                            .items
+                            .iter()
+                            .find(|item| item.id == edit_id)
+                            .cloned()
+                        {
+                            this.begin_edit(item, window, cx);
+                        }
+                    })),
+            )
     }
 
     fn current_detail_target(
@@ -262,10 +274,13 @@ impl VaultUi {
                 ),
             );
         }
-        group
+        group.when(
+            item.kind == Kind::Login && item.totp.as_ref().is_some_and(|seed| !seed.is_empty()),
+            |group| group.child(self.totp_details(item, cx)),
+        )
     }
 
-    pub(super) fn totp_details(&self, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {
+    fn totp_details(&self, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {
         let code = (|| -> Result<harbor_vault::totp::Code> {
             let second = u64::try_from(chrono::Utc::now().timestamp())
                 .context("System time is before the Unix epoch")?;
@@ -336,8 +351,7 @@ impl VaultUi {
                     .child(error.to_string()),
             ),
         };
-        row.bg(rgb(design::BRAND_SOFT))
-            .rounded(px(design::PANEL_RADIUS))
+        row.border_t_1().border_color(rgb(LINE))
     }
 
     pub(super) fn website_details(&self, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {
@@ -455,6 +469,8 @@ impl VaultUi {
     pub(super) fn notes_details(&self, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {
         detail_row("Notes", div().whitespace_normal().child(item.notes.clone()))
             .bg(rgb(0xffffff))
+            .border_1()
+            .border_color(rgb(LINE))
             .rounded(px(design::PANEL_RADIUS))
             .child(self.copy_notes_button(item, cx))
     }

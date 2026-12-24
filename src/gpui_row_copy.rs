@@ -44,7 +44,6 @@ pub(super) struct PendingCopy {
 impl VaultUi {
     pub(super) fn row_actions(&self, item: &Item, cx: &mut Context<Self>) -> gpui::AnyElement {
         let mut controls = div()
-            .w(px(self.row_options_width() - 12.))
             .flex_none()
             .flex()
             .items_center()

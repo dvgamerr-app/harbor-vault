@@ -317,9 +317,12 @@ impl VaultUi {
     pub(super) fn folder_filter(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let label = if self.selected_folders.is_empty() {
-            "My folders".to_owned()
+            "Filter by folder".to_owned()
         } else {
-            format!("My folders ({})", self.selected_folders.len())
+            format!(
+                "Filter by folder ({} selected)",
+                self.selected_folders.len()
+            )
         };
         Popover::new("folder-filter")
             .open(self.folders_open)
@@ -329,8 +332,10 @@ impl VaultUi {
                 }),
             )
             .trigger(
-                action("my-folders", label)
-                    .trailing_icon("icons/chevron-down.svg")
+                toolbar_icon("my-folders", "icons/folder.svg", label)
+                    .when(!self.selected_folders.is_empty(), |button| {
+                        button.tint(design::BRAND).bg(rgb(design::BRAND_SOFT))
+                    })
                     .disabled(self.job.is_some() || self.editor.is_some()),
             )
             .content(move |_, window, cx| {

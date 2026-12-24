@@ -22,11 +22,11 @@
 
 | Item details / บัญชี | UX ปัจจุบัน |
 |---|---|
-| คำสั่งหลัก | Edit / Favorite / More / Close อยู่บนหัว drawer ที่ไม่เลื่อน; Clone, Archive, Collections และลบใช้เมนูที่ตรวจสิทธิ์/ยืนยันเดิม |
+| คำสั่งหลัก | Favorite / Clone / Archive / Collections / Edit อยู่บนหัวรายละเอียดที่ไม่เลื่อน; Move to Trash, Restore และ Delete permanently อยู่ท้ายรายละเอียด; ทุกปุ่มใช้การตรวจสิทธิ์/ยืนยันเดิม |
 | ค่าที่ใช้บ่อย | Username / Password รวมเป็นกลุ่ม; Copy และ Show/Hide อยู่ในแถวเดียวกับค่า; TOTP รวมรหัส เวลาคงเหลือ และ Copy; Website เปิดได้จากปุ่มในแถวผ่าน URI allowlist |
-| ลดข้อมูลซ้ำ | Folder เป็น metadata ใต้ชื่อ; ตัดชุดปุ่มท้ายรายละเอียด; ผล Copy/error แสดงใน drawer; ไม่ตั้ง Working ซ้ำเป็น global status |
+| ลดข้อมูลซ้ำ | ชนิด, Folder, องค์กร และ Collections เป็นป้ายใต้ชื่อ; ไม่ตั้ง Working ซ้ำเป็น global status |
 | แนบไฟล์ | Upload file → เลือกไฟล์ → ตรวจขนาด/สิทธิ์แล้วส่งทันที; failed upload คงไฟล์ให้ Retry/Change/Cancel; ระหว่างงานมี progress/Cancel; ไม่มีสิทธิ์แสดงเหตุผลโดยไม่เปิดฟอร์มว่าง |
-| Sidebar | แถว avatar/email/server เปิดรายชื่อบัญชีโดยตรง; Lock เป็นปุ่มแยกคลิกเดียว; Sign out อยู่ในเมนูและต้องยืนยันก่อนลบ saved vault |
+| Sidebar | แถว avatar/email/server เปิดรายชื่อบัญชีโดยตรง; Lock เป็นปุ่มแยกคลิกเดียวบนแถบบน; Sign out อยู่ในเมนูและต้องยืนยันก่อนลบ saved vault |
 | ป้องกัน callback เก่า | Copy/Reveal/Edit/URI ตรวจ selected ID/account/generation และสิทธิ์ปัจจุบัน; picker ตรวจ context/account/generation เดิมก่อน auto-submit |
 
 
@@ -110,11 +110,17 @@ Native driver ตรวจจริง 27 frames พร้อม HTTPS Save/Sync
 
 
 ตามคำสั่งผู้ใช้: เมนูซ้ายมี vertical scrollbar ที่เห็นเมื่อเนื้อหายาวเกินพื้นที่
-โดยชื่อแอปและปุ่มบัญชี/Lock อยู่กับที่ แผงขวาเริ่มซ่อนและเปิดเมื่อเลือก/สร้าง/แก้
-รายการ เป็น overlay กว้าง 460px ที่ขอบขวาของ main panel มีเงาและกัน click-through
-ตารางไม่เปลี่ยนความกว้าง Header Close อยู่กับที่และ body เลื่อนแยกพร้อม scrollbar
-Escape ใช้ปิดเมื่อไม่มี dialog ซ้อน; dirty draft ยังคงปิดไม่ได้ และ Lock ซ่อนแผง
-นี่เป็นพฤติกรรมตามผู้ใช้ที่แทน split-pane เดิม ไม่ใช่คำอ้าง pixel parity กับต้นฉบับ
+โดยปุ่มบัญชีอยู่กับที่ หน้า Vault แบ่งเป็น 3 คอลัมน์ในหน้าต่างเดียว:
+
+| ส่วน | พฤติกรรม |
+|---|---|
+| Sidebar 260px | All items/Favorites → Categories → Folders (จัดการ/เพิ่ม, No folder) → Vaults เมื่อมีองค์กร → Stored (Archive/Trash) → Tools; ตัวนับชิดขวา |
+| แถบบน | ชื่อหน้าและจำนวนรายการ, Sync (บัญชี server), Lock, Add; หน้าโฟลเดอร์แสดง breadcrumb กับปุ่มจัดการแทนชื่อ |
+| รายการ 380px (`LIST_WIDTH`) | ค้นหา, กรองโฟลเดอร์, เปิดโหมดเลือกหลายรายการ; แถวมีไอคอน ชื่อ ชื่อผู้ใช้ และดาว; ปุ่มลัดของแถวแสดงเมื่อชี้เมาส์ และคลิกขวาได้เหมือนเดิม |
+| รายละเอียด | แสดงข้างรายการตลอด ไม่ใช่ overlay; ยังไม่เลือกแสดงคำแนะนำ; เนื้อหากว้างไม่เกิน 900px (`DETAILS_MAX_WIDTH`) ยกเว้น Secure note ที่เต็มพื้นที่; ฟอร์มสร้าง/แก้ใช้พื้นที่เดียวกัน |
+
+Escape ยกเลิกการเลือกเมื่อไม่มี dialog ซ้อน; dirty draft ยังคงปิดไม่ได้ และ Lock ล้างพื้นที่นี้
+นี่เป็น layout ตามผู้ใช้ที่แทนแผง overlay เดิม ไม่ใช่คำอ้าง pixel parity กับต้นฉบับ
 
 Passport / License ใช้ section Passport details / License details และลำดับฟิลด์จาก
 S-document-items. เลข Passport, national ID และเลข License ใช้ masked input แบบ
