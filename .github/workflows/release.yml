@@ -45,7 +45,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         # A draft written beforehand keeps its notes; it only receives the files.
         run: |
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+          draft=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft 2> /dev/null || true)
+          if [ "$draft" = false ]; then
+            echo "$GITHUB_REF_NAME is already published; its installer is not replaced"
+            exit 1
+          elif [ "$draft" = true ]; then
             gh release upload "$GITHUB_REF_NAME" "$SETUP" "$SETUP.sig" --repo "$GITHUB_REPOSITORY" --clobber
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft=false
           else
