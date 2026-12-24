@@ -184,7 +184,7 @@ const FILTERS: [(Filter, &str); 13] = [
 enum JobKind {
     #[cfg(target_os = "windows")]
     SharedApply,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     Passkey,
     Import,
     Export,
@@ -1340,12 +1340,12 @@ struct VaultUi {
     pending_approval: Option<agent::Approval>,
     /// The approval page covers the window.
     ssh_dialog_open: bool,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     approval_dock: Option<harbor_vault::window_placement::Docked>,
     /// The page height that the docked window was last fitted to.
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     approval_height: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     passkey: passkey_ui::State,
     /// The Approve button.
     ssh_focus: gpui::FocusHandle,
@@ -2227,7 +2227,7 @@ impl VaultUi {
                             this.error = "Login session expired. Sign in again.".into();
                         }
                         this.poll_ssh(window, cx);
-                        #[cfg(target_os = "windows")]
+                        #[cfg(any(target_os = "windows", target_os = "macos"))]
                         this.poll_passkey(window, cx);
                         if this
                             .clipboard
@@ -2455,11 +2455,11 @@ impl VaultUi {
             approvals,
             pending_approval: None,
             ssh_dialog_open: false,
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             approval_dock: None,
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             approval_height: Default::default(),
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             passkey: passkey_ui::State::start(),
             ssh_focus: cx.focus_handle().tab_stop(true),
             ssh_shown: Instant::now(),
@@ -3596,7 +3596,7 @@ impl VaultUi {
                         }
                         #[cfg(target_os = "windows")]
                         JobKind::SharedApply => self.status.as_str(),
-                        #[cfg(target_os = "windows")]
+                        #[cfg(any(target_os = "windows", target_os = "macos"))]
                         JobKind::Passkey => "Passkey sent to the website.",
                         _ => "Vault saved",
                     }
@@ -3765,7 +3765,7 @@ impl VaultUi {
             self.refresh_generator_policy(window, cx);
         }
         self.start_push();
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         self.publish_passkeys(matches!(job.kind, JobKind::SignOut) || background_signed_out);
         // Any job may have changed PIN or Windows Hello data, including a failed attempt.
         self.quick.invalidate();
@@ -4342,7 +4342,7 @@ impl VaultUi {
         {
             self.pending_approval = None;
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         if self.passkey.is_open() {
             return;
         }

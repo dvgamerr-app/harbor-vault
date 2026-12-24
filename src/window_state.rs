@@ -11,6 +11,9 @@ const MAX_BYTES: usize = 4096;
 
 /// Shares window placement across application builds without moving vault data.
 pub fn application_path() -> Result<PathBuf> {
+    if cfg!(target_os = "macos") {
+        return crate::vault::path();
+    }
     let root = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is unavailable")?;
     let directory = PathBuf::from(root).join("Harbor Vault");
     ensure!(directory.is_absolute(), "LOCALAPPDATA must be absolute");

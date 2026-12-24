@@ -236,6 +236,70 @@ fn assertion(
     encode(&Value::Map(answer))
 }
 
+/// The parts of a [`create`] or [`sign`] answer, for a system that takes them apart.
+#[derive(Debug)]
+pub struct WebAnswer {
+    pub credential: Vec<u8>,
+    /// The WebAuthn attestation object of a new passkey.
+    pub attestation: Option<Vec<u8>>,
+    pub data: Vec<u8>,
+    pub signature: Option<Vec<u8>>,
+    pub user: Vec<u8>,
+}
+
+/// Takes the CTAP form apart that Windows expects.
+///
+/// # Errors
+/// Rejects anything but an answer of this module.
+pub fn web_answer(ctap: &[u8]) -> Result<WebAnswer> {
+    const ID_LENGTH: usize = 32 + 1 + 4 + 16;
+    let Value::Map(rows) = ciborium::from_reader(ctap)? else {
+        anyhow::bail!("Invalid passkey answer");
+    };
+    let part = |key: i64| {
+        rows.iter()
+            .find(|(name, _)| *name == number(key))
+            .map(|(_, value)| value)
+    };
+    let id = |value: Option<&Value>| {
+        value?
+            .as_map()?
+            .iter()
+            .find(|(name, _)| *name == text("id"))?
+            .1
+            .as_bytes()
+            .cloned()
+    };
+    let bytes = |key| part(key).and_then(Value::as_bytes).cloned();
+    let data = bytes(2).context("The passkey answer has no authenticator data")?;
+    if part(1).is_some_and(Value::is_map) {
+        return Ok(WebAnswer {
+            credential: id(part(1)).context("The passkey answer names no passkey")?,
+            attestation: None,
+            data,
+            signature: bytes(3),
+            user: id(part(4)).unwrap_or_default(),
+        });
+    }
+    let credential = data
+        .get(ID_LENGTH..ID_LENGTH + 2)
+        .map(|length| usize::from(u16::from_be_bytes([length[0], length[1]])))
+        .and_then(|length| data.get(ID_LENGTH + 2..ID_LENGTH + 2 + length))
+        .context("The passkey answer names no passkey")?
+        .to_vec();
+    Ok(WebAnswer {
+        credential,
+        attestation: Some(encode(&Value::Map(vec![
+            (text("fmt"), text("none")),
+            (text("attStmt"), Value::Map(vec![])),
+            (text("authData"), Value::Bytes(data.clone())),
+        ]))?),
+        data,
+        signature: None,
+        user: vec![],
+    })
+}
+
 /// A counter that was never used stays at zero, which tells the website to ignore it.
 fn next_counter(counter: u32) -> Result<u32> {
     if counter == 0 {

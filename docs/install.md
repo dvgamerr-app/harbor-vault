@@ -23,6 +23,9 @@ The installer is not code-signed, so SmartScreen may show a warning the first ti
 
 A build under `target\` keeps its own files beside that executable, so it does not share a vault with the installed app.
 
+On macOS, which is not supported yet, every build keeps these files in `~/Library/Application Support/Harbor Vault`, so
+each user of the Mac has their own vault.
+
 ## Back up
 
 Exit the app, including from the tray, and copy `harbor.vault` somewhere safe. You need the same master password to open

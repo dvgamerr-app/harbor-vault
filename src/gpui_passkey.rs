@@ -1,15 +1,14 @@
-//! The approval page for passkey requests that Windows passes to this application.
+//! The approval page for passkey requests that the operating system passes to this application.
 use super::*;
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 use harbor_vault::{
     passkey::{Operation, Passkey},
     passkey_provider::{self, Approval, Reply},
     server::ItemAccess,
-    window_placement,
 };
 
 /// Where a new passkey goes, or which one signs in.
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 struct Choice {
     /// `None` saves the passkey in a new item.
     item: Option<String>,
@@ -17,17 +16,26 @@ struct Choice {
     account: String,
 }
 #[cfg(target_os = "windows")]
+const SYSTEM: &str = "Windows";
+#[cfg(target_os = "windows")]
+const CONFIRM: &str = "Windows Hello";
+#[cfg(target_os = "macos")]
+const SYSTEM: &str = "macOS";
+#[cfg(target_os = "macos")]
+const CONFIRM: &str = "Touch ID";
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Asking,
-    /// Approved, but the item also asks for Windows Hello.
+    /// Approved, but the item also asks for [`CONFIRM`].
     Verify,
-    /// Windows Hello is open.
+    /// The system is asking the user to confirm.
     Confirming,
     Confirmed,
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 pub(super) struct State {
     requests: tokio::sync::mpsc::Receiver<Approval>,
     pending: Option<Approval>,
@@ -37,11 +45,11 @@ pub(super) struct State {
     /// The approval page shows `pending`.
     open: bool,
     unlocked: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    /// The list that Windows offers, and the thread that sends it.
+    /// The list that the system offers, and the thread that sends it.
     published: Option<Vec<Passkey>>,
     publisher: mpsc::Sender<Vec<Passkey>>,
 }
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 impl State {
     pub(super) fn start() -> Self {
         let (sender, requests) = tokio::sync::mpsc::channel(1);
@@ -51,7 +59,7 @@ impl State {
         std::thread::spawn(move || {
             for list in lists {
                 if let Err(error) = passkey_provider::publish(&list) {
-                    eprintln!("Cannot update the passkeys that Windows offers: {error:#}");
+                    eprintln!("Cannot update the passkeys that {SYSTEM} offers: {error:#}");
                 }
             }
         });
@@ -76,18 +84,19 @@ impl State {
 }
 
 impl VaultUi {
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     pub(super) fn passkey_page(&self, _cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         None
     }
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 impl VaultUi {
     pub(super) fn poll_passkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.passkey
             .unlocked
             .store(self.opened, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(target_os = "windows")]
         if self.capture.confirming {
             return;
         }
@@ -116,10 +125,11 @@ impl VaultUi {
             self.passkey.stage = Stage::Asking;
             self.error.clear();
             if !self.opened {
+                #[cfg(target_os = "windows")]
                 self.tray.reveal_hidden();
                 window.activate_window();
                 self.status =
-                    "Windows is asking for a passkey. Unlock your vault to continue.".into();
+                    format!("{SYSTEM} is asking for a passkey. Unlock your vault to continue.");
             }
             cx.notify();
         }
@@ -133,6 +143,7 @@ impl VaultUi {
                     return;
                 }
                 if self.approval_blocked(window, cx) {
+                    #[cfg(target_os = "windows")]
                     self.tray.reveal_hidden();
                 } else if self.find_passkey_choices(cx) {
                     self.passkey.open = true;
@@ -240,21 +251,31 @@ impl VaultUi {
             })
     }
 
-    /// Has Windows Hello confirm the user above the vault window.
+    /// Has Windows Hello or Touch ID confirm the user.
     fn verify_passkey(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(request) = &self.passkey.pending else {
             return;
         };
+        #[cfg(target_os = "windows")]
         self.tray.reveal_hidden();
-        match window_placement::native_handle(window) {
+        #[cfg(target_os = "windows")]
+        let handle =
+            harbor_vault::window_placement::native_handle(window).map(|handle| handle as usize);
+        // The extension asks in its own window.
+        #[cfg(target_os = "macos")]
+        let handle = {
+            let _ = window;
+            anyhow::Ok(0)
+        };
+        match handle {
             Ok(handle) => {
                 // A request that ended meanwhile is reported by the next poll.
                 request.reply(Reply::Verify {
-                    window: handle as usize,
+                    window: handle,
                     account: self.passkey.choices[self.passkey.chosen].account.clone(),
                 });
                 self.passkey.stage = Stage::Confirming;
-                self.status = "Confirm with Windows Hello to continue.".into();
+                self.status = format!("Confirm with {CONFIRM} to continue.");
             }
             Err(error) => {
                 self.passkey.pending = None;
@@ -299,7 +320,7 @@ impl VaultUi {
                 }
                 anyhow::ensure!(
                     delivered,
-                    "Windows ended the request before the passkey was ready"
+                    "{SYSTEM} ended the request before the passkey was ready"
                 );
                 Ok(())
             },
@@ -307,7 +328,7 @@ impl VaultUi {
         );
     }
 
-    /// Tells Windows which passkeys to offer after a change. Locking keeps them, so that Windows
+    /// Tells the system which passkeys to offer after a change. Locking keeps them, so that it
     /// can still ask to unlock the vault.
     pub(super) fn publish_passkeys(&mut self, signed_out: bool) {
         let passkeys = match &self.backend {
@@ -347,15 +368,16 @@ impl VaultUi {
             self.approval_page(
                 gpui_component::Icon::default().path("icons/row-key.svg"),
                 title,
-                "Requested through Windows".into(),
+                format!("Requested through {SYSTEM}"),
                 details,
                 choices,
                 if self.passkey_reprompts() {
-                    "This item also asks for Windows Hello. Decline if you did not just start this."
+                    format!(
+                        "This item also asks for {CONFIRM}. Decline if you did not just start this."
+                    )
                 } else {
-                    "Decline if you did not just start this."
-                }
-                .into(),
+                    "Decline if you did not just start this.".into()
+                },
                 Self::answer_passkey,
                 cx,
             )

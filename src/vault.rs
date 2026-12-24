@@ -395,6 +395,21 @@ pub fn save(path: &Path, vault: &Unlocked) -> Result<()> {
     crate::atomic_file::replace(&tmp, path, &bytes)
         .context("Vault save failed; the previous vault was kept")
 }
+/// Each macOS user has their own vault: the application bundle is shared between users.
+#[cfg(target_os = "macos")]
+pub fn path() -> Result<PathBuf> {
+    use std::os::unix::fs::DirBuilderExt;
+    let home = PathBuf::from(std::env::var_os("HOME").context("HOME is unavailable")?);
+    ensure!(home.is_absolute(), "HOME must be absolute");
+    let folder = home.join("Library/Application Support/Harbor Vault");
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&folder)
+        .context("Cannot create the vault folder")?;
+    Ok(folder.join("harbor.vault"))
+}
+#[cfg(not(target_os = "macos"))]
 pub fn path() -> Result<PathBuf> {
     Ok(std::env::current_exe()?
         .parent()
