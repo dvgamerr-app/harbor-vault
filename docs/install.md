@@ -57,6 +57,10 @@ key in PEM form. Keep a safe copy. If the key changes, installed copies cannot u
 
 [release.yml](../.github/workflows/release.yml) then tests, builds, signs and publishes the installer.
 
+To write the release notes first, save a draft release for that tag. The workflow adds the installer to the draft and
+publishes it. Do not publish the draft yourself: the release would have no installer. If that happens, turn it back into
+a draft and run the workflow again.
+
 ## Problems
 
 | What you see                                           | What to do                                                                                       |
