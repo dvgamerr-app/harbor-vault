@@ -6,7 +6,7 @@ mod events;
 mod favorite;
 mod import;
 mod ownership;
-mod passkeys;
+pub(crate) mod passkeys;
 mod row_actions;
 mod row_copy;
 mod send_files;

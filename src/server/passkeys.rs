@@ -1,6 +1,14 @@
 use super::*;
 use crate::passkey::{self, Passkey, Question};
 
+/// A passkey that was just saved, for taking it back.
+pub(crate) struct Created {
+    /// The login that got it; `None` for a new item.
+    login: Option<String>,
+    /// The item as the server returned it.
+    saved: Value,
+}
+
 impl Session {
     /// The active passkeys that this account may use. Like the reference client, each login offers
     /// its first one.
@@ -48,7 +56,7 @@ impl Session {
         &mut self,
         question: &Question,
         login: Option<&str>,
-    ) -> Result<Vec<u8>> {
+    ) -> Result<(Vec<u8>, Created)> {
         let (row, answer) = passkey::create_login(question)?;
         let (method, path, body) = if let Some(id) = login {
             let item = self
@@ -68,7 +76,7 @@ impl Session {
                 body["login"]["username"] = encrypt(question.account.as_bytes(), &key)?.into();
             }
             body["login"]["fido2Credentials"] = json!([sealed(&row.0, &key)?]);
-            self.replace_cipher(id, body)?
+            self.replace_cipher(id, body, &raw["revisionDate"])?
         } else {
             let mut item = Item::new(Kind::Login);
             item.name = if question.site_name.is_empty() {
@@ -85,8 +93,27 @@ impl Session {
                 Some(&row.0),
             )?
         };
-        self.request(method, &path, Some(&body))?;
-        Ok(answer)
+        let saved = self.request(method, &path, Some(&body))?;
+        let login = login.map(str::to_owned);
+        Ok((answer, Created { login, saved }))
+    }
+
+    /// Deletes a new passkey item, or gives the login its old contents back. The caller must not
+    /// have synced since [`Self::create_passkey`], and syncs afterwards.
+    pub(crate) fn undo_passkey(&mut self, created: &Created) -> Result<()> {
+        if let Some(id) = &created.login {
+            let body = self.raw.get(id).context("Item no longer exists")?.clone();
+            let (method, path, body) =
+                self.replace_cipher(id, body, &created.saved["revisionDate"])?;
+            self.request(method, &path, Some(&body))?;
+        } else {
+            let id = created.saved["id"]
+                .as_str()
+                .context("The server did not name the new item")?;
+            validate_identifier(id)?;
+            self.request(Method::DELETE, &format!("/ciphers/{id}"), None)?;
+        }
+        Ok(())
     }
 
     /// Signs in, saving the counter first when the passkey uses one.
@@ -109,16 +136,22 @@ impl Session {
             let mut body = raw.clone();
             body["login"]["fido2Credentials"][0]["counter"] =
                 encrypt(counter.to_string().as_bytes(), &key)?.into();
-            let (method, path, body) = self.replace_cipher(id, body)?;
+            let (method, path, body) = self.replace_cipher(id, body, &raw["revisionDate"])?;
             self.request(method, &path, Some(&body))?;
             self.sync()?;
         }
         Ok(answer)
     }
 
-    fn replace_cipher(&self, id: &str, mut body: Value) -> Result<(Method, String, Value)> {
+    /// `revision` is the one that the server has now.
+    fn replace_cipher(
+        &self,
+        id: &str,
+        mut body: Value,
+        revision: &Value,
+    ) -> Result<(Method, String, Value)> {
         let raw = &self.raw[id];
-        body["lastKnownRevisionDate"] = raw["revisionDate"].clone();
+        body["lastKnownRevisionDate"] = revision.clone();
         Ok((
             Method::PUT,
             format!("/ciphers/{id}"),

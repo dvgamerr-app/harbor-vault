@@ -299,13 +299,19 @@ impl VaultUi {
             JobKind::Passkey,
             move |backend| {
                 let question = &request.question;
+                anyhow::ensure!(
+                    request.waiting(),
+                    "{SYSTEM} ended the request before the passkey was ready"
+                );
                 let answer = match question.operation {
-                    Operation::Create => backend.create_passkey(question, item.as_deref()),
-                    Operation::SignIn => {
-                        backend.sign_passkey(question, item.as_deref().unwrap_or_default())
-                    }
+                    Operation::Create => backend
+                        .create_passkey(question, item.as_deref())
+                        .map(|(answer, created)| (answer, Some(created))),
+                    Operation::SignIn => backend
+                        .sign_passkey(question, item.as_deref().unwrap_or_default())
+                        .map(|answer| (answer, None)),
                 };
-                let answer = match answer {
+                let (answer, created) = match answer {
                     Ok(answer) => answer,
                     Err(error) => {
                         request.reply(Reply::Failed);
@@ -313,10 +319,22 @@ impl VaultUi {
                     }
                 };
                 let delivered = request.reply(Reply::Done(answer));
-                if question.operation == Operation::Create && backend.is_remote() {
-                    backend
-                        .sync()
-                        .context("The passkey was saved, but the vault did not sync")?;
+                if let Some(created) = created {
+                    // The website does not know a passkey that it never received.
+                    let undone = if delivered {
+                        Ok(())
+                    } else {
+                        backend.undo_passkey(&created).context(
+                            "The website stopped waiting, but its new passkey is still in the vault. Delete it yourself",
+                        )
+                    };
+                    let synced = if backend.is_remote() {
+                        backend.sync()
+                    } else {
+                        Ok(())
+                    };
+                    undone?;
+                    synced.context("The vault did not sync after the passkey request")?;
                 }
                 anyhow::ensure!(
                     delivered,

@@ -2,6 +2,14 @@ use super::*;
 use crate::passkey::{self, Passkey, Question};
 use crate::vault_transfer;
 
+/// A passkey that was just saved, for [`DesktopVault::undo_passkey`].
+pub struct CreatedPasskey(Created);
+enum Created {
+    /// The new item.
+    Local(String),
+    Server(server::passkeys::Created),
+}
+
 impl DesktopVault {
     /// The passkeys of the open vault, without their keys.
     pub fn passkeys(&self) -> Vec<Passkey> {
@@ -59,15 +67,40 @@ impl DesktopVault {
     ///
     /// # Errors
     /// Rejects a locked vault, an invalid request and storage or server failures.
-    pub fn create_passkey(&mut self, question: &Question, login: Option<&str>) -> Result<Vec<u8>> {
+    pub fn create_passkey(
+        &mut self,
+        question: &Question,
+        login: Option<&str>,
+    ) -> Result<(Vec<u8>, CreatedPasskey)> {
         if let Some(OpenVault::Server(session)) = &mut self.opened {
-            return session.create_passkey(question, login);
+            let (answer, created) = session.create_passkey(question, login)?;
+            return Ok((answer, CreatedPasskey(Created::Server(created))));
         }
         let mut data = self.data()?;
         let (item, answer) = passkey::create(question)?;
+        let created = CreatedPasskey(Created::Local(item.id.clone()));
         data.items.push(item);
         self.commit(data)?;
-        Ok(answer)
+        Ok((answer, created))
+    }
+
+    /// Takes back a passkey that the website never received. Call it before anything else changes
+    /// the vault; a server account needs a sync afterwards.
+    ///
+    /// # Errors
+    /// Rejects a locked vault and storage or server failures, which leave the passkey saved.
+    pub fn undo_passkey(&mut self, created: &CreatedPasskey) -> Result<()> {
+        match (&created.0, &mut self.opened) {
+            (Created::Server(created), Some(OpenVault::Server(session))) => {
+                session.undo_passkey(created)
+            }
+            (Created::Local(id), Some(OpenVault::Local(_))) => {
+                let mut data = self.data()?;
+                data.items.retain(|item| item.id != *id);
+                self.commit(data)
+            }
+            _ => anyhow::bail!("Unlock the vault first"),
+        }
     }
 
     /// Signs in with the passkey of one item, saving its counter first when it uses one.
