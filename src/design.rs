@@ -11,6 +11,8 @@ pub const DANGER: u32 = 0xc62828;
 pub const BRAND_SOFT: u32 = 0xeef6ff;
 pub const NAV: u32 = 0x162455;
 pub const NAV_SELECTED: u32 = 0x0d43af;
+/// Counts and headings on the dark navigation.
+pub const NAV_MUTED: u32 = 0xb4c2d4;
 pub const INTER: &[u8] = include_bytes!("../assets/fonts/Inter.ttf");
 
 /// Four-pixel spacing scale shared by both renderers.
@@ -37,6 +39,10 @@ pub const FONT_HEADING: f32 = 24.;
 pub const FONT_TITLE: f32 = 28.;
 /// Fixed navigation width also bounds the account trigger's inner content.
 pub const SIDEBAR_WIDTH: f32 = 260.;
+/// The item list between the navigation and the open item.
+pub const LIST_WIDTH: f32 = 380.;
+/// Keeps values and their actions close together in a wide window.
+pub const DETAILS_MAX_WIDTH: f32 = 900.;
 
 #[cfg(feature = "gpui-preview")]
 pub struct NativeAssets;
@@ -58,6 +64,7 @@ impl gpui::AssetSource for NativeAssets {
             "icons/info.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="none" stroke="black" stroke-width="2"/><path d="M12 16v-4M12 8h.01" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/></svg>"#,
             "icons/triangle-alert.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 3 2 21h20ZM12 9v5m0 3h.01" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
             "icons/close.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/></svg>"#,
+            "icons/refresh.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4L3 10m0-6v6h6M4 13a8 8 0 0 0 14.3 4l2.7-3m0 6v-6h-6" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
             "icons/lock.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="5" y="10" width="14" height="11" rx="2" fill="none" stroke="black" stroke-width="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3" fill="none" stroke="black" stroke-width="2" stroke-linecap="round"/></svg>"#,
             "icons/download.svg"=>br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
             "icons/row-copy.svg"=>include_bytes!("../assets/icons/row-copy.svg"),
@@ -115,6 +122,7 @@ impl gpui::AssetSource for NativeAssets {
             "icons/info.svg",
             "icons/triangle-alert.svg",
             "icons/close.svg",
+            "icons/refresh.svg",
             "icons/lock.svg",
             "icons/download.svg",
             "icons/row-copy.svg",

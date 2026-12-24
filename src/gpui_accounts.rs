@@ -242,26 +242,7 @@ impl VaultUi {
             .flex()
             .flex_col()
             .gap(px(design::SPACE_2))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(design::SPACE_1))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(self.account_switcher(true, cx)),
-                    )
-                    .child(
-                        AppButton::new("lock", Look::Nav)
-                            .icon("icons/lock.svg")
-                            .size(px(design::CONTROL_HEIGHT))
-                            .px_0()
-                            .tooltip("Lock vault · Ctrl / Cmd + L")
-                            .on_click(cx.listener(|this, _, window, cx| this.lock(window, cx))),
-                    ),
-            )
+            .child(self.account_switcher(true, cx))
             .when(self.confirm_sign_out, |footer| {
                 footer
                     .child(
@@ -328,7 +309,7 @@ impl VaultUi {
         // The sign-in card names a remembered vault; before that there is none to name.
         let chip = dark || self.saved_mode || (!self.server_mode && self.local_exists);
         let width = if dark {
-            design::SIDEBAR_WIDTH - 2. * design::SPACE_3 - design::CONTROL_HEIGHT - design::SPACE_1
+            design::SIDEBAR_WIDTH - 2. * design::SPACE_3
         } else {
             430.
         };

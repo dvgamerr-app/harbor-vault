@@ -145,6 +145,46 @@ impl VaultUi {
         .into_any_element()
     }
 
+    /// Direct buttons for the listed actions that this item offers.
+    pub(super) fn item_action_buttons(
+        &self,
+        item: &Item,
+        listed: &[Action],
+        cx: &mut Context<Self>,
+    ) -> Vec<AppButton> {
+        let Some(backend) = &self.backend else {
+            return Vec::new();
+        };
+        let target = Target {
+            id: item.id.clone(),
+            account: backend.selected_account(),
+            generation: self.row_copy_generation,
+        };
+        backend
+            .row_actions(&item.id)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|action| listed.contains(action))
+            .map(|action| {
+                let label = if action == Action::Archive && !backend.has_archive_entitlement() {
+                    "Archive · Premium"
+                } else {
+                    action.label(item.favorite)
+                };
+                let target = target.clone();
+                toolbar_icon(
+                    format!("item-action-{}", action.icon()),
+                    format!("icons/row-menu-{}.svg", action.icon()),
+                    label,
+                )
+                .disabled(self.job.is_some())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.dispatch_row_action(&target, action, window, cx)
+                }))
+            })
+            .collect()
+    }
+
     fn dispatch_row_action(
         &mut self,
         target: &Target,

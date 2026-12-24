@@ -75,6 +75,8 @@ mod send_ui;
 mod settings_ui;
 #[path = "gpui_toast.rs"]
 mod toast_ui;
+#[path = "gpui_vault_panes.rs"]
+mod vault_panes_ui;
 #[path = "gpui_vault_scope.rs"]
 mod vault_scope_ui;
 use creation_ui::CreationUi;
@@ -1299,6 +1301,8 @@ struct VaultUi {
     auth_scroll: gpui::ScrollHandle,
     details_focus: gpui::FocusHandle,
     details_was_open: bool,
+    /// Shows a checkbox on every row of the item list.
+    selecting: bool,
     /// Source and Markdown of the note on screen, so it is parsed once.
     note_display: Option<(String, Option<SharedString>)>,
     revealed: bool,
@@ -2400,6 +2404,7 @@ impl VaultUi {
             auth_scroll: gpui::ScrollHandle::new(),
             details_focus: cx.focus_handle(),
             details_was_open: false,
+            selecting: false,
             note_display: None,
             revealed: false,
             revealed_fields: Default::default(),
@@ -4203,6 +4208,7 @@ impl VaultUi {
         self.editor = None;
         self.selected = None;
         self.item_cursor = None;
+        self.selecting = false;
         self.revealed = false;
         self.revealed_fields.clear();
         self.revealed_custom_fields.clear();
@@ -4965,309 +4971,6 @@ impl VaultUi {
                     .find(|item| &item.id == id)
                     .map(|item| item.kind)
             })
-    }
-
-    fn floating_details(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Secure notes are documents, so they cover the whole list panel.
-        let full = self.panel_kind() == Some(Kind::Note);
-        div()
-            .id("details-overlay")
-            .track_focus(&self.details_focus)
-            .absolute()
-            .right_0()
-            .top_0()
-            .bottom_0()
-            .map(|el| if full { el.left_0() } else { el.w(px(480.)) })
-            .flex()
-            .flex_col()
-            .occlude()
-            .shadow_lg()
-            .border_l_1()
-            .border_color(rgb(LINE))
-            .bg(rgb(design::BACKGROUND))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .p(px(design::SPACE_3))
-                    .pl(px(design::SPACE_6))
-                    .border_b_1()
-                    .border_color(rgb(LINE))
-                    .child(if let Some(editor) = &self.editor {
-                        let action = if editor.clone_source.is_some() {
-                            "Clone"
-                        } else if self
-                            .data
-                            .items
-                            .iter()
-                            .any(|item| item.id == editor.original.id)
-                        {
-                            "Edit"
-                        } else {
-                            "New"
-                        };
-                        let kind = editor.original.kind;
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(design::SPACE_3))
-                            .child(item_form_ui::icon_tile(item_form_ui::kind_icon(kind)))
-                            .child(
-                                div()
-                                    .text_size(px(design::FONT_SECTION))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(rgb(design::HEADING))
-                                    .child(format!("{action} {}", item_form_ui::kind_noun(kind))),
-                            )
-                    } else {
-                        div().child("Item details")
-                    })
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(design::SPACE_1))
-                            .when(self.editor.is_none(), |toolbar| {
-                                toolbar.when_some(
-                                    self.selected.as_ref().and_then(|id| {
-                                        self.data.items.iter().find(|item| &item.id == id)
-                                    }),
-                                    |toolbar, item| toolbar.child(self.details_toolbar(item, cx)),
-                                )
-                            })
-                            .child(
-                                toolbar_icon(
-                                    "close-details",
-                                    "icons/close.svg",
-                                    "Close item details",
-                                )
-                                .on_click(cx.listener(
-                                    |this, _, window, cx| {
-                                        if this.editor.is_some() {
-                                            this.cancel_editor(EditorExit::List, window, cx);
-                                            return;
-                                        }
-                                        if this.navigate(cx) {
-                                            this.select_item(None);
-                                            this.search
-                                                .update(cx, |state, cx| state.focus(window, cx));
-                                        }
-                                        cx.notify();
-                                    },
-                                )),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id("details")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&self.details_scroll)
-                            .p(px(design::SPACE_6))
-                            .pr(px(design::SPACE_6))
-                            .when(full, |el| el.flex().flex_col())
-                            .child(
-                                div()
-                                    .when(full, |el| {
-                                        el.flex_grow().flex_shrink_0().flex().flex_col()
-                                    })
-                                    .child(self.details(window, cx)),
-                            ),
-                    )
-                    .child(
-                        div().absolute().inset_0().child(
-                            Scrollbar::vertical(&self.details_scroll)
-                                .scrollbar_show(ScrollbarShow::Always),
-                        ),
-                    ),
-            )
-            .when_some(
-                self.editor
-                    .as_ref()
-                    .filter(|editor| self.job.is_some() || self.editor_is_readable(editor)),
-                |panel, editor| panel.child(self.editor_actions(editor, cx)),
-            )
-    }
-
-    fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .w(px(design::SIDEBAR_WIDTH))
-            .h_full()
-            .flex_none()
-            .p(px(design::SPACE_3))
-            .flex()
-            .flex_col()
-            .gap(px(design::SPACE_1))
-            .bg(rgb(design::NAV))
-            .text_color(rgb(0xffffff))
-            .child(
-                div()
-                    .px(px(design::SPACE_4))
-                    .py(px(design::SPACE_6))
-                    .text_size(px(design::FONT_SUBHEADING))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Harbor Vault"),
-            )
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id("navigation")
-                            .size_full()
-                            .pr(px(design::SPACE_2))
-                            .track_scroll(&self.navigation_scroll)
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap(px(design::SPACE_1))
-                            .child(
-                                div()
-                                    .px(px(design::SPACE_4))
-                                    .pt(px(design::SPACE_3))
-                                    .pb(px(design::SPACE_2))
-                                    .text_size(px(design::FONT_CAPTION))
-                                    .text_color(rgb(0xb4c2d4))
-                                    .child("VAULTS"),
-                            )
-                            .child(self.vault_scope_navigation(cx))
-                            .children(
-                                FILTERS
-                                    .into_iter()
-                                    .filter(|(filter, _)| match filter {
-                                        Filter::Kind(kind) => {
-                                            self.vault_directory.shows_type(*kind)
-                                        }
-                                        _ => true,
-                                    })
-                                    .filter_map(|(filter, label)| {
-                                        let count = self
-                                            .data
-                                            .items
-                                            .iter()
-                                            .filter(|item| {
-                                                self.vault_directory.visible(&item.id)
-                                                    && filter.matches_category(item)
-                                                    && (matches!(
-                                                        filter,
-                                                        Filter::Trash | Filter::Archive
-                                                    ) || self
-                                                        .vault_directory
-                                                        .matches(&self.vault_scope, &item.id))
-                                            })
-                                            .count();
-                                        // An empty type stays while it is open.
-                                        if count == 0
-                                            && matches!(filter, Filter::Kind(_))
-                                            && self.filter != filter
-                                        {
-                                            return None;
-                                        }
-                                        Some(
-                                            Button::new(SharedString::from(format!("nav-{label}")))
-                                                .custom(nav_style(cx))
-                                                .child(nav_row(
-                                                    nav_icon(label),
-                                                    format!("{label}   {count}"),
-                                                ))
-                                                .w_full()
-                                                .justify_start()
-                                                .h(px(36.))
-                                                .text_color(rgb(0xffffff))
-                                                .when(
-                                                    self.page == "Vault"
-                                                        && self.folder_in_view.is_none()
-                                                        && self.filter == filter,
-                                                    |el| el.bg(rgb(design::NAV_SELECTED)),
-                                                )
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        if this.navigate(cx) {
-                                                            this.page = "Vault";
-                                                            this.filter = filter;
-                                                            if matches!(
-                                                                filter,
-                                                                Filter::Trash | Filter::Archive
-                                                            ) {
-                                                                this.vault_scope = VaultScope::All;
-                                                            }
-                                                            this.folder_in_view = None;
-                                                            this.reset_folder_options(window, cx);
-                                                            this.select_item(None);
-                                                        }
-                                                        cx.notify();
-                                                    },
-                                                )),
-                                        )
-                                    }),
-                            )
-                            .child(
-                                Button::new("manage-folders")
-                                    .custom(nav_style(cx))
-                                    .child(nav_row(nav_icon("My folders"), "My folders"))
-                                    .w_full()
-                                    .justify_start()
-                                    .h(px(36.))
-                                    .text_color(rgb(0xffffff))
-                                    .when(
-                                        self.page == "My folders" || self.folder_in_view.is_some(),
-                                        |el| el.bg(rgb(design::NAV_SELECTED)),
-                                    )
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        if this.navigate(cx) {
-                                            this.page = "My folders";
-                                            this.folder_in_view = None;
-                                            this.reset_folder_options(window, cx);
-                                            this.select_item(None);
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                div()
-                                    .px(px(design::SPACE_4))
-                                    .pt(px(design::SPACE_6))
-                                    .pb(px(design::SPACE_2))
-                                    .text_size(px(design::FONT_CAPTION))
-                                    .text_color(rgb(0xb4c2d4))
-                                    .child("TOOLS"),
-                            )
-                            .children(["Generator", "Send", "Settings"].map(|page| {
-                                let label = if page == "Settings" && self.update.available() {
-                                    "Settings · Update available"
-                                } else {
-                                    page
-                                };
-                                Button::new(page)
-                                    .custom(nav_style(cx))
-                                    .child(nav_row(nav_icon(page), label))
-                                    .w_full()
-                                    .justify_start()
-                                    .h(px(36.))
-                                    .text_color(rgb(0xffffff))
-                                    .when(self.page == page, |el| el.bg(rgb(design::NAV_SELECTED)))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_tool(page, window, cx)
-                                    }))
-                            })),
-                    )
-                    .child(
-                        div().absolute().inset_0().child(
-                            Scrollbar::vertical(&self.navigation_scroll)
-                                .scrollbar_show(ScrollbarShow::Always),
-                        ),
-                    ),
-            )
-            .child(self.account_footer(cx))
     }
 
     fn cancel_pending_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -7217,14 +6920,7 @@ impl VaultUi {
             .as_ref()
             .and_then(|id| self.data.items.iter().find(|item| &item.id == id))
         else {
-            return div()
-                .text_color(rgb(MUTED))
-                .child(if self.data.items.is_empty() {
-                    "Your vault is empty. Add your first item."
-                } else {
-                    "No items match this view."
-                })
-                .into_any_element();
+            return div().into_any_element();
         };
         let access = self
             .backend
@@ -7256,9 +6952,6 @@ impl VaultUi {
             .flex()
             .flex_col()
             .gap(px(design::SPACE_4))
-            .child(div().text_size(px(design::FONT_HEADING)).font_weight(gpui::FontWeight::SEMIBOLD).child(item.name.clone()))
-            .when(!item.folder.is_empty(), |el| el.child(div().text_size(px(design::FONT_CAPTION)).text_color(rgb(MUTED)).child(format!("Folder · {}",item.folder))))
-            .when(item.archived, |el| el.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Archived")))
             .when(item.archived && self.remote && !self.backend.as_ref().is_some_and(DesktopVault::has_archive_entitlement), |el| {
                 el.child("Archiving is no longer included in this account. You can unarchive this item; saving edits will also unarchive it.")
             })
@@ -7279,18 +6972,14 @@ impl VaultUi {
             .when(item.kind != Kind::Ssh
                 && (item.details.is_none() || !item.secret.is_empty())
                 && (item.kind != Kind::Note || !item.username.is_empty() || !item.secret.is_empty()),
-                |el| el.child(self.credential_details(item,can_reveal,cx)))
+                |el| el.child(section("Credentials", self.credential_details(item,can_reveal,cx))))
             .when(!can_reveal, |el| {
                 el.child("Password access is restricted by the server.")
             })
-            .when(
-                item.kind == Kind::Login && item.totp.as_ref().is_some_and(|seed| !seed.is_empty()),
-                |el| el.child(self.totp_details(item, cx)),
-            )
             .when_some(item.details.as_ref(), |el, details| {
                 el.child(self.structured_details(details, cx))
             })
-            .when(item.kind == Kind::Login && item.uri_rows().iter().any(|row| !row.uri.is_empty()), |el| el.child(self.website_details(item,cx)))
+            .when(item.kind == Kind::Login && item.uri_rows().iter().any(|row| !row.uri.is_empty()), |el| el.child(section("Websites", self.website_details(item,cx))))
             .when(item.kind != Kind::Login && !item.uri.is_empty(), |el| {
                 el.child(detail("URL", item.uri.clone()))
             })
@@ -7333,14 +7022,19 @@ fn nav_icon(label: &str) -> gpui_component::Icon {
     gpui_component::Icon::default().path(path)
 }
 
-fn nav_row(icon: gpui_component::Icon, label: impl Into<SharedString>) -> gpui::Div {
+/// A titled group in the item details.
+fn section(title: &'static str, content: impl IntoElement) -> gpui::Div {
     div()
         .flex()
-        .items_center()
-        .gap(px(design::SPACE_3))
-        .text_color(rgb(0xffffff))
-        .child(icon.size(px(18.)))
-        .child(label.into())
+        .flex_col()
+        .gap(px(design::SPACE_2))
+        .child(
+            div()
+                .text_size(px(design::FONT_BODY))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .child(title),
+        )
+        .child(content)
 }
 
 const COPY: &str = "icons/row-copy.svg";
@@ -9561,22 +9255,30 @@ impl VaultUi {
             )
             .when(trail.is_some(), |el| {
                 el.child(
-                    action("folder-header-edit", "Edit folder")
-                        .disabled(self.job.is_some())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.edit_folder(Some(edit.clone()), window, cx)
-                        })),
+                    toolbar_icon(
+                        "folder-header-edit",
+                        "icons/row-menu-edit.svg",
+                        "Edit folder",
+                    )
+                    .disabled(self.job.is_some())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.edit_folder(Some(edit.clone()), window, cx)
+                    })),
                 )
                 .child(
-                    danger_outline("folder-header-delete", "Delete folder")
-                        .disabled(self.job.is_some())
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.confirm_folder_delete(&delete, window, cx)
-                        })),
+                    toolbar_icon(
+                        "folder-header-delete",
+                        "icons/row-menu-delete.svg",
+                        "Delete folder",
+                    )
+                    .tint(design::DANGER)
+                    .disabled(self.job.is_some())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.confirm_folder_delete(&delete, window, cx)
+                    })),
                 )
                 .child(
-                    action("folder-header-add", "Add folder")
-                        .icon("icons/plus.svg")
+                    toolbar_icon("folder-header-add", "icons/plus.svg", "Add folder")
                         .disabled(self.job.is_some())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.edit_folder(None, window, cx)),
@@ -9609,7 +9311,7 @@ impl VaultUi {
         cx.notify();
     }
 
-    fn folder_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn folder_view(&self, rows: Result<Vec<usize>>, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.folder_in_view.as_deref().unwrap_or("");
         let Some(trail) = self.folders.trail(id) else {
             return div().flex_1().p(px(design::SPACE_8)).child("This folder is no longer available. Return to My folders or sync to check for changes.").into_any_element();
@@ -9644,7 +9346,7 @@ impl VaultUi {
         });
         div().id("folder-view").flex_1().min_w_0().min_h_0().overflow_y_scroll().flex().flex_col().gap(px(design::SPACE_4))
             .when(count>0,|el|el.child(
-                div().flex_none().min_w_0().flex().flex_col().gap(px(design::SPACE_3))
+                div().flex_none().min_w_0().px(px(design::SPACE_3)).pt(px(design::SPACE_3)).flex().flex_col().gap(px(design::SPACE_3))
                     .child(div().id("folder-section-focus").track_focus(&self.folder_section_focus).rounded(px(design::PANEL_RADIUS)).border_1().border_color(gpui::transparent_black())
                         .focus(|el|el.border_color(rgb(design::BRAND)))
                         .on_key_down(cx.listener(|this,event:&gpui::KeyDownEvent,window,cx|{
@@ -9657,7 +9359,7 @@ impl VaultUi {
                             .disabled(self.job.is_some())
                             .on_click(cx.listener(|this,_,window,cx|this.toggle_folder_section(window,cx))))))
                     .when(self.folder_cards_open,|el|el
-                        .child(div().min_w_0()
+                        .child(div().min_w_0().px(px(design::SPACE_3))
                             .on_children_prepainted(move |bounds,window,cx|{
                                 let Some(bounds)=bounds.first() else {return;};
                                 let width=f32::from(bounds.size.width);
@@ -9715,7 +9417,7 @@ impl VaultUi {
                                     .on_click(cx.listener(|this,_,window,cx|this.toggle_folder_overflow(window,cx)))))
                     )
             ))
-            .child(div().min_h(px(320.)).flex_shrink_0().flex_1().flex().child(self.table(cx)))
+            .child(div().min_h(px(320.)).flex_shrink_0().flex_1().flex().child(self.table(rows, cx)))
             .into_any_element()
     }
 
@@ -10467,7 +10169,12 @@ impl VaultUi {
         }
     }
 
-    fn item_row(&self, item: &Item, cx: &mut Context<Self>) -> gpui::AnyElement {
+    fn item_row(
+        &self,
+        item: &Item,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
         let id = item.id.clone();
         let context_id = id.clone();
         let context_owner = cx.entity().downgrade();
@@ -10486,18 +10193,30 @@ impl VaultUi {
         } else {
             String::new()
         };
-        div()
+        let open = self.selected.as_ref() == Some(&id);
+        let group = SharedString::from(format!("item-row-group-{id}"));
+        let actions_focus = window
+            .use_keyed_state(
+                SharedString::from(format!("item-row-actions-{id}")),
+                cx,
+                |_, cx| cx.focus_handle(),
+            )
+            .read(cx)
+            .clone();
+        let actions_focused = actions_focus.contains_focused(window, cx);
+        let row = div()
             .id(SharedString::from(format!("item-row-{id}")))
             .key_context("HarborItemRow")
-            .w_full()
-            .px(px(design::SPACE_4))
-            .h(px(56.))
-            .flex_none()
-            .border_b_1()
-            .border_color(rgb(LINE))
+            .group(group.clone())
+            .relative()
+            .size_full()
+            .px(px(design::SPACE_2))
+            .rounded(px(design::CONTROL_RADIUS))
+            .border_1()
+            .border_color(gpui::transparent_black())
             .flex()
             .items_center()
-            .gap(px(design::SPACE_3))
+            .gap(px(design::SPACE_2))
             .on_mouse_down(
                 gpui::MouseButton::Right,
                 cx.listener({
@@ -10517,19 +10236,22 @@ impl VaultUi {
                     }
                 }),
             )
-            .hover(|style| style.bg(rgb(design::BRAND_SOFT)))
-            .when(self.selected.as_ref() == Some(&id), |el| {
-                el.bg(rgb(design::BRAND_SOFT))
+            .map(|el| {
+                if open {
+                    el.bg(rgb(design::BRAND))
+                } else {
+                    el.hover(|style| style.bg(rgb(design::BRAND_SOFT)))
+                }
             })
-            .when(self.item_cursor.as_ref() == Some(&id), |el| {
+            .when(!open && self.item_cursor.as_ref() == Some(&id), |el| {
                 el.border_color(rgb(design::BRAND))
             })
-            .child(
-                div().w(px(78.)).flex_none().child(
+            .when(self.selecting || !self.selected_items.is_empty(), |el| {
+                el.child(
                     Checkbox::new(SharedString::from(format!("item-select-{id}")))
-                        .h(px(32.))
+                        .size(px(design::ROW_CONTROL_HEIGHT))
+                        .justify_center()
                         .items_center()
-                        .label("Select")
                         .checked(self.selected_items.contains(&id))
                         .disabled(
                             self.job.is_some()
@@ -10544,78 +10266,116 @@ impl VaultUi {
                         .on_click(cx.listener(move |this, checked, _, cx| {
                             this.set_item_selection(&selection_id, *checked, cx);
                         })),
-                ),
-            )
+                )
+            })
             .child(
                 Button::new(SharedString::from(format!("item-{id}")))
-                    .custom(ButtonCustomVariant::new(cx).foreground(rgb(design::BRAND).into()))
+                    .custom(ButtonCustomVariant::new(cx))
                     .flex_1()
                     .min_w_0()
+                    .px_0()
                     .justify_start()
-                    .h(px(44.))
+                    .h(px(52.))
                     .overflow_hidden()
                     .tooltip(item.name.clone())
                     .child(
                         div()
-                            .text_color(rgb(design::BRAND))
-                            .w_full()
+                            .w(px(design::LIST_WIDTH
+                                - 4. * design::SPACE_2
+                                - 5.
+                                - if self.selecting || !self.selected_items.is_empty() {
+                                    design::ROW_CONTROL_HEIGHT + design::SPACE_2
+                                } else {
+                                    0.
+                                }))
                             .min_w_0()
                             .flex()
-                            .flex_col()
-                            .items_start()
-                            .child(div().w_full().truncate().child(format!(
-                                "{}{}",
-                                item.name,
-                                if item.favorite { "  ★" } else { "" }
-                            )))
-                            .when(!subtitle.is_empty(), |el| {
+                            .items_center()
+                            .gap(px(design::SPACE_3))
+                            .child(item_form_ui::icon_tile(item_form_ui::kind_icon(item.kind)))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .items_start()
+                                    .child(
+                                        div()
+                                            .w_full()
+                                            .truncate()
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(if open {
+                                                0xffffff
+                                            } else {
+                                                design::HEADING
+                                            }))
+                                            .child(item.name.clone()),
+                                    )
+                                    .when(!subtitle.is_empty(), |el| {
+                                        el.child(
+                                            div()
+                                                .w_full()
+                                                .truncate()
+                                                .text_size(px(design::FONT_CAPTION))
+                                                .text_color(rgb(if open {
+                                                    design::BRAND_SOFT
+                                                } else {
+                                                    MUTED
+                                                }))
+                                                .child(subtitle),
+                                        )
+                                    }),
+                            )
+                            .when(item.favorite, |el| {
                                 el.child(
-                                    div()
-                                        .w_full()
-                                        .truncate()
-                                        .text_size(px(design::FONT_CAPTION))
-                                        .text_color(rgb(MUTED))
-                                        .child(subtitle),
+                                    gpui_component::Icon::default()
+                                        .path("icons/row-menu-star.svg")
+                                        .size(px(16.))
+                                        .flex_none()
+                                        .text_color(rgb(if open {
+                                            0xffffff
+                                        } else {
+                                            design::BRAND
+                                        })),
                                 )
                             }),
                     )
-                    .text_color(rgb(design::BRAND))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         if this.navigate(cx) {
                             this.select_item(Some(id.clone()));
+                            // The arrow keys go on from the clicked row.
+                            this.item_list_focus.focus(window);
                         }
                         cx.notify();
                     })),
             )
             .child(
+                // Opacity keeps an open row menu alive after the pointer leaves the row.
                 div()
-                    .w(px(108.))
-                    .flex_none()
-                    .truncate()
-                    .text_size(px(design::FONT_BODY))
-                    .child(item.kind.label()),
+                    .track_focus(&actions_focus)
+                    .absolute()
+                    .right(px(design::SPACE_2))
+                    .rounded(px(design::CONTROL_RADIUS))
+                    .bg(rgb(design::BRAND_SOFT))
+                    .opacity(if actions_focused { 1. } else { 0. })
+                    .group_hover(group, |style| style.opacity(1.))
+                    .child(self.row_actions(item, cx)),
             )
-            .child(
-                div()
-                    .w(px(120.))
-                    .flex_none()
-                    .truncate()
-                    .text_size(px(design::FONT_BODY))
-                    .child(if item.folder.is_empty() {
-                        "—".into()
-                    } else {
-                        item.folder.clone()
-                    }),
-            )
-            .child(self.row_actions(item, cx))
             .context_menu(move |menu, _, cx| {
                 row_menu_ui::context_popup(context_owner.clone(), context_id.clone(), menu, cx)
-            })
+            });
+        div()
+            .w_full()
+            .h(px(60.))
+            .flex_none()
+            .px(px(design::SPACE_2))
+            .py(px(1.))
+            .child(row)
             .into_any_element()
     }
 
-    fn table(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows = self.search_rows(true);
+    fn table(&self, rows: Result<Vec<usize>>, cx: &mut Context<Self>) -> impl IntoElement {
         let (rows, search_error) = match rows {
             Ok(rows) => (rows, None),
             Err(error) => (Vec::new(), Some(format!("Search failed: {error:#}"))),
@@ -10636,102 +10396,105 @@ impl VaultUi {
             .filter(|id| self.selected_items.contains(id))
             .count();
         let all_visible = !visible.is_empty() && selected_visible == visible.len();
+        let selecting = self.selecting || !self.selected_items.is_empty();
         div()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .flex()
             .flex_col()
-            .rounded(px(design::PANEL_RADIUS))
-            .border_1()
-            .border_color(rgb(LINE))
             .bg(rgb(0xffffff))
             .child(
                 div()
-                    .p(px(design::SPACE_4))
+                    .p(px(design::SPACE_3))
                     .flex()
                     .items_center()
-                    .gap(px(design::SPACE_3))
+                    .gap(px(design::SPACE_1))
                     .child(
-                        div().flex_1().max_w(px(400.)).child(
+                        div().flex_1().min_w_0().mr(px(design::SPACE_1)).child(
                             search_input(&self.search)
                                 .disabled(self.job.is_some() || self.editor.is_some()),
                         ),
                     )
                     .child(self.folder_filter(cx))
-                    .child(div().flex_1())
-                    .when(self.filter == Filter::Trash, |el| {
-                        el.child(
-                            action("empty-trash", "Empty trash")
-                                .disabled(
-                                    self.job.is_some()
-                                        || self.editor.is_some()
-                                        || !self.data.items.iter().any(|item| item.trash),
-                                )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.confirm_empty_trash(window, cx)
-                                })),
-                        )
-                    })
-                    .when(self.remote, |el| {
-                        el.child(
-                            action("sync", "Sync")
-                                .disabled(self.job.is_some())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if this.navigate(cx) {
-                                        this.start_job(JobKind::Sync, |backend| backend.sync(), cx);
-                                    }
-                                })),
-                        )
-                    })
-                    .child(self.creation_controls(cx)),
-            )
-            .child(
-                div()
-                    .px(px(design::SPACE_4))
-                    .py(px(design::SPACE_3))
-                    .bg(rgb(design::BACKGROUND))
-                    .border_y_1()
-                    .border_color(rgb(LINE))
-                    .flex()
-                    .text_size(px(design::FONT_BODY))
                     .child(
-                        div().w(px(90.)).flex_none().child(
-                            select_all("select-visible-items", selected_visible, all_visible)
-                                .tooltip("Select or clear visible items (maximum 500)")
-                                .disabled(
-                                    self.job.is_some()
-                                        || self.editor.is_some()
-                                        || visible.is_empty(),
-                                )
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.job.is_some() || this.editor.is_some() {
-                                        return;
-                                    }
-                                    if this.selected_items.len() >= server::MAX_BATCH_ITEMS {
-                                        this.selected_items.clear();
-                                    } else if all_visible {
-                                        this.selected_items.retain(|id| !visible.contains(id));
-                                    } else {
-                                        for id in &visible {
-                                            if this.selected_items.len() == server::MAX_BATCH_ITEMS
-                                            {
-                                                break;
-                                            }
-                                            if !this.selected_items.contains(id) {
-                                                this.selected_items.push(id.clone());
+                        toolbar_icon(
+                            "select-items",
+                            "icons/check.svg",
+                            if selecting {
+                                "Stop selecting items"
+                            } else {
+                                "Select items"
+                            },
+                        )
+                        .when(selecting, |button| {
+                            button.tint(design::BRAND).bg(rgb(design::BRAND_SOFT))
+                        })
+                        .disabled(self.job.is_some() || self.editor.is_some())
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.selecting = !selecting;
+                            this.selected_items.clear();
+                            cx.notify();
+                        })),
+                    ),
+            )
+            .when(selecting || self.filter == Filter::Trash, |el| {
+                el.child(
+                    div()
+                        .px(px(design::SPACE_4))
+                        .pb(px(design::SPACE_2))
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().when(selecting, |el| {
+                            el.child(
+                                select_all("select-visible-items", selected_visible, all_visible)
+                                    .tooltip("Select or clear visible items (maximum 500)")
+                                    .disabled(
+                                        self.job.is_some()
+                                            || self.editor.is_some()
+                                            || visible.is_empty(),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if this.job.is_some() || this.editor.is_some() {
+                                            return;
+                                        }
+                                        if this.selected_items.len() >= server::MAX_BATCH_ITEMS {
+                                            this.selected_items.clear();
+                                        } else if all_visible {
+                                            this.selected_items.retain(|id| !visible.contains(id));
+                                        } else {
+                                            for id in &visible {
+                                                if this.selected_items.len()
+                                                    == server::MAX_BATCH_ITEMS
+                                                {
+                                                    break;
+                                                }
+                                                if !this.selected_items.contains(id) {
+                                                    this.selected_items.push(id.clone());
+                                                }
                                             }
                                         }
-                                    }
-                                    cx.notify();
-                                })),
-                        ),
-                    )
-                    .child(div().flex_1().child("Name"))
-                    .child(div().w(px(120.)).child("Type"))
-                    .child(div().w(px(120.)).child("My folder"))
-                    .child(div().w(px(self.row_options_width())).flex_none()),
-            )
+                                        cx.notify();
+                                    })),
+                            )
+                        }))
+                        .when(self.filter == Filter::Trash, |el| {
+                            el.child(
+                                danger_outline("empty-trash", "Empty trash")
+                                    .compact()
+                                    .disabled(
+                                        self.job.is_some()
+                                            || self.editor.is_some()
+                                            || !self.data.items.iter().any(|item| item.trash),
+                                    )
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.confirm_empty_trash(window, cx)
+                                    })),
+                            )
+                        }),
+                )
+            })
             .child(
                 div()
                     .id("items")
@@ -10766,13 +10529,15 @@ impl VaultUi {
                             gpui::uniform_list(
                                 "item-rows",
                                 count,
-                                cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
-                                    range
-                                        .filter_map(|index| rows.get(index))
-                                        .filter_map(|index| this.data.items.get(*index))
-                                        .map(|item| this.item_row(item, cx))
-                                        .collect::<Vec<_>>()
-                                }),
+                                cx.processor(
+                                    move |this, range: std::ops::Range<usize>, window, cx| {
+                                        range
+                                            .filter_map(|index| rows.get(index))
+                                            .filter_map(|index| this.data.items.get(*index))
+                                            .map(|item| this.item_row(item, window, cx))
+                                            .collect::<Vec<_>>()
+                                    },
+                                ),
                             )
                             .size_full()
                             .track_scroll(self.item_scroll.clone()),
@@ -10829,18 +10594,6 @@ impl VaultUi {
                                     },
                                 )),
                         )
-                    }),
-            )
-            .child(
-                div()
-                    .px(px(design::SPACE_4))
-                    .py(px(design::SPACE_3))
-                    .text_size(px(design::FONT_BODY))
-                    .text_color(rgb(MUTED))
-                    .child(if search_error.is_some() {
-                        "Search unavailable".into()
-                    } else {
-                        count_label(count, "item")
                     }),
             )
             .when(!self.selected_items.is_empty(), |el| {
@@ -11018,7 +10771,7 @@ impl Render for VaultUi {
         if details_open && !self.details_was_open && !window.has_active_dialog(cx) {
             if let Some(editor) = &self.editor {
                 editor.fields[0].update(cx, |state, cx| state.focus(window, cx));
-            } else {
+            } else if !self.item_list_focus.contains_focused(window, cx) {
                 self.details_focus.focus(window);
             }
         }
@@ -11045,6 +10798,11 @@ impl Render for VaultUi {
         } else if !self.opened {
             self.auth(cx).into_any_element()
         } else {
+            let rows = (self.page == "Vault").then(|| self.search_rows(true));
+            let count = rows
+                .as_ref()
+                .and_then(|rows| rows.as_ref().ok())
+                .map(Vec::len);
             div()
                 .size_full()
                 .flex()
@@ -11057,48 +10815,17 @@ impl Render for VaultUi {
                         .flex()
                         .flex_col()
                         .bg(rgb(0xffffff))
-                        .child(
-                            div()
-                                .px(px(design::SPACE_8))
-                                .py(px(design::SPACE_6))
-                                .flex()
-                                .items_center()
-                                .gap(px(design::SPACE_3))
-                                .child(
-                                    div()
-                                        .size(px(36.))
-                                        .rounded(px(design::PANEL_RADIUS))
-                                        .bg(rgb(design::BRAND_SOFT))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_color(rgb(design::BRAND))
-                                        .child(nav_icon(title).size(px(20.))),
-                                )
-                                .child(if self.page == "Vault" && self.folder_in_view.is_some() {
-                                    self.folder_header(cx).into_any_element()
-                                } else {
-                                    div()
-                                        .text_size(px(design::FONT_HEADING))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .child(title)
-                                        .into_any_element()
-                                }),
-                        )
+                        .child(self.page_header(title, count, cx))
                         .child(
                             div()
                                 .flex_1()
                                 .min_h_0()
-                                .px(px(design::SPACE_8))
-                                .pb(px(design::SPACE_6))
+                                .when(self.page != "Vault", |el| {
+                                    el.px(px(design::SPACE_8)).py(px(design::SPACE_6))
+                                })
                                 .flex()
-                                .gap(px(design::SPACE_4))
-                                .child(if self.page == "Vault" {
-                                    if self.folder_in_view.is_some() {
-                                        self.folder_view(cx).into_any_element()
-                                    } else {
-                                        self.table(cx).into_any_element()
-                                    }
+                                .child(if let Some(rows) = rows {
+                                    self.vault_panes(rows, window, cx).into_any_element()
                                 } else if self.page == "Settings" {
                                     self.settings_page(cx)
                                 } else if self.page == "Send" {
@@ -11114,9 +10841,6 @@ impl Render for VaultUi {
                                         .into_any_element()
                                 }),
                         )
-                        .when(details_open, |el| {
-                            el.child(self.floating_details(window, cx))
-                        })
                         .when(self.page == "Send" && self.send.is_open(), |el| {
                             el.child(self.send_drawer(cx))
                         }),
@@ -11167,7 +10891,7 @@ impl Render for VaultUi {
                         self.toast_layer(
                             // Keeps the buttons at the foot of an open drawer or a selection reachable.
                             if self.opened
-                                && (details_open
+                                && (self.editor.is_some()
                                     || self.page == "Send" && self.send.is_open()
                                     || self.page == "Vault" && !self.selected_items.is_empty()
                                     || self.page == "My folders"
