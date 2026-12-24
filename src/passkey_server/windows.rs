@@ -1,10 +1,13 @@
 #![allow(non_snake_case, reason = "names from the Windows headers")]
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, bail};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ciborium::value::Value;
 use harbor_vault::{
-    passkey::{AAGUID, Operation, Passkey, Question},
-    passkey_provider::{Connection, Reply, Request},
+    passkey::{AAGUID, Operation, Passkey},
+    passkey_provider::{
+        Connection, Reply, Request,
+        signed::{self, CLSID},
+    },
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -26,12 +29,6 @@ use windows::{
             CLASS_E_NOAGGREGATION, E_FAIL, E_INVALIDARG, E_POINTER, HWND, NTE_EXISTS,
             NTE_NOT_FOUND, NTE_NOT_SUPPORTED, NTE_USER_CANCELLED, S_OK,
         },
-        Security::Cryptography::{
-            BCRYPT_PSS_PADDING_INFO, BCRYPT_PUBLIC_KEY_BLOB, BCRYPT_RSAPUBLIC_MAGIC,
-            BCRYPT_SHA256_ALGORITHM, NCRYPT_FLAGS, NCRYPT_HANDLE, NCRYPT_KEY_HANDLE,
-            NCRYPT_PAD_PSS_FLAG, NCRYPT_PROV_HANDLE, NCryptFreeObject, NCryptImportKey,
-            NCryptOpenStorageProvider, NCryptVerifySignature,
-        },
         System::Com::{
             CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoInitializeEx, CoInitializeSecurity,
             CoRegisterClassObject, CoSuspendClassObjects, CoTaskMemAlloc, EOAC_NONE, IClassFactory,
@@ -39,11 +36,9 @@ use windows::{
             RPC_C_IMP_LEVEL_IDENTIFY,
         },
     },
-    core::{BOOL, GUID, HRESULT, IUnknown, Interface, PCWSTR, Ref, implement, interface},
+    core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, implement, interface},
 };
 
-/// Also in installer/passkey-dev.xml.
-const CLSID: GUID = GUID::from_u128(0xdb98b120_a4d9_4283_bfb9_5c32327d6234);
 /// The domain this provider would use for its own passkeys; Windows requires one.
 const RP_ID: &str = "dvgamerr.app";
 const LOGO: &str = include_str!("../../assets/app/icon.svg");
@@ -123,17 +118,6 @@ unsafe extern "system" {
     fn WebAuthNPluginUpdateAuthenticatorDetails(details: *const UpdateDetails) -> HRESULT;
     fn WebAuthNPluginRemoveAuthenticator(clsid: *const GUID) -> HRESULT;
     fn WebAuthNPluginGetAuthenticatorState(clsid: *const GUID, state: *mut i32) -> HRESULT;
-    fn WebAuthNPluginGetOperationSigningPublicKey(
-        clsid: *const GUID,
-        length: *mut u32,
-        key: *mut *mut u8,
-    ) -> HRESULT;
-    fn WebAuthNPluginGetUserVerificationPublicKey(
-        clsid: *const GUID,
-        length: *mut u32,
-        key: *mut *mut u8,
-    ) -> HRESULT;
-    fn WebAuthNPluginFreePublicKeyResponse(key: *mut u8);
     fn WebAuthNPluginPerformUserVerification(
         request: *const VerificationRequest,
         length: *mut u32,
@@ -513,11 +497,7 @@ impl IPluginAuthenticator_Impl for Provider_Impl {
         };
         // SAFETY: as above.
         let signature = unsafe { bytes(request.signature, request.signature_length) };
-        if let Err(error) = verify(
-            WebAuthNPluginGetOperationSigningPublicKey,
-            &pending.hash,
-            signature,
-        ) {
+        if let Err(error) = signed::verify_request(&pending.hash, signature) {
             log(&format!("Cancellation refused: {error:#}"));
             return E_INVALIDARG;
         }
@@ -582,10 +562,11 @@ unsafe fn operate(
         )
     };
     let hash: [u8; 32] = Sha256::digest(encoded).into();
-    let question = match verify(WebAuthNPluginGetOperationSigningPublicKey, &hash, signature)
-        .and_then(|()| question(operation, encoded))
+    // The application checks all of this again, because other programs can reach it too.
+    match signed::verify_request(&hash, signature)
+        .and_then(|()| signed::question(operation, encoded))
     {
-        Ok(Some(question)) => question,
+        Ok(Some(_)) => {}
         Ok(None) => {
             log("The website accepts no key type that Harbor Vault can create");
             return NTE_NOT_SUPPORTED;
@@ -594,6 +575,11 @@ unsafe fn operate(
             log(&format!("{operation:?} refused: {error:#}"));
             return E_INVALIDARG;
         }
+    }
+    let ask = Request::Ask {
+        operation,
+        encoded: encoded.into(),
+        signature: signature.into(),
     };
     let cancel = Arc::new(Notify::new());
     {
@@ -609,7 +595,7 @@ unsafe fn operate(
         });
     }
     log(&format!("{operation:?} asked by Windows"));
-    let answer = answer(question, &request.transaction, &hash, &cancel);
+    let answer = answer(&ask, &request.transaction, &cancel);
     *PENDING.lock().expect("Provider state poisoned") = None;
     let (line, code) = match answer {
         Ok(Reply::Done(answer)) => {
@@ -642,18 +628,12 @@ unsafe fn operate(
 }
 
 /// Has the user approve in Harbor Vault, then confirms them with Windows Hello.
-fn answer(
-    question: Question,
-    transaction: &GUID,
-    hash: &[u8; 32],
-    cancel: &Notify,
-) -> Result<Reply> {
-    let request = Request::Ask(question);
+fn answer(request: &Request, transaction: &GUID, cancel: &Notify) -> Result<Reply> {
     let asked = runtime().block_on(async {
         tokio::select! {
             biased;
             () = cancel.notified() => None,
-            asked = ask_application(&request) => Some(asked),
+            asked = ask_application(request) => Some(asked),
         }
     });
     let Some(asked) = asked else {
@@ -664,20 +644,22 @@ fn answer(
         return Ok(reply);
     };
     log("Approved; asking Windows Hello");
-    if !confirm_user(window, &account, transaction, hash)? {
+    let Some(signature) = confirm_user(window, &account, transaction)? else {
         return Ok(Reply::Declined);
-    }
+    };
+    let verified = Request::Verified(signature);
     runtime().block_on(async {
         tokio::select! {
             biased;
             () = cancel.notified() => Ok(Reply::Declined),
-            reply = application.ask(&Request::Verified) => reply,
+            reply = application.ask(&verified) => reply,
         }
     })
 }
 
-/// Shows Windows Hello; false when the user dismissed it.
-fn confirm_user(window: usize, account: &str, transaction: &GUID, hash: &[u8; 32]) -> Result<bool> {
+/// Shows Windows Hello and returns its signature, which the application checks; `None` when the
+/// user dismissed it.
+fn confirm_user(window: usize, account: &str, transaction: &GUID) -> Result<Option<Vec<u8>>> {
     let account = wide(account);
     let hint = wide("Confirm that you want to use a passkey in Harbor Vault");
     let request = VerificationRequest {
@@ -691,18 +673,15 @@ fn confirm_user(window: usize, account: &str, transaction: &GUID, hash: &[u8; 32
     // SAFETY: everything in `request` outlives the call.
     let result = unsafe { WebAuthNPluginPerformUserVerification(&request, &mut length, &mut data) };
     if result == NTE_USER_CANCELLED {
-        return Ok(false);
+        return Ok(None);
     }
     result.ok().context("Windows Hello is unavailable")?;
     // SAFETY: a successful call returned `length` bytes, which are freed once after copying.
-    let signature = unsafe {
+    unsafe {
         let signature = bytes(data, length).to_vec();
         WebAuthNPluginFreeUserVerificationResponse(data);
-        signature
-    };
-    verify(WebAuthNPluginGetUserVerificationPublicKey, hash, &signature)
-        .context("Cannot confirm the Windows Hello result")?;
-    Ok(true)
+        Ok(Some(signature))
+    }
 }
 
 /// Opens Harbor Vault when it is not running, then waits for the user's answer.
@@ -726,143 +705,4 @@ async fn ask_application(question: &Request) -> Result<(Connection, Reply)> {
     let mut application = application.context("Harbor Vault did not start in time")?;
     let reply = application.ask(question).await?;
     Ok((application, reply))
-}
-
-/// Reads a CTAP request; `None` when the website does not accept ES256 keys.
-fn question(operation: Operation, encoded: &[u8]) -> Result<Option<Question>> {
-    // A request may keep its CTAP command byte; a CBOR map never starts with one.
-    let encoded = match encoded {
-        [1 | 2, rest @ ..] => rest,
-        _ => encoded,
-    };
-    let request: Value =
-        ciborium::from_reader(encoded).map_err(|_| anyhow::anyhow!("Unreadable request"))?;
-    fn entry<'a>(map: &'a Value, name: &Value) -> Option<&'a Value> {
-        map.as_map()?
-            .iter()
-            .find(|(key, _)| key == name)
-            .map(|(_, value)| value)
-    }
-    let field = |number: i64| entry(&request, &Value::Integer(number.into()));
-    let named = |map: &Value, name: &str| entry(map, &Value::Text(name.into())).cloned();
-    let text = |map: Option<&Value>, name: &str| {
-        named(map?, name)?
-            .into_text()
-            .ok()
-            .filter(|text| !text.is_empty())
-    };
-    let user = field(3);
-    let (site, hash, credentials) = match operation {
-        Operation::Create => {
-            let accepted = field(4)
-                .and_then(Value::as_array)
-                .context("The request names no key types")?;
-            let es256 = Some(Value::Integer((-7).into()));
-            if !accepted.iter().any(|kind| named(kind, "alg") == es256) {
-                return Ok(None);
-            }
-            (text(field(2), "id"), field(1), field(5))
-        }
-        Operation::SignIn => (
-            field(1).and_then(Value::as_text).map(str::to_owned),
-            field(2),
-            field(3),
-        ),
-    };
-    let site = site.context("The request names no website")?;
-    ensure!(site.len() <= 253, "The website name is too long");
-    let credentials = credentials
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|credential| {
-            named(credential, "id")
-                .and_then(|id| id.into_bytes().ok())
-                .context("The request names an unreadable passkey")
-        })
-        .collect::<Result<_>>()?;
-    let mut question = Question {
-        operation,
-        site,
-        site_name: String::new(),
-        user: vec![],
-        account: String::new(),
-        display_name: String::new(),
-        client_hash: hash
-            .and_then(Value::as_bytes)
-            .and_then(|hash| hash.as_slice().try_into().ok())
-            .context("The request has no client data hash")?,
-        credentials,
-    };
-    if operation == Operation::Create {
-        question.site_name = text(field(2), "name").unwrap_or_default();
-        question.display_name = text(user, "displayName").unwrap_or_default();
-        question.account = text(user, "name").unwrap_or_else(|| question.display_name.clone());
-        question.user = user
-            .and_then(|user| named(user, "id"))
-            .and_then(|id| id.into_bytes().ok())
-            .context("The request names no user")?;
-    }
-    Ok(Some(question))
-}
-
-/// Finds a public key that Windows created for this provider.
-type FindKey = unsafe extern "system" fn(*const GUID, *mut u32, *mut *mut u8) -> HRESULT;
-
-/// Accepts only a signature by that key.
-fn verify(find: FindKey, hash: &[u8; 32], signature: &[u8]) -> Result<()> {
-    struct Key(*mut u8);
-    impl Drop for Key {
-        fn drop(&mut self) {
-            // SAFETY: Windows allocated this key for us.
-            unsafe { WebAuthNPluginFreePublicKeyResponse(self.0) }
-        }
-    }
-    struct Handle(NCRYPT_HANDLE);
-    impl Drop for Handle {
-        fn drop(&mut self) {
-            // SAFETY: the handle was opened below and is freed once.
-            let _ = unsafe { NCryptFreeObject(self.0) };
-        }
-    }
-    let mut length = 0;
-    let mut key = ptr::null_mut();
-    // SAFETY: the output pointers are writable; the results are used only after success.
-    unsafe {
-        find(&CLSID, &mut length, &mut key)
-            .ok()
-            .context("No signing key from Windows")?;
-        let key = Key(key);
-        let blob = bytes(key.0, length);
-        let magic = blob.first_chunk().context("Invalid signing key")?;
-        let rsa = u32::from_le_bytes(*magic) == BCRYPT_RSAPUBLIC_MAGIC.0;
-        let mut provider = NCRYPT_PROV_HANDLE::default();
-        NCryptOpenStorageProvider(&mut provider, PCWSTR::null(), 0)?;
-        let _provider = Handle(NCRYPT_HANDLE(provider.0));
-        let mut handle = NCRYPT_KEY_HANDLE::default();
-        NCryptImportKey(
-            provider,
-            None,
-            BCRYPT_PUBLIC_KEY_BLOB,
-            None,
-            &mut handle,
-            blob,
-            NCRYPT_FLAGS(0),
-        )?;
-        let _handle = Handle(NCRYPT_HANDLE(handle.0));
-        let padding = BCRYPT_PSS_PADDING_INFO {
-            pszAlgId: BCRYPT_SHA256_ALGORITHM,
-            cbSalt: 32,
-        };
-        let (padding, flags) = if rsa {
-            (
-                Some(ptr::from_ref(&padding).cast::<c_void>()),
-                NCRYPT_PAD_PSS_FLAG,
-            )
-        } else {
-            (None, NCRYPT_FLAGS(0))
-        };
-        NCryptVerifySignature(handle, padding, hash, signature, flags)
-            .context("The request is not signed by Windows")
-    }
 }

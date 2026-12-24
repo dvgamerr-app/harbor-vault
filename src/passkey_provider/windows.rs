@@ -1,10 +1,11 @@
 //! The named pipe between the application and the provider process that Windows starts.
-use super::{Approval, Reply, Request};
+use super::{Approval, Reply, Request, signed};
 use crate::{
     native_messaging::{Announcement, ClientId, Event, Server, pipe_name, read_frame, write_frame},
     passkey::Passkey,
 };
 use anyhow::{Context, Result};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     io::{ErrorKind, Write},
@@ -28,6 +29,8 @@ fn scope() -> Result<PathBuf> {
 }
 
 struct Waiting {
+    /// Identifies the request that Windows Hello has to confirm.
+    hash: [u8; 32],
     task: AbortHandle,
     verified: Option<oneshot::Sender<()>>,
 }
@@ -47,7 +50,23 @@ pub(super) async fn listen(
                     let unlocked = unlocked.load(Ordering::Relaxed);
                     send(&server, client, &Reply::Unlocked(unlocked));
                 }
-                Ok(Request::Ask(question)) if !waiting.contains_key(&client) => {
+                Ok(Request::Ask {
+                    operation,
+                    encoded,
+                    signature,
+                }) if !waiting.contains_key(&client) => {
+                    let hash = Sha256::digest(&encoded).into();
+                    let question = signed::verify_request(&hash, &signature)
+                        .and_then(|()| signed::question(operation, &encoded))
+                        .and_then(|question| question.context("Unsupported key type"));
+                    let question = match question {
+                        Ok(question) => question,
+                        Err(error) => {
+                            eprintln!("Refused a passkey request: {error:#}");
+                            send(&server, client, &Reply::Failed);
+                            continue;
+                        }
+                    };
                     let (replies, mut answers) = mpsc::unbounded_channel();
                     let (verified, confirmation) = oneshot::channel();
                     let sent = approvals.try_send(Approval {
@@ -72,16 +91,20 @@ pub(super) async fn listen(
                     waiting.insert(
                         client,
                         Waiting {
+                            hash,
                             task: task.abort_handle(),
                             verified: Some(verified),
                         },
                     );
                 }
-                Ok(Request::Verified) if waiting.contains_key(&client) => {
-                    if let Some(verified) = waiting
-                        .get_mut(&client)
-                        .and_then(|request| request.verified.take())
-                    {
+                Ok(Request::Verified(signature)) if waiting.contains_key(&client) => {
+                    let request = waiting.get_mut(&client).expect("Checked above");
+                    if let Err(error) = signed::verify_user(&request.hash, &signature) {
+                        eprintln!("Refused a Windows Hello result: {error:#}");
+                        // As below, this ends the request in the window.
+                        request.task.abort();
+                        send(&server, client, &Reply::Failed);
+                    } else if let Some(verified) = request.verified.take() {
                         // A request that already ended has nobody left to tell.
                         let _ = verified.send(());
                     }

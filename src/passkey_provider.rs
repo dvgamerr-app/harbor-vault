@@ -1,4 +1,6 @@
 //! Carries passkey requests from the operating system's provider process to the open application.
+#[cfg(target_os = "windows")]
+use crate::passkey::Operation;
 use crate::passkey::Question;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
@@ -12,17 +14,25 @@ mod platform;
 #[path = "passkey_provider/windows.rs"]
 mod platform;
 #[cfg(target_os = "windows")]
+pub mod signed;
+#[cfg(target_os = "windows")]
 pub use platform::Connection;
 pub use platform::publish;
 
-/// What the provider process sends. Windows signed the request that a question was taken from.
+/// What the provider process sends. Any program of this user can send it too, so the application
+/// checks the signatures itself.
 #[cfg(target_os = "windows")]
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
     Unlocked,
-    Ask(Question),
-    /// Windows Hello confirmed the user, as [`Reply::Verify`] asked for.
-    Verified,
+    /// A CTAP request as Windows encoded and signed it.
+    Ask {
+        operation: Operation,
+        encoded: Vec<u8>,
+        signature: Vec<u8>,
+    },
+    /// The signature of Windows Hello for that request.
+    Verified(Vec<u8>),
 }
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Reply {

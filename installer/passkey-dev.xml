@@ -35,7 +35,7 @@
         <com:Extension Category="windows.comServer">
           <com:ComServer>
             <com:ExeServer Executable="harbor-vault-passkey.exe" Arguments="serve" DisplayName="Harbor Vault passkeys">
-              <!-- CLSID in src/passkey_server/windows.rs -->
+              <!-- CLSID in src/passkey_provider/signed.rs -->
               <com:Class Id="db98b120-a4d9-4283-bfb9-5c32327d6234" DisplayName="Harbor Vault passkeys" />
             </com:ExeServer>
           </com:ComServer>
