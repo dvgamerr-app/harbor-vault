@@ -41,6 +41,8 @@ pub mod notifications;
 pub mod organizations;
 mod ownership_events;
 pub mod passkey;
+#[cfg(target_os = "windows")]
+pub mod passkey_provider;
 pub mod password_change;
 pub mod password_display;
 pub mod password_history;
