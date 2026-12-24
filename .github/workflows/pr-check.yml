@@ -1,0 +1,27 @@
+name: PR checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    permissions:
+      contents: read
+      security-events: write # pr-quality.yml declares it
+    uses: dvgamerr-app/workflow-pr-quality-gate/.github/workflows/pr-quality.yml@3c1a0cc07818b93ee387308ab12c5002028e2a25 # v1.0.2
+    with:
+      install_command: "true" # Qlty needs no project dependencies
+      sarif_upload: false
+
+  report:
+    needs: [quality]
+    if: always() # the comment matters most when a check fails
+    permissions:
+      contents: read
+      pull-requests: write # pr-report.yml declares it
+    uses: dvgamerr-app/workflow-pr-quality-gate/.github/workflows/pr-report.yml@3c1a0cc07818b93ee387308ab12c5002028e2a25 # v1.0.2
+    with:
+      quality_checks: ${{ needs.quality.outputs.checks }}
