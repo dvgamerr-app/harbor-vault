@@ -126,7 +126,7 @@ Feature: ความปลอดภัยและความเป็นเ�
 | BR-send-policy-gate | Send ขึ้นกับ policy และชนิดที่เปิดใช้ | ต้อง confirm ก่อน delete หรือ remove auth | S-send |
 | BR-ssh-active-key | ไม่ sign ด้วย key ที่ไม่มีใน active vault | เคลียร์ remembered authorization เมื่อ lock หรือสลับบัญชี | S-ssh |
 | BR-ssh-approval-scope | remembered authorization แยก forwarded/local และ host | ต้นแบบอาจเก็บ public identity ขณะล็อก แต่ต้อง unlock ก่อน sign; GPUI เก็บเฉพาะ public key ไม่เก็บชื่อ และลบเมื่อ sign out สลับไปบัญชีที่ล็อก หรือปิด agent | S-ssh |
-| BR-passkey-user-verification | ต้องเคารพ reprompt และ userVerification | cancellation/unknown reprompt ห้ามถือว่ายืนยันแล้ว | S-fido |
+| BR-passkey-user-verification | ต้องเคารพ reprompt และ userVerification | การปลดล็อกคลังนับเป็นการยืนยันตัวผู้ใช้; รายการที่ตั้ง reprompt ต้องผ่าน Windows Hello; cancellation/unknown reprompt ห้ามถือว่ายืนยันแล้ว | S-fido |
 | BR-passkey-save-confirm | บันทึก credential ก่อนแจ้ง OS ว่าสำเร็จ | create/update ใช้ server; abort ไม่ควรทิ้งรายการใหม่ | S-fido |
 | BR-session-clipboard-clear | ต้นแบบขอ clearPendingClipboard เมื่อ lock/logout | ก่อน quit ล้างเฉพาะค่าที่แอปเคยเขียนและยังตรงกัน | S-app, S-clipboard |
 | BR-clipboard-delay | Copy จับ snapshot delay; copy ใหม่แทน deadline เดิม; default 5 นาที | expiry ล้างเฉพาะ exact text match แล้วทิ้ง ownership; Never ไม่ตั้ง deadline แต่ Lock/exit ยังล้างค่าของตน; setting ใหม่มีผลกับ Copy ถัดไป | S-clipboard-delay, N-clipboard-delay |
