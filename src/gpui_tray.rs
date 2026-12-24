@@ -72,6 +72,10 @@ impl TrayUi {
             && self.icon.as_ref().is_some_and(Tray::hide)
     }
 
+    pub(super) fn is_exiting(&self) -> bool {
+        self.exiting
+    }
+
     /// Finishes a close request: an exit that was refused must show why.
     pub(super) fn finish_close(&mut self, closing: bool) {
         if closing {

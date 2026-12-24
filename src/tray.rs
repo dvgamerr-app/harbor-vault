@@ -7,7 +7,7 @@ use std::{fs::File, io::Read, path::Path};
 #[path = "tray_windows.rs"]
 mod windows;
 #[cfg(target_os = "windows")]
-pub use windows::{Tray, reveal_running, set_start_at_login, starts_at_login};
+pub use windows::{Tray, allow_foreground, reveal_running, set_start_at_login, starts_at_login};
 
 const MAX_BYTES: usize = 4096;
 

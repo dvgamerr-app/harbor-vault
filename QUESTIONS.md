@@ -52,8 +52,8 @@
 - password/SSO/device login, two-step รวม WebAuthn, session timeout, PIN/Windows Hello unlock, push
 
 ยังต้องทำ:
-- **Passkey ของเว็บไซต์บน Windows/macOS ยังใช้ไม่ได้**: ยังไม่มี Windows COM authenticator adapter/แพ็กเกจลงทะเบียน และ macOS signed extension/IPC
-- passkey core ยังไม่มี OS user verification และไม่อ้างว่า sync แล้ว
+- **Passkey ของเว็บไซต์ยังไม่อยู่ในตัวติดตั้ง**: บน Windows สร้างและใช้ passkey ได้ผ่านแพ็กเกจทดสอบเท่านั้น ([installer/passkey-dev.ps1](installer/passkey-dev.ps1)) การแจกจริงต้องมีแพ็กเกจที่ลงนาม ส่วน macOS ยังไม่มี signed extension/IPC
+- passkey ถือว่าการปลดล็อกคลังคือการยืนยันตัวผู้ใช้ จึงขอแค่กด Approve; ถาม Windows Hello เฉพาะรายการที่เปิด master password reprompt ทดสอบแล้วกับ local vault, Vaultwarden 1.38.0 และสร้าง/เข้าเว็บจริงผ่าน Windows ใน local vault
 - Duo, legacy PEM SSH key, SSH agent forwarding, peer-process identity และการจำอนุมัติ SSH
 - ใบรับรอง code signing ของ Windows; มี updater ผ่าน GitHub Releases และ installer แบบไม่ลงนามแล้ว ([installer/build.ps1](installer/build.ps1)) (tray บน Windows มีแล้ว; autotype และ global shortcut ของมันอยู่หลัง flag ที่ต้นแบบปิดไว้ จึงเลื่อน)
 - OS secure memory และ security review

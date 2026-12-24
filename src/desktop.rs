@@ -1,5 +1,6 @@
 //! Personal-vault operations shared with the native GPUI interface.
 mod accounts;
+mod passkeys;
 mod row_actions;
 mod row_copy;
 use crate::{
@@ -2977,14 +2978,19 @@ impl DesktopVault {
                     &mut contents,
                     chrono::Utc::now(),
                 )?;
-                let old = std::mem::replace(&mut opened.data, contents);
-                if let Err(error) = vault::save(&self.path, opened) {
-                    opened.data = old;
-                    return Err(error);
-                }
-                Ok(())
+                Self::store_local(&self.path, opened, contents)
             }
         }
+    }
+
+    /// Writes the contents as they are; a failed write keeps the old ones.
+    fn store_local(path: &Path, opened: &mut Unlocked, contents: Contents) -> Result<()> {
+        let old = std::mem::replace(&mut opened.data, contents);
+        if let Err(error) = vault::save(path, opened) {
+            opened.data = old;
+            return Err(error);
+        }
+        Ok(())
     }
 
     /// Validates and persists an item before reporting success.
