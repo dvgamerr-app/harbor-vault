@@ -158,7 +158,7 @@ impl VaultUi {
                                     "Upload file"
                                 },
                             )
-                            .icon(gpui_component::Icon::default().path("icons/row-menu-attach.svg"))
+                            .icon("icons/row-menu-attach.svg")
                             .tooltip("Select a file to upload immediately · up to 500 MiB")
                             .disabled(blocked)
                             .on_click(cx.listener(

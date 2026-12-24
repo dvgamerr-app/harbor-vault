@@ -5,7 +5,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -136,7 +136,8 @@ impl Store {
         let previous = self.read()?;
         let mut state = previous.unwrap_or_default();
         change(&mut state);
-        if previous == Some(state) {
+        // A leftover pending file keeps `complete_state` failing until a write replaces it.
+        if previous == Some(state) && !self.path.with_extension("pending").try_exists()? {
             return Ok(());
         }
         let bytes = serde_json::to_vec(&Record {
@@ -152,21 +153,8 @@ impl Store {
             "Sharing state exceeds its size limit"
         );
         let pending = self.path.with_extension("pending");
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(&pending)
-            .context("Cannot save sharing state; previous and pending records retained")?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(pending, &self.path)
-            .context("Cannot replace sharing state; previous and pending records retained")
+        crate::atomic_file::replace(&pending, &self.path, &bytes)
+            .context("Cannot replace sharing state; previous data retained")
     }
     /// Writes source settings, preserving the most recently persisted lock timestamp.
     /// # Errors

@@ -446,42 +446,29 @@ impl VaultUi {
     }
 
     fn send_filters(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_none()
-            .p(px(3.))
-            .gap(px(2.))
-            .rounded(px(design::CONTROL_RADIUS))
-            .bg(rgb(design::BACKGROUND))
-            .border_1()
-            .border_color(rgb(LINE))
-            .children([(None, "All"), (Some(0), "Text"), (Some(1), "Files")].map(
-                |(kind, label)| {
-                    let count = self
-                        .send
-                        .rows
-                        .iter()
-                        .filter(|row| kind.is_none() || row.kind == kind)
-                        .count();
-                    Button::new(SharedString::from(format!("send-filter-{label}")))
-                        .ghost()
-                        .h(px(32.))
-                        .label(format!("{label}  {count}"))
-                        .disabled(busy)
-                        .when(self.send.filter == kind, |el| {
-                            el.bg(rgb(0xffffff))
-                                .text_color(rgb(design::BRAND))
-                                .shadow_sm()
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.send.filter = kind;
-                            cx.notify();
-                        }))
-                },
-            ))
+        segments().children([(None, "All"), (Some(0), "Text"), (Some(1), "Files")].map(
+            |(kind, label)| {
+                let count = self
+                    .send
+                    .rows
+                    .iter()
+                    .filter(|row| kind.is_none() || row.kind == kind)
+                    .count();
+                segment(
+                    format!("send-filter-{label}"),
+                    format!("{label}  {count}"),
+                    self.send.filter == kind,
+                )
+                .disabled(busy)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.send.filter = kind;
+                    cx.notify();
+                }))
+            },
+        ))
     }
 
-    fn send_sync(&self, busy: bool, cx: &mut Context<Self>) -> Button {
+    fn send_sync(&self, busy: bool, cx: &mut Context<Self>) -> AppButton {
         action("sync-sends", "Sync")
             .disabled(busy || !self.remote)
             .on_click(cx.listener(|this, _, _, cx| {
@@ -625,11 +612,9 @@ impl VaultUi {
                     .flex_1()
                     .min_w_0()
                     .child(
-                        Button::new(("send-name", index))
-                            .link()
+                        AppButton::new(("send-name", index), Look::Link)
                             .w_full()
                             .h(px(24.))
-                            .px_0()
                             .overflow_hidden()
                             .justify_start()
                             .tooltip(row.name.to_string())
@@ -684,38 +669,33 @@ impl VaultUi {
             )
             .when(readable, |el| {
                 el.child(
-                    action(
-                        SharedString::from(format!("send-copy-{index}")),
-                        "Copy link",
-                    )
-                    .flex_none()
-                    .disabled(busy || copy.is_none())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if let Some((id, target)) = &copy {
-                            this.copy_send_link(target, id, window, cx);
-                        }
-                    })),
+                    icon_button(format!("send-copy-{index}"), COPY, "Copy link")
+                        .disabled(busy || copy.is_none())
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            if let Some((id, target)) = &copy {
+                                this.copy_send_link(target, id, window, cx);
+                            }
+                        })),
                 )
             })
             .child(
-                Button::new(("send-options", index))
-                    .ghost()
-                    .label("⋮")
-                    .w(px(design::CONTROL_HEIGHT))
-                    .h(px(design::CONTROL_HEIGHT))
-                    .tooltip("Send actions")
-                    .disabled(busy || options.is_none())
-                    .dropdown_menu(move |menu, _, _| match &options {
-                        Some((id, target)) => self::menu(
-                            owner.clone(),
-                            target.clone(),
-                            id.clone(),
-                            readable,
-                            remove,
-                            menu,
-                        ),
-                        None => menu,
-                    }),
+                icon_button(
+                    format!("send-options-{index}"),
+                    "icons/row-menu-more-vertical.svg",
+                    "Send actions",
+                )
+                .disabled(busy || options.is_none())
+                .dropdown_menu(move |menu, _, _| match &options {
+                    Some((id, target)) => self::menu(
+                        owner.clone(),
+                        target.clone(),
+                        id.clone(),
+                        readable,
+                        remove,
+                        menu,
+                    ),
+                    None => menu,
+                }),
             )
             .into_any_element()
     }
@@ -731,8 +711,9 @@ impl VaultUi {
             .and_then(|backend| backend.send_link(id));
         match result {
             Ok(link) => {
-                self.copy_to_clipboard(link, window, cx);
-                self.toasts.copied("Send link copied.");
+                if self.copy_to_clipboard(link, window, cx) {
+                    self.toasts.copied("Send link copied.");
+                }
             }
             Err(error) => self.error = format!("{error:#}"),
         };
@@ -770,24 +751,19 @@ impl VaultUi {
                 } else {
                     "Remove authentication?"
                 })
-                .confirm()
                 .w(px(480.))
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text(if delete { "Delete" } else { "Remove" })
-                        .cancel_text("Cancel"),
-                )
                 .child(if delete {
                     "This permanently deletes the Send and its shared content."
                 } else {
                     "Recipients will no longer need the current password or email verification."
                 })
+                .ask(if delete { "Delete" } else { "Remove" }, "Cancel", true)
                 .on_ok(move |_, _, cx| {
                     let _ = accept.update(cx, |this, cx| {
+                        this.send.confirming = false;
                         if this.send_target(&target).is_err() {
                             return;
                         }
-                        this.send.confirming = false;
                         this.submit_send_action(&target, &id, delete, cx);
                     });
                     true
@@ -802,6 +778,7 @@ impl VaultUi {
                     });
                     true
                 })
+                .dialog()
         });
     }
     fn submit_send_action(

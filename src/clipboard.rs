@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::Path,
     time::{Duration, Instant},
 };
@@ -196,20 +196,87 @@ fn update(base: &Path, account: &ActiveAccount, edit: impl FnOnce(&mut Entry)) -
     );
     let path = base.with_extension("clipboard-settings");
     let pending = base.with_extension("clipboard-settings.pending");
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&pending)
-        .context("Cannot save clipboard settings; previous pending file retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, &path)
-        .context("Cannot replace clipboard settings; previous and pending files retained")?;
+    crate::atomic_file::replace(&pending, &path, &bytes)
+        .context("Cannot replace clipboard settings; previous data retained")?;
     Ok(())
+}
+
+/// Copies text that Windows keeps out of clipboard history and cloud sync.
+///
+/// # Errors
+/// Fails when another program holds the clipboard or it refuses the text.
+#[cfg(target_os = "windows")]
+pub fn write_private(text: &str) -> Result<()> {
+    use windows_sys::Win32::{
+        Foundation::GlobalFree,
+        System::{
+            DataExchange::{
+                CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW,
+                SetClipboardData,
+            },
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+        },
+    };
+    const CF_UNICODETEXT: u32 = 13;
+    struct Open;
+    impl Drop for Open {
+        fn drop(&mut self) {
+            // SAFETY: this guard exists only while this thread has the clipboard open.
+            unsafe { CloseClipboard() };
+        }
+    }
+    fn set(format: u32, bytes: &[u8]) -> Result<()> {
+        ensure!(format != 0, "Cannot register a clipboard format");
+        // SAFETY: the allocation is as long as the copy, and the clipboard owns it on success.
+        unsafe {
+            let memory = GlobalAlloc(GMEM_MOVEABLE, bytes.len());
+            let target = if memory.is_null() {
+                std::ptr::null_mut()
+            } else {
+                GlobalLock(memory)
+            };
+            if target.is_null() {
+                GlobalFree(memory);
+                anyhow::bail!("Out of memory");
+            }
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), target.cast(), bytes.len());
+            GlobalUnlock(memory);
+            if SetClipboardData(format, memory).is_null() {
+                let error = std::io::Error::last_os_error();
+                GlobalFree(memory);
+                return Err(error).context("Windows refused the clipboard text");
+            }
+        }
+        Ok(())
+    }
+    fn named(name: &str) -> u32 {
+        let name: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        // SAFETY: the name is NUL-terminated and outlives the call.
+        unsafe { RegisterClipboardFormatW(name.as_ptr()) }
+    }
+    let text: Zeroizing<Vec<u8>> = Zeroizing::new(
+        text.encode_utf16()
+            .chain([0])
+            .flat_map(u16::to_ne_bytes)
+            .collect(),
+    );
+    // Other programs hold the clipboard for moments at a time.
+    let mut tries = 0;
+    // SAFETY: a null window is allowed; the guard below closes the clipboard.
+    while unsafe { OpenClipboard(std::ptr::null_mut()) } == 0 {
+        tries += 1;
+        ensure!(tries < 10, "Another program is using the clipboard");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let _open = Open;
+    // SAFETY: this thread has the clipboard open.
+    ensure!(
+        unsafe { EmptyClipboard() } != 0,
+        "Cannot clear the clipboard"
+    );
+    let no = 0u32.to_ne_bytes();
+    set(named("ExcludeClipboardContentFromMonitorProcessing"), &no)?;
+    set(named("CanIncludeInClipboardHistory"), &no)?;
+    set(named("CanUploadToCloudClipboard"), &no)?;
+    set(CF_UNICODETEXT, &text)
 }

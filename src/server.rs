@@ -54,14 +54,16 @@ pub enum BatchLifecycle {
 pub fn device_id() -> Result<String> {
     let path = crate::vault::path()?.with_extension("device");
     match std::fs::read_to_string(&path) {
-        Ok(id) => {
+        // An empty file is left by an interrupted first run.
+        Ok(id) if !id.is_empty() => {
             ensure!(
                 id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'),
                 "Invalid saved device identifier"
             );
             Ok(id)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => {
             let mut bytes = [0; 16];
             OsRng.fill_bytes(&mut bytes);
             bytes[6] = (bytes[6] & 15) | 64;
@@ -76,15 +78,13 @@ pub fn device_id() -> Result<String> {
                     )
                 })
                 .collect::<String>();
-            use std::io::Write;
-            std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)?
-                .write_all(id.as_bytes())?;
+            crate::atomic_file::replace(
+                &path.with_extension("device.pending"),
+                &path,
+                id.as_bytes(),
+            )?;
             Ok(id)
         }
-        Err(e) => Err(e.into()),
     }
 }
 impl Endpoints {
@@ -147,6 +147,21 @@ fn failure_text(bytes: &[u8]) -> String {
     }
 }
 
+/// The explanation of a refused request, or nothing when the reply has none.
+fn failure_reason(reply: &Value) -> String {
+    let message = crate::password_prelogin::property(reply, "Message");
+    message
+        .as_str()
+        .unwrap_or_default()
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(160)
+        .collect()
+}
+
 pub(crate) fn response(response: reqwest::blocking::Response) -> Result<Value> {
     let status = response.status();
     let path = response.url().path().to_owned();
@@ -170,9 +185,13 @@ pub(crate) fn response(response: reqwest::blocking::Response) -> Result<Value> {
             "The server failed with {status} at {path}. {}",
             failure_text(&bytes)
         );
-        bail!(
-            "Server returned {status}. Check your credentials, verification code and server address"
-        );
+        let reason = failure_reason(&v);
+        if path.ends_with("/connect/token") || reason.is_empty() {
+            bail!(
+                "Server returned {status}. Check your credentials, verification code and server address"
+            );
+        }
+        bail!("Server returned {status}: {reason}");
     }
     if bytes.is_empty() {
         return Ok(Value::Null);
@@ -212,7 +231,7 @@ pub(crate) fn validate_kdf(settings: &Value) -> Result<()> {
                 .context("Missing Argon2 parallelism")?;
             ensure!(
                 (1..=10).contains(&iterations)
-                    && (16..=256).contains(&memory)
+                    && (16..=1024).contains(&memory)
                     && (1..=16).contains(&parallel),
                 "Unsupported Argon2 cost"
             );
@@ -2437,16 +2456,24 @@ impl Session {
     fn request(&mut self, method: Method, path: &str, body: Option<&Value>) -> Result<Value> {
         self.search_cache.get_mut().clear();
         self.refresh_access()?;
-        let mut req = self
-            .client
-            .request(method, format!("{}{path}", self.endpoints.api))
-            .bearer_auth(self.access.as_str());
-        if let Some(body) = body {
-            req = req.json(body);
+        let send = |session: &Self| {
+            let mut req = session
+                .client
+                .request(method.clone(), format!("{}{path}", session.endpoints.api))
+                .bearer_auth(session.access.as_str());
+            if let Some(body) = body {
+                req = req.json(body);
+            }
+            req.send()
+                .context("Server request failed; sync again before retrying changes")
+        };
+        let mut res = send(self)?;
+        if res.status() == reqwest::StatusCode::UNAUTHORIZED {
+            // The token ended early, for example across sleep. The server did nothing yet.
+            self.expires = Instant::now();
+            self.refresh_access()?;
+            res = send(self)?;
         }
-        let res = req
-            .send()
-            .context("Server request failed; sync again before retrying changes")?;
         if res.status().is_success()
             && (res.status() == reqwest::StatusCode::NO_CONTENT || res.content_length() == Some(0))
         {
@@ -2651,7 +2678,9 @@ impl Session {
         for folder in v["folders"].as_array().context("Missing server folders")? {
             folders.insert(
                 required(folder, "id")?.into(),
-                field(folder, "name", &self.key)?,
+                // One damaged name must not stop Sync; renaming the folder repairs it.
+                field(folder, "name", &self.key)
+                    .unwrap_or_else(|_| "[error: cannot decrypt]".into()),
             );
         }
         let mut data = Contents::default();
@@ -3257,6 +3286,7 @@ impl Session {
                         .to_string()
                         .into();
                 }
+                crate::server_blob::attachments_request(&mut body)?;
                 Ok(body)
             }
         }

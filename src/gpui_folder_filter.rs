@@ -329,8 +329,8 @@ impl VaultUi {
                 }),
             )
             .trigger(
-                Button::new("my-folders")
-                    .label(label)
+                action("my-folders", label)
+                    .trailing_icon("icons/chevron-down.svg")
                     .disabled(self.job.is_some() || self.editor.is_some()),
             )
             .content(move |_, window, cx| {
@@ -446,23 +446,24 @@ impl VaultUi {
                                     .gap(px(design::SPACE_1))
                                     .pl(px(option.depth as f32 * 16.))
                                     .child(if expandable {
-                                        Button::new(SharedString::from(format!(
-                                            "folder-expand-{key}"
-                                        )))
-                                        .ghost()
-                                        .tab_stop(false)
-                                        .label(if option.expanded { "▾" } else { "▸" })
-                                        .w(px(28.))
-                                        .h(px(36.))
-                                        .tooltip(format!(
-                                            "{} {}",
+                                        icon_button(
+                                            format!("folder-expand-{key}"),
                                             if option.expanded {
-                                                "Collapse"
+                                                "icons/chevron-down.svg"
                                             } else {
-                                                "Expand"
+                                                "icons/chevron-right.svg"
                                             },
-                                            option.label
-                                        ))
+                                            format!(
+                                                "{} {}",
+                                                if option.expanded {
+                                                    "Collapse"
+                                                } else {
+                                                    "Expand"
+                                                },
+                                                option.label
+                                            ),
+                                        )
+                                        .tab_stop(false)
                                         .disabled(disabled)
                                         .on_click(move |_, window, cx| {
                                             expand_view.update(cx, |this, cx| {
@@ -473,13 +474,16 @@ impl VaultUi {
                                         })
                                         .into_any_element()
                                     } else {
-                                        div().w(px(28.)).flex_none().into_any_element()
+                                        div()
+                                            .w(px(design::ROW_CONTROL_HEIGHT))
+                                            .flex_none()
+                                            .into_any_element()
                                     })
                                     .child(
-                                        Button::new(SharedString::from(format!(
-                                            "folder-choice-{key}"
-                                        )))
-                                        .ghost()
+                                        AppButton::new(
+                                            SharedString::from(format!("folder-choice-{key}")),
+                                            Look::Plain,
+                                        )
                                         .tab_stop(false)
                                         .child(
                                             div()
@@ -545,9 +549,7 @@ impl VaultUi {
                     )
                     .when(!selected.is_empty(), |view| {
                         view.child(
-                            Button::new("clear-folders")
-                                .ghost()
-                                .label("Clear selection")
+                            text_link("clear-folders", "Clear selection")
                                 .disabled(disabled || selected.is_empty())
                                 .on_click(move |_, window, cx| {
                                     clear_view.update(cx, |this, cx| {

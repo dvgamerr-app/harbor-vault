@@ -93,7 +93,10 @@ pub(super) fn restore(
     let received = chrono::Utc::now().timestamp();
     let received_at = Instant::now();
     let (status, reply) = login_challenge::token_reply(response)?;
-    control.check()?;
+    // After success the old refresh token may be spent: save the new one before honoring Cancel.
+    if status != StatusCode::OK {
+        control.check()?;
+    }
     if status == StatusCode::BAD_REQUEST && reply.0["error"].as_str() == Some("invalid_grant") {
         return Err(SessionExpired.into());
     }

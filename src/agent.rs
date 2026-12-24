@@ -120,8 +120,7 @@ pub fn save_known(base: &Path, known: &[Vec<u8>]) -> Result<()> {
     }
     let keys: Vec<_> = known.iter().map(|key| STANDARD.encode(key)).collect();
     let pending = base.with_extension("ssh-public-keys.pending");
-    std::fs::write(&pending, serde_json::to_vec(&keys)?)
-        .and_then(|()| std::fs::rename(&pending, &path))
+    crate::atomic_file::replace(&pending, &path, &serde_json::to_vec(&keys)?)
         .context("Cannot remember SSH public keys")
 }
 
@@ -374,6 +373,7 @@ pub(crate) async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
     approvals: mpsc::Sender<Approval>,
 ) -> Result<()> {
     let mut binding: Option<(Vec<u8>, String)> = None;
+    let mut bound = false;
     loop {
         let length = match timeout(Duration::from_secs(120), stream.read_u32()).await {
             Ok(Ok(n)) => n as usize,
@@ -386,24 +386,25 @@ pub(crate) async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
         let mut body = vec![0; length];
         timeout(Duration::from_secs(10), stream.read_exact(&mut body)).await??;
         if body[0] == 27 {
-            let result = if binding.is_none() {
-                verify_binding(&body[1..])
+            let result = if bound {
+                Err(anyhow::anyhow!("Repeated session binding is not supported"))
             } else {
-                anyhow::bail!("Repeated session binding is not supported")
+                verify_binding(&body[1..])
             };
-            match result {
-                Ok(value) => {
-                    binding = Some(value);
-                    stream.write_u32(1).await?;
-                    stream.write_all(&[6]).await?;
-                    continue;
-                }
+            bound = true;
+            let reply = if result.is_ok() { 6 } else { 5 };
+            // Without a verified host every signature on this connection needs its own approval.
+            binding = match result {
+                Ok(value) => Some(value),
                 Err(error) => {
-                    stream.write_u32(1).await?;
-                    stream.write_all(&[5]).await?;
-                    return Err(error);
+                    shared.lock().expect("Agent state poisoned").status =
+                        format!("SSH server not verified: {error}");
+                    None
                 }
-            }
+            };
+            stream.write_u32(1).await?;
+            stream.write_all(&[reply]).await?;
+            continue;
         }
         if body[0] == 13
             && let Some((session, _)) = &binding

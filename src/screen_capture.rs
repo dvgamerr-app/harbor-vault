@@ -4,7 +4,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{File, OpenOptions},
-    io::{Read, Write},
+    io::Read,
     path::PathBuf,
 };
 
@@ -40,13 +40,6 @@ impl Store {
     }
 
     fn read(&self) -> Result<Option<bool>> {
-        ensure!(
-            !self
-                .base
-                .with_extension("capture-settings.pending")
-                .try_exists()?,
-            "Capture settings have a pending update; existing files retained"
-        );
         let file = match File::open(self.base.with_extension("capture-settings")) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -71,7 +64,8 @@ impl Store {
 
     pub fn save(&self, prevent: bool) -> Result<()> {
         let _lock = self.lock()?;
-        if self.read()? == Some(prevent) {
+        // An explicit choice may replace settings that can no longer be read.
+        if self.read().is_ok_and(|saved| saved == Some(prevent)) {
             return Ok(());
         }
         let bytes = serde_json::to_vec(&Record {
@@ -79,15 +73,12 @@ impl Store {
             prevent_screenshots: prevent,
         })?;
         let pending = self.base.with_extension("capture-settings.pending");
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&pending)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(pending, self.base.with_extension("capture-settings"))
-            .context("Cannot replace capture settings; previous and pending files retained")
+        crate::atomic_file::replace(
+            &pending,
+            &self.base.with_extension("capture-settings"),
+            &bytes,
+        )
+        .context("Cannot replace capture settings; previous data retained")
     }
 }
 

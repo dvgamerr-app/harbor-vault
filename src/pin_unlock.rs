@@ -20,7 +20,7 @@ use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
@@ -97,10 +97,6 @@ pub(crate) fn read_record<T: DeserializeOwned>(
     account: &SavedAccount,
     kind: &str,
 ) -> Result<Option<T>> {
-    ensure!(
-        !path.with_extension("pending").try_exists()?,
-        "Quick-unlock data has a pending update; turn it off and set it up again"
-    );
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -129,15 +125,8 @@ pub(crate) fn write_record<T: Serialize>(
     let sealed = device_seal::seal(&plain, &entropy(account, kind)?)?;
     fs::create_dir_all(path.parent().context("Missing quick-unlock directory")?)?;
     let pending = path.with_extension("pending");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&pending)
-        .context("Cannot stage quick-unlock data; previous data retained")?;
-    file.write_all(&sealed)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(pending, path).context("Cannot replace quick-unlock data")
+    crate::atomic_file::replace(&pending, path, &sealed)
+        .context("Cannot replace quick-unlock data; previous data retained")
 }
 
 pub(crate) fn remove_files(paths: &[PathBuf]) -> Result<()> {

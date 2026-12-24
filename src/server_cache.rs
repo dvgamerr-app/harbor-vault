@@ -577,7 +577,7 @@ pub(crate) fn has_shared_account(
     email: &str,
 ) -> Result<bool> {
     let path = shared_path(base, endpoints, email)?;
-    Ok(path.try_exists()? || path.with_extension("pending").try_exists()?)
+    Ok(path.try_exists()?)
 }
 
 fn file_digest(path: &Path) -> Result<[u8; 32]> {
@@ -951,24 +951,8 @@ impl Cache {
             preserve_v1(path)?;
         }
         let pending = path.with_extension("pending");
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut file=options.open(&pending).context("Cannot save account cache; resolve the previous pending encrypted file before retrying")?;
-        (|| -> Result<()> {
-            file.write_all(&bytes)?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&pending, path)?;
-            Ok(())
-        })()
-        .context(
-            "Account cache save failed; previous cache and pending encrypted data were retained",
-        )
+        crate::atomic_file::replace(&pending, path, &bytes)
+            .context("Account cache save failed; the previous cache was kept")
     }
 
     pub(crate) fn open(
@@ -1235,7 +1219,7 @@ mod tests {
         let path = cache.path.as_ref().unwrap();
         let mut envelope: serde_json::Value =
             serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-        envelope["header"]["kdf"]["kdfMemory"] = 1024.into();
+        envelope["header"]["kdf"]["kdfMemory"] = 2048.into();
         std::fs::write(path, serde_json::to_vec(&envelope).unwrap()).unwrap();
         let failure = Cache::open(&base, "Bitwarden US", "owner@example.test", "test-password")
             .err()
@@ -1314,7 +1298,7 @@ mod tests {
     }
 
     #[test]
-    fn interrupted_write_retains_previous_cache_and_pending_file() {
+    fn interrupted_write_does_not_block_the_next_one() {
         let (base, header, snapshot) = fixture();
         let master = crate::server::derive("test-password", &header.email, &header.kdf).unwrap();
         let mut cache = Cache::new(header, &master);
@@ -1324,9 +1308,9 @@ mod tests {
         let before = std::fs::read(path).unwrap();
         let pending = path.with_extension("pending");
         std::fs::write(&pending, b"interrupted encrypted write").unwrap();
-        assert!(cache.write(snapshot.clone()).is_err());
-        assert_eq!(std::fs::read(path).unwrap(), before);
-        assert!(pending.exists());
+        cache.write(snapshot.clone()).unwrap();
+        assert_ne!(std::fs::read(path).unwrap(), before);
+        assert!(!pending.exists());
         cache.forget_attached().unwrap();
         assert!(!path.exists() && !pending.exists());
         assert!(Cache::open(&base, "Bitwarden US", "owner@example.test", "test-password").is_err());

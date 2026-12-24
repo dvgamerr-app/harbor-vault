@@ -8,7 +8,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
@@ -154,16 +154,8 @@ pub(crate) fn save(base: &Path, snapshot: &Snapshot) -> Result<()> {
             .context("Invalid authenticated account directory")?,
     )?;
     let pending = path.with_extension("pending");
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&pending)
-        .context("Cannot save authenticated account; previous pending file retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, &path)
-        .context("Cannot replace authenticated account; previous and pending files retained")
+    crate::atomic_file::replace(&pending, &path, &bytes)
+        .context("Cannot replace authenticated account; previous data retained")
 }
 pub(crate) fn load(base: &Path, account: &SavedAccount, device: &str) -> Result<Option<Snapshot>> {
     let expected = binding(account, device)?;

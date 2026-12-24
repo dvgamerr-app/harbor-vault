@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
@@ -120,7 +120,7 @@ impl Account {
     }
     /// Revalidates disk identity/settings and actual TDE proof before participation.
     /// # Errors
-    /// Rejects changed/tampered/pending context, settings, or device proof.
+    /// Rejects changed/tampered context, settings, or device proof.
     pub fn participates(&self, base: &Path, device: &str) -> Result<bool> {
         Ok(self.permits_live_sharing(base, device)? && self.context.feature_enabled)
     }
@@ -214,11 +214,11 @@ struct Envelope {
 
 /// Reads only a protected account context; absent metadata never falls back to a cache header.
 /// # Errors
-/// Reports bad bindings, corrupt/oversized/pending records and unavailable DPAPI.
+/// Reports bad bindings, corrupt/oversized records and unavailable DPAPI.
 pub fn load(base: &Path, account: &SavedAccount, device: &str) -> Result<Option<Account>> {
     Binding::new(account, device)?;
     let path = path(base, account)?;
-    if !path.try_exists()? && !path.with_extension("pending").try_exists()? {
+    if !path.try_exists()? {
         return Ok(None);
     }
     let _lock = lock(&path)?;
@@ -228,10 +228,6 @@ pub fn load(base: &Path, account: &SavedAccount, device: &str) -> Result<Option<
 fn read(base: &Path, account: &SavedAccount, device: &str) -> Result<Option<Account>> {
     let binding = Binding::new(account, device)?;
     let path = path(base, account)?;
-    ensure!(
-        !path.with_extension("pending").try_exists()?,
-        "Account context has a pending update"
-    );
     let file = match fs::File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -338,16 +334,8 @@ pub(crate) fn save(
         bytes.len() <= MAX_FILE,
         "Protected account context exceeds its size limit"
     );
-    let mut file = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path.with_extension("pending"))
-        .context("Cannot stage account context; previous data retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(path.with_extension("pending"), path)
-        .context("Cannot replace account context; previous and pending files retained")
+    crate::atomic_file::replace(&path.with_extension("pending"), &path, &bytes)
+        .context("Cannot replace account context; previous data retained")
 }
 pub(crate) fn forget(base: &Path, account: &SavedAccount) -> Result<()> {
     let path = path(base, account)?;
@@ -371,7 +359,7 @@ pub(crate) fn forget(base: &Path, account: &SavedAccount) -> Result<()> {
 }
 /// Enumerates validated logged-in contexts; one invalid record reports an error.
 /// # Errors
-/// Rejects invalid filenames, DPAPI bindings and pending records without exposing keys.
+/// Rejects invalid filenames, and DPAPI bindings without exposing keys.
 pub fn accounts(base: &Path, device: &str) -> Result<Vec<Account>> {
     let _catalog = catalog_lock(base)?;
     let entries = match fs::read_dir(base.with_extension("account-contexts")) {
@@ -387,8 +375,7 @@ pub fn accounts(base: &Path, device: &str) -> Result<Vec<Account>> {
             "Unexpected directory in account contexts"
         );
         match entry.path().extension().and_then(|v| v.to_str()) {
-            Some("lock") => continue,
-            Some("pending") => anyhow::bail!("Account context has a pending update"),
+            Some("lock" | "pending") => continue,
             Some("json") => {}
             _ => anyhow::bail!("Unexpected account context file"),
         }

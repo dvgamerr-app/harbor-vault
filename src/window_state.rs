@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 
@@ -145,12 +145,6 @@ pub struct WindowState {
 }
 
 pub fn load(base: &Path) -> Result<Option<WindowState>> {
-    ensure!(
-        !base
-            .with_extension("window-settings.pending")
-            .try_exists()?,
-        "Window settings have a pending update; existing files retained"
-    );
     let file = match fs::File::open(base.with_extension("window-settings")) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -192,19 +186,6 @@ pub fn save(base: &Path, state: WindowState) -> Result<()> {
         "Window settings exceed their size limit"
     );
     let pending = base.with_extension("window-settings.pending");
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&pending)
-        .context("Cannot save window settings; previous pending file retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, base.with_extension("window-settings"))
-        .context("Cannot replace window settings; previous and pending files retained")
+    crate::atomic_file::replace(&pending, &base.with_extension("window-settings"), &bytes)
+        .context("Cannot replace window settings; previous data retained")
 }

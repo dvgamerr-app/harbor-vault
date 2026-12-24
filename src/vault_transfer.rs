@@ -555,11 +555,43 @@ pub fn parse_csv(bytes: &[u8]) -> Result<Contents> {
     Ok(staged)
 }
 
+/// Every column the importer reads, with the older names of the login columns.
+const CSV_COLUMNS: [&str; 16] = [
+    "folder",
+    "favorite",
+    "type",
+    "name",
+    "notes",
+    "fields",
+    "reprompt",
+    "archivedDate",
+    "login_uri",
+    "login_username",
+    "login_password",
+    "login_totp",
+    "uri",
+    "username",
+    "password",
+    "totp",
+];
+
 /// Rewrites personal CSV as a plaintext export document; a folder's name is also its ID.
 pub(crate) fn csv_document(bytes: &[u8]) -> Result<Json> {
     let rows = crate::csv_import::rows(bytes)?;
     ensure!(rows.len() > 1, "CSV contains no items");
     let header = &rows[0];
+    // Names are not repeated: without a header row they would be somebody's data.
+    if let Some(index) = header.iter().enumerate().position(|(index, name)| {
+        !CSV_COLUMNS.contains(&name.strip_prefix('\u{feff}').unwrap_or(name))
+            && rows[1..]
+                .iter()
+                .any(|row| row.get(index).is_some_and(|value| !value.is_empty()))
+    }) {
+        bail!(
+            "CSV column {} is not part of the Bitwarden format; nothing was imported. Export the file from Bitwarden, or rename or remove that column",
+            index + 1
+        );
+    }
     let mut folders: Vec<String> = Vec::new();
     let mut items = Json(Value::Array(Vec::new()));
     for (index, row) in rows[1..].iter().enumerate() {

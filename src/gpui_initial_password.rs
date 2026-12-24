@@ -1,7 +1,7 @@
 //! Native source initial-password form, warning and logout dialogs.
-use super::{CancelSso, INK, JobKind, LINE, MUTED, VaultUi, action, field, primary_action};
+use super::{Ask, CancelSso, INK, JobKind, LINE, MUTED, VaultUi, action, field, primary_action};
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
-use gpui_component::{Disableable, WindowExt, checkbox::Checkbox, dialog::DialogButtonProps};
+use gpui_component::{Disableable, WindowExt, checkbox::Checkbox};
 use harbor_vault::{
     design,
     signup::PasswordForm,
@@ -111,14 +111,9 @@ impl VaultUi {
             let no = weak.clone();
             dialog
                 .title(title)
-                .confirm()
                 .w(px(520.))
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text("Yes")
-                        .cancel_text("No"),
-                )
                 .child(div().child(message))
+                .ask("Yes", "No", false)
                 .on_ok(move |_, _, cx| {
                     if let Err(error) = yes.update(cx, |this, cx| {
                         let control = Arc::new(TransferControl::default());
@@ -143,6 +138,7 @@ impl VaultUi {
                     }
                     true
                 })
+                .dialog()
         });
     }
     fn edit_initial_password_ui(&mut self, cx: &mut Context<Self>) {
@@ -173,14 +169,9 @@ impl VaultUi {
             let weak = weak.clone();
             dialog
                 .title("Log out")
-                .confirm()
                 .w(px(496.))
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text("Log out")
-                        .cancel_text("Cancel"),
-                )
                 .child(div().child("Are you sure you want to log out?"))
+                .ask("Log out", "Cancel", false)
                 .on_ok(move |_, _, cx| {
                     if let Err(error) = weak.update(cx, |this, cx| {
                         this.start_job(
@@ -193,6 +184,7 @@ impl VaultUi {
                     }
                     true
                 })
+                .dialog()
         });
     }
     pub(super) fn initial_password_card(&self, cx: &mut Context<Self>) -> gpui::AnyElement {

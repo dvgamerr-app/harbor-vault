@@ -1,11 +1,7 @@
 //! Remembers the sign-in screen choice (local vs server, server, email); never a secret.
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{
-    fs,
-    io::{Read, Write},
-    path::Path,
-};
+use std::{fs, io::Read, path::Path};
 
 const MAX_BYTES: usize = 4096;
 
@@ -27,10 +23,6 @@ fn file(base: &Path) -> std::path::PathBuf {
 
 /// Returns absent settings only when no file exists; damaged settings remain on disk.
 pub fn load(base: &Path) -> Result<Option<LoginPrefs>> {
-    ensure!(
-        !base.with_extension("login.pending").try_exists()?,
-        "Sign-in settings have a pending update; existing files retained"
-    );
     let file = match fs::File::open(file(base)) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -56,19 +48,6 @@ pub fn save(base: &Path, prefs: &LoginPrefs) -> Result<()> {
     ensure!(bytes.len() <= MAX_BYTES, "Sign-in settings are too large");
     let path = file(base);
     let pending = path.with_extension("login.pending");
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&pending)
-        .context("Cannot save sign-in settings; existing pending file retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, &path)
-        .context("Cannot replace sign-in settings; previous and pending files retained")
+    crate::atomic_file::replace(&pending, &path, &bytes)
+        .context("Cannot replace sign-in settings; previous data retained")
 }

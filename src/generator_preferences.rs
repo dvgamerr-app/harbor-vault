@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
-    io::{Read, Write},
+    io::Read,
     path::{Path, PathBuf},
 };
 use zeroize::Zeroizing;
@@ -220,21 +220,8 @@ fn write(base: &Path, preferences: &Preferences) -> Result<()> {
         "Generator settings exceed their size limit"
     );
     let pending = base.with_extension("generator-settings.pending");
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&pending)
-        .context("Cannot save generator settings; previous pending file retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, base.with_extension("generator-settings"))
-        .context("Cannot replace generator settings; previous and pending files retained")
+    crate::atomic_file::replace(&pending, &base.with_extension("generator-settings"), &bytes)
+        .context("Cannot replace generator settings; previous data retained")
 }
 
 const FORWARDER_PURPOSE: &[u8] = b"harbor-generator-forwarders-v1";
@@ -367,21 +354,8 @@ pub fn save_forwarders(
         .recursive(true)
         .create(path.parent().context("No forwarder settings directory")?)?;
     let pending = path.with_extension("pending");
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(&pending)
-        .context("Cannot save forwarder settings; previous pending file retained")?;
-    file.write_all(&bytes)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&pending, &path)
-        .context("Cannot replace forwarder settings; previous and pending files retained")
+    crate::atomic_file::replace(&pending, &path, &bytes)
+        .context("Cannot replace forwarder settings; previous data retained")
 }
 
 /// Logout removes this identity's committed and interrupted encrypted files only.

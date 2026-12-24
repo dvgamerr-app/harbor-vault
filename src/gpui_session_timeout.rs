@@ -432,8 +432,7 @@ impl VaultUi {
                         .flex()
                         .gap(px(design::SPACE_2))
                         .child(
-                            action("confirm-timeout", "Confirm")
-                                .danger()
+                            danger_action("confirm-timeout", "Confirm")
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Some(choice) = this.timeout.pending.take() {

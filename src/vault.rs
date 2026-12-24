@@ -4,8 +4,7 @@ use rand::{RngCore, rngs::OsRng};
 use ring::{aead, pbkdf2};
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
+    fs::{self},
     num::NonZeroU32,
     path::{Path, PathBuf},
 };
@@ -393,26 +392,8 @@ pub fn load(path: &Path, password: &str) -> Result<Unlocked> {
 pub fn save(path: &Path, vault: &Unlocked) -> Result<()> {
     let bytes = encode(vault)?;
     let tmp = path.with_extension("pending");
-    let mut opts = OpenOptions::new();
-    opts.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        opts.mode(0o600);
-    }
-    let mut file = opts
-        .open(&tmp)
-        .context("Cannot create pending vault; a previous interrupted save may need recovery")?;
-    if let Err(error) = (|| -> Result<()> {
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&tmp, path)?;
-        Ok(())
-    })() {
-        return Err(error.context("Vault save failed; pending encrypted data was retained"));
-    }
-    Ok(())
+    crate::atomic_file::replace(&tmp, path, &bytes)
+        .context("Vault save failed; the previous vault was kept")
 }
 pub fn path() -> Result<PathBuf> {
     Ok(std::env::current_exe()?

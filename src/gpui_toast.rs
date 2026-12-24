@@ -456,6 +456,8 @@ impl VaultUi {
             Key::Status => {}
         }
         self.toasts.hide(key, Instant::now());
+        // The dismissed toast folds away under the pointer without reporting that it left.
+        self.toasts.hovered = false;
         cx.notify();
     }
 
