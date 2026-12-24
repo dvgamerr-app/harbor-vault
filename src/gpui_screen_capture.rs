@@ -4,7 +4,7 @@ use harbor_vault::screen_capture;
 
 pub(super) struct CaptureUi {
     store: Option<screen_capture::Store>,
-    prevent: bool,
+    pub(super) prevent: bool,
     pub(super) confirming: bool,
     revision: u64,
     task: Option<Task<()>>,

@@ -94,6 +94,10 @@ mod ssh_import_ui;
 #[path = "gpui_transfer.rs"]
 mod transfer_ui;
 use transfer_ui::{FileChoice, TransferChoice};
+#[path = "gpui_approval.rs"]
+mod approval_ui;
+#[path = "gpui_passkey.rs"]
+mod passkey_ui;
 #[path = "gpui_quick_unlock.rs"]
 mod quick_unlock_ui;
 use quick_unlock_ui::QuickUnlockUi;
@@ -180,6 +184,8 @@ const FILTERS: [(Filter, &str); 13] = [
 enum JobKind {
     #[cfg(target_os = "windows")]
     SharedApply,
+    #[cfg(target_os = "windows")]
+    Passkey,
     Import,
     Export,
     BackgroundSync,
@@ -1332,13 +1338,15 @@ struct VaultUi {
     agent: agent::Shared,
     approvals: tokio::sync::mpsc::Receiver<agent::Approval>,
     pending_approval: Option<agent::Approval>,
-    /// The approval page covers the window.
+    /// The approval window asks about a request.
     ssh_dialog_open: bool,
+    approval_window: Option<gpui::AnyWindowHandle>,
+    #[cfg(target_os = "windows")]
+    passkey: passkey_ui::State,
     /// The Approve button.
     ssh_focus: gpui::FocusHandle,
     ssh_shown: Instant,
     update: UpdateUi,
-    ssh_return_focus: Option<gpui::FocusHandle>,
     agent_status: String,
     clipboard: Option<clipboard::OwnedCopy>,
     clipboard_delay: clipboard::Delay,
@@ -2214,6 +2222,8 @@ impl VaultUi {
                             this.error = "Login session expired. Sign in again.".into();
                         }
                         this.poll_ssh(window, cx);
+                        #[cfg(target_os = "windows")]
+                        this.poll_passkey(window, cx);
                         if this
                             .clipboard
                             .as_ref()
@@ -2440,10 +2450,12 @@ impl VaultUi {
             approvals,
             pending_approval: None,
             ssh_dialog_open: false,
+            approval_window: None,
+            #[cfg(target_os = "windows")]
+            passkey: passkey_ui::State::start(),
             ssh_focus: cx.focus_handle().tab_stop(true),
             ssh_shown: Instant::now(),
             update: UpdateUi::new(),
-            ssh_return_focus: None,
             agent_status: "Disabled".into(),
             clipboard: None,
             clipboard_delay: clipboard::Delay::default(),
@@ -3575,6 +3587,8 @@ impl VaultUi {
                         }
                         #[cfg(target_os = "windows")]
                         JobKind::SharedApply => self.status.as_str(),
+                        #[cfg(target_os = "windows")]
+                        JobKind::Passkey => "Passkey sent to the website.",
                         _ => "Vault saved",
                     }
                     .into();
@@ -3742,6 +3756,8 @@ impl VaultUi {
             self.refresh_generator_policy(window, cx);
         }
         self.start_push();
+        #[cfg(target_os = "windows")]
+        self.publish_passkeys(matches!(job.kind, JobKind::SignOut) || background_signed_out);
         // Any job may have changed PIN or Windows Hello data, including a failed attempt.
         self.quick.invalidate();
         if matches!(job.kind, JobKind::VerifyItem)
@@ -4248,8 +4264,8 @@ impl VaultUi {
             && !approval.reply.is_closed()
     }
 
-    fn answer_approval(&mut self, approve: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.leave_approval(window);
+    fn answer_approval(&mut self, approve: bool, cx: &mut Context<Self>) {
+        self.leave_approval(cx);
         if let Some(approval) = self.pending_approval.take() {
             let valid = self.approval_valid(&approval);
             let answer = approve && valid;
@@ -4272,24 +4288,6 @@ impl VaultUi {
         cx.notify();
     }
 
-    fn keep_on_top(&mut self, on: bool, window: &Window) {
-        #[cfg(target_os = "windows")]
-        if let Err(error) = harbor_vault::window_placement::set_always_on_top(window, on) {
-            self.error = format!("{error:#}");
-        }
-        #[cfg(not(target_os = "windows"))]
-        let _ = (on, window);
-    }
-
-    /// Returns from the approval page to what it covered.
-    fn leave_approval(&mut self, window: &mut Window) {
-        self.ssh_dialog_open = false;
-        self.keep_on_top(false, window);
-        if let Some(focus) = self.ssh_return_focus.take() {
-            focus.focus(window);
-        }
-    }
-
     fn poll_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(target_os = "windows")]
         if self.capture.confirming {
@@ -4309,10 +4307,9 @@ impl VaultUi {
             self.status = "An SSH request is waiting. Unlock your vault to continue.".into();
             cx.notify();
         }
-        // A waiting request brings a window hidden in the tray back, even while another dialog
-        // holds the prompt back.
+        // A dialog holds the question back, so show the dialog when the window is hidden.
         #[cfg(target_os = "windows")]
-        if !self.approvals.is_empty() {
+        if !self.approvals.is_empty() && self.approval_blocked(window, cx) {
             self.tray.reveal_hidden();
         }
         if self.delete_confirmation.is_some() || self.folder_dialog.is_some() {
@@ -4336,19 +4333,15 @@ impl VaultUi {
         {
             self.pending_approval = None;
         }
+        #[cfg(target_os = "windows")]
+        if self.passkey.is_open() {
+            return;
+        }
         if self.pending_approval.is_none() && self.ssh_dialog_open {
-            self.leave_approval(window);
+            self.leave_approval(cx);
             cx.notify();
         }
-        if self.pending_approval.is_some()
-            || self.generated_history_confirm
-            || self.history_dialog_body.is_some()
-            || self.transfer_picker.is_some()
-            || self.login_approval_body.is_some()
-            || self.reprompt_dialog_body.is_some()
-            // The approval page is drawn below dialogs, yet it takes the keyboard focus.
-            || window.has_active_dialog(cx)
-        {
+        if self.pending_approval.is_some() || self.approval_blocked(window, cx) {
             return;
         }
         while let Ok(approval) = self.approvals.try_recv() {
@@ -4356,17 +4349,21 @@ impl VaultUi {
                 continue;
             }
             self.pending_approval = Some(approval);
-            self.ssh_dialog_open = true;
-            self.ssh_return_focus = window.focused(cx);
-            self.ssh_shown = Instant::now();
-            self.ssh_focus.focus(window);
-            self.keep_on_top(true, window);
-            #[cfg(target_os = "windows")]
-            self.tray.reveal_hidden();
-            window.activate_window();
-            cx.notify();
+            self.open_approval(cx);
             break;
         }
+    }
+
+    /// True while a dialog must be answered before asking for an approval.
+    fn approval_blocked(&self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.delete_confirmation.is_some()
+            || self.folder_dialog.is_some()
+            || self.generated_history_confirm
+            || self.history_dialog_body.is_some()
+            || self.transfer_picker.is_some()
+            || self.login_approval_body.is_some()
+            || self.reprompt_dialog_body.is_some()
+            || window.has_active_dialog(cx)
     }
 
     fn ssh_approval_page(
@@ -4374,111 +4371,28 @@ impl VaultUi {
         approval: &agent::Approval,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        div()
-            .id("ssh-approval")
-            .key_context("HarborSshApproval")
-            .on_action(cx.listener(|this, _: &DeclineSsh, window, cx| {
-                this.answer_approval(false, window, cx);
-                cx.stop_propagation();
-            }))
-            .size_full()
-            .bg(rgb(design::BACKGROUND))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .w(px(560.))
-                    .p(px(design::SPACE_8))
-                    .bg(rgb(0xffffff))
-                    .border_1()
-                    .border_color(rgb(LINE))
-                    .rounded(px(design::PANEL_RADIUS))
-                    .flex()
-                    .flex_col()
-                    .gap(px(design::SPACE_4))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(design::SPACE_3))
-                            .child(
-                                div()
-                                    .size(px(48.))
-                                    .flex_none()
-                                    .rounded(px(design::PANEL_RADIUS))
-                                    .bg(rgb(design::BRAND_SOFT))
-                                    .text_color(rgb(design::BRAND))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(nav_icon("SSH keys").size(px(24.))),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .text_size(px(design::FONT_HEADING))
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                                            .child("Approve SSH sign-in?"),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_color(rgb(MUTED))
-                                            .child(format!("Key: {}", approval.name)),
-                                    ),
-                            ),
-                    )
-                    .child(detail("SERVER HOST KEY", approval.host.clone()))
-                    .child(detail("YOUR KEY FINGERPRINT", approval.fingerprint.clone()))
-                    .child(detail("PAYLOAD SHA-256", approval.digest.clone()))
-                    .child(div().text_color(rgb(MUTED)).child(format!(
-                        "An application on this computer asked for this; it is not identified. Decline if you did not just start SSH. {} Expires after {} seconds.",
-                        if approval.remembers {
-                            "Approving also covers this key and server until the vault locks."
-                        } else {
-                            "The server is unknown, so approving covers this request only."
-                        },
-                        agent::APPROVAL_SECONDS
-                    )))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(design::SPACE_3))
-                            .child(action("ssh-decline", "Decline").flex_1().on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.answer_approval(false, window, cx)
-                                }),
-                            ))
-                            .child(
-                                // A plain element, since Button does not accept a focus handle.
-                                div()
-                                    .id("ssh-approve")
-                                    .track_focus(&self.ssh_focus)
-                                    .flex_1()
-                                    .h(px(design::CONTROL_HEIGHT))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(design::CONTROL_RADIUS))
-                                    .border_2()
-                                    .border_color(rgb(design::BRAND))
-                                    .focus(|style| style.border_color(rgb(design::NAV)))
-                                    .bg(rgb(design::BRAND))
-                                    .hover(|style| style.bg(rgb(design::NAV_SELECTED)))
-                                    .text_color(rgb(0xffffff))
-                                    .child("Approve")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        // Ignores a key already being pressed when the page appeared.
-                                        if this.ssh_shown.elapsed() > Duration::from_millis(500) {
-                                            this.answer_approval(true, window, cx);
-                                        }
-                                    })),
-                            ),
-                    ),
-            )
+        self.approval_page(
+            nav_icon("SSH keys"),
+            "Approve SSH sign-in?",
+            format!("Key: {}", approval.name),
+            vec![
+                ("Server host key", approval.host.clone()),
+                ("Your key fingerprint", approval.fingerprint.clone()),
+                ("Payload SHA-256", approval.digest.clone()),
+            ],
+            None,
+            format!(
+                "An application on this computer asked for this; it is not identified. Decline if you did not just start SSH. {} Expires after {} seconds.",
+                if approval.remembers {
+                    "Approving also covers this key and server until the vault locks."
+                } else {
+                    "The server is unknown, so approving covers this request only."
+                },
+                agent::APPROVAL_SECONDS
+            ),
+            Self::answer_approval,
+            cx,
+        )
     }
 
     fn shutdown_agent(&mut self) {
@@ -11118,8 +11032,6 @@ impl Render for VaultUi {
         }
         let body = if !self.opened {
             self.auth(cx).into_any_element()
-        } else if let Some(approval) = &self.pending_approval {
-            self.ssh_approval_page(approval, cx).into_any_element()
         } else {
             div()
                 .size_full()

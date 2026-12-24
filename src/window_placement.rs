@@ -9,10 +9,11 @@ use windows_sys::Win32::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
         MONITORINFOEXW, MonitorFromWindow,
     },
+    UI::HiDpi::GetDpiForWindow,
     UI::WindowsAndMessaging::{
-        GetWindowPlacement, GetWindowRect, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsZoomed,
-        MONITORINFOF_PRIMARY, SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-        SWP_NOZORDER, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+        GetWindowPlacement, GetWindowRect, HWND_TOPMOST, IsIconic, IsZoomed, MONITORINFOF_PRIMARY,
+        SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow, WINDOWPLACEMENT,
+        WPF_RESTORETOMAXIMIZED,
     },
 };
 
@@ -41,7 +42,11 @@ unsafe extern "system" fn collect_monitor(
     1
 }
 
-fn native_handle(window: &impl HasWindowHandle) -> Result<*mut std::ffi::c_void> {
+/// The Win32 handle of a window.
+///
+/// # Errors
+/// Fails for a window that Windows does not own.
+pub fn native_handle(window: &impl HasWindowHandle) -> Result<*mut std::ffi::c_void> {
     let handle = window
         .window_handle()
         .context("Cannot get native window handle")?;
@@ -51,27 +56,32 @@ fn native_handle(window: &impl HasWindowHandle) -> Result<*mut std::ffi::c_void>
     Ok(handle.hwnd.get() as *mut std::ffi::c_void)
 }
 
-/// Keeps the window above every other one, or stops doing so.
+/// Puts the window above every other one in the bottom right corner of the primary display.
 ///
 /// # Errors
 /// Fails when Windows refuses the change.
-pub fn set_always_on_top(window: &impl HasWindowHandle, on: bool) -> Result<()> {
-    let hwnd = native_handle(window)?;
-    let after = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
-    // SAFETY: the handle belongs to the live window; position and size are left alone.
-    if unsafe {
-        SetWindowPos(
+pub fn dock_bottom_right(window: usize, width: f32, height: f32) -> Result<()> {
+    const MARGIN: f32 = 12.;
+    let hwnd = window as *mut std::ffi::c_void;
+    let monitors = monitors()?;
+    let area = default_monitor(&monitors)?.monitorInfo.rcWork;
+    // SAFETY: both calls tolerate a stale handle.
+    unsafe {
+        let scale = GetDpiForWindow(hwnd) as f32 / 96.;
+        let pixels = |size: f32| (size * scale).ceil() as i32;
+        let height = pixels(height).min(area.bottom - area.top - pixels(2. * MARGIN));
+        if SetWindowPos(
             hwnd,
-            after,
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
-        )
-    } == 0
-    {
-        return Err(io::Error::last_os_error()).context("Cannot change the window order");
+            HWND_TOPMOST,
+            area.right - pixels(width + MARGIN),
+            area.bottom - height - pixels(MARGIN),
+            pixels(width),
+            height,
+            SWP_NOACTIVATE,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error()).context("Cannot move the window");
+        }
     }
     Ok(())
 }

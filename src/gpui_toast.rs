@@ -346,6 +346,8 @@ fn job_label(kind: JobKind) -> Option<&'static str> {
         JobKind::BackgroundSync | JobKind::UploadOwnershipEvents => return None,
         #[cfg(target_os = "windows")]
         JobKind::SharedApply => return None,
+        #[cfg(target_os = "windows")]
+        JobKind::Passkey => "Using passkey…",
         JobKind::Sync => "Syncing…",
         JobKind::Save | JobKind::SaveFolder | JobKind::SaveSend => "Saving…",
         JobKind::UploadAttachment | JobKind::FileSend => "Uploading…",
