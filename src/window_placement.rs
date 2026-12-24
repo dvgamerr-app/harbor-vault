@@ -65,7 +65,7 @@ const CONTROLS: u32 = WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRA
 
 /// A window that shrinks into the bottom right corner of its display for a moment. The methods
 /// send messages to the window, so its thread must not be handling one.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct Docked {
     window: usize,
     foreground: usize,

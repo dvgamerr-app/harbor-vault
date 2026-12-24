@@ -734,7 +734,7 @@ Feature: GPUI เป็นทางเปิดหลัก
     Given build ด้วย Cargo default features
     When เปิด <entry>
     Then แสดง GPUI vault application บน monitor และ bounds ที่จำไว้ หรือ OS default เมื่อยังไม่มีค่า
-    And ใช้ harbor.vault, harbor.accounts และ harbor.lock เดิมข้าง executable
+    And ใช้ harbor.vault, harbor.accounts และ harbor.lock เดิมข้าง executable หรือใน ~/Library/Application Support/Harbor Vault ของ user บน macOS
     And ไม่เปิด egui reference หรือเริ่ม SSH listener โดยอัตโนมัติ
 
     Examples:

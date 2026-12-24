@@ -4,7 +4,7 @@ use super::*;
 
 const WIDTH: f32 = 440.;
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn in_background(cx: &mut App, change: impl FnOnce() -> Result<()> + 'static) {
     // Moving the window sends it messages, which must not arrive while it is being updated.
     cx.spawn(async move |_| {
@@ -22,20 +22,21 @@ impl VaultUi {
         self.ssh_shown = Instant::now();
         self.ssh_return_focus = window.focused(cx);
         self.ssh_focus.focus(window);
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         match harbor_vault::window_placement::Docked::new(window) {
             Ok(docked) => {
-                self.approval_dock = Some(docked);
+                self.approval_dock = Some(docked.clone());
                 self.approval_height.set(px(0.));
                 in_background(cx, move || docked.open(WIDTH));
             }
             Err(error) => {
                 self.error = format!("{error:#}");
+                #[cfg(target_os = "windows")]
                 self.tray.reveal_hidden();
                 window.activate_window();
             }
         }
-        #[cfg(not(target_os = "windows"))]
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         window.activate_window();
         cx.notify();
     }
@@ -46,7 +47,7 @@ impl VaultUi {
         if let Some(focus) = self.ssh_return_focus.take() {
             focus.focus(window);
         }
-        #[cfg(target_os = "windows")]
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
             self.passkey.leave();
             if let Some(docked) = self.approval_dock.take() {
@@ -60,7 +61,7 @@ impl VaultUi {
         if self.pending_approval.is_some() {
             self.answer_approval(false, window, cx);
         } else {
-            #[cfg(target_os = "windows")]
+            #[cfg(any(target_os = "windows", target_os = "macos"))]
             self.answer_passkey(false, window, cx);
         }
     }
@@ -81,8 +82,8 @@ impl VaultUi {
             .flex()
             .flex_col()
             .items_center();
-        #[cfg(target_os = "windows")]
-        let view = view.when_some(self.approval_dock, |view, docked| {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        let view = view.when_some(self.approval_dock.clone(), |view, docked| {
             let fitted = self.approval_height.clone();
             view.on_children_prepainted(move |children, _, cx| {
                 let Some(content) = children.first() else {
@@ -90,6 +91,7 @@ impl VaultUi {
                 };
                 let height = content.size.height;
                 if fitted.replace(height) != height {
+                    let docked = docked.clone();
                     in_background(cx, move || docked.fit(WIDTH, height.into()));
                 }
             })
