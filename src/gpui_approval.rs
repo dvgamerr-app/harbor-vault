@@ -1,159 +1,105 @@
-//! The small window in the corner of the screen where the user approves a request by another
-//! program. The vault window stays where it is, also when it is hidden in the tray.
+//! The page where the user approves a request by another program. While it is open, the vault
+//! window shrinks into the corner of its display.
 use super::*;
-use gpui::{Pixels, point};
 
-const WIDTH: f32 = 380.;
-
-struct ApprovalWindow {
-    ui: Entity<VaultUi>,
-    /// The content height that the window was last fitted to.
-    fitted: std::rc::Rc<std::cell::Cell<Pixels>>,
-}
-impl Render for ApprovalWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = self.ui.update(cx, |ui, cx| ui.approval_content(cx));
-        let fitted = self.fitted.clone();
-        div()
-            .size_full()
-            .bg(rgb(0xffffff))
-            .text_color(rgb(design::HEADING))
-            .text_size(px(design::FONT_BODY))
-            .flex()
-            .flex_col()
-            .on_children_prepainted(move |children, window, cx| {
-                let Some(content) = children.first() else {
-                    return;
-                };
-                if fitted.replace(content.size.height) != content.size.height {
-                    fit(content.size.height, window, cx);
-                }
-            })
-            .children(page)
-    }
-}
+const WIDTH: f32 = 440.;
 
 #[cfg(target_os = "windows")]
-fn fit(height: Pixels, window: &Window, cx: &mut App) {
-    let handle = match harbor_vault::window_placement::native_handle(window) {
-        Ok(handle) => handle as usize,
-        Err(error) => return eprintln!("Cannot place the approval window: {error:#}"),
-    };
-    // Resizing sends window messages, which must not arrive while the window is being drawn.
+fn in_background(cx: &mut App, change: impl FnOnce() -> Result<()> + 'static) {
+    // Moving the window sends it messages, which must not arrive while it is being updated.
     cx.spawn(async move |_| {
-        if let Err(error) =
-            harbor_vault::window_placement::dock_bottom_right(handle, WIDTH, height.into())
-        {
+        if let Err(error) = change() {
             eprintln!("Cannot place the approval window: {error:#}");
         }
     })
     .detach();
 }
-#[cfg(not(target_os = "windows"))]
-fn fit(height: Pixels, window: &mut Window, _: &mut App) {
-    window.resize(size(px(WIDTH), height));
-}
 
 impl VaultUi {
     /// Asks the user about the pending request.
-    pub(super) fn open_approval(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn open_approval(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ssh_dialog_open = true;
         self.ssh_shown = Instant::now();
-        let ui = cx.entity();
-        // Opening a window draws it at once, which reads this view.
-        cx.defer(move |cx| {
-            if !ui.read(cx).ssh_dialog_open {
-                return;
-            }
-            let opened = Self::open_approval_window(&ui, cx);
-            ui.update(cx, |this, cx| {
-                match opened {
-                    Ok(window) => this.approval_window = Some(window),
-                    Err(error) => {
-                        this.error = format!("Cannot ask for approval: {error:#}");
-                        this.decline_pending(cx);
-                    }
-                }
-                cx.notify();
-            });
-        });
-    }
-
-    fn open_approval_window(ui: &Entity<Self>, cx: &mut App) -> Result<gpui::AnyWindowHandle> {
-        let screen = cx
-            .primary_display()
-            .context("No connected display is available")?
-            .bounds();
-        let size = size(px(WIDTH), px(300.));
-        let origin = screen.bottom_right() - point(size.width + px(16.), size.height + px(64.));
-        let ui = ui.clone();
-        let handle = cx.open_window(
-            WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(origin, size))),
-                kind: gpui::WindowKind::PopUp,
-                titlebar: None,
-                is_movable: false,
-                is_resizable: false,
-                is_minimizable: false,
-                ..Default::default()
-            },
-            move |window, cx| {
-                #[cfg(target_os = "windows")]
-                if let Err(error) =
-                    harbor_vault::screen_capture::apply(window, ui.read(cx).capture.prevent)
-                {
-                    eprintln!("Cannot protect the approval window: {error:#}");
-                }
-                ui.read(cx).ssh_focus.clone().focus(window);
-                window.activate_window();
-                let closing = ui.clone();
-                window.on_window_should_close(cx, move |_, cx| {
-                    closing.update(cx, |this, cx| this.decline_pending(cx));
-                    true
-                });
-                let view = cx.new(|cx| {
-                    cx.observe(&ui, |_, _, cx| cx.notify()).detach();
-                    ApprovalWindow {
-                        ui,
-                        fitted: Default::default(),
-                    }
-                });
-                cx.new(|cx| Root::new(view, window, cx))
-            },
-        )?;
-        Ok(handle.into())
-    }
-
-    /// Closes the approval window, whatever the answer was.
-    pub(super) fn leave_approval(&mut self, cx: &mut Context<Self>) {
-        self.ssh_dialog_open = false;
+        self.ssh_return_focus = window.focused(cx);
+        self.ssh_focus.focus(window);
         #[cfg(target_os = "windows")]
-        self.passkey.leave();
-        if let Some(window) = self.approval_window.take() {
-            cx.defer(move |cx| {
-                // The user may have closed the window already.
-                let _ = window.update(cx, |_, window, _| window.remove_window());
-            });
+        match harbor_vault::window_placement::Docked::new(window) {
+            Ok(docked) => {
+                self.approval_dock = Some(docked);
+                self.approval_height.set(px(0.));
+                in_background(cx, move || docked.open(WIDTH));
+            }
+            Err(error) => {
+                self.error = format!("{error:#}");
+                self.tray.reveal_hidden();
+                window.activate_window();
+            }
         }
+        #[cfg(not(target_os = "windows"))]
+        window.activate_window();
+        cx.notify();
     }
 
-    fn decline_pending(&mut self, cx: &mut Context<Self>) {
+    /// Returns from the approval page to what it covered, whatever the answer was.
+    pub(super) fn leave_approval(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ssh_dialog_open = false;
+        if let Some(focus) = self.ssh_return_focus.take() {
+            focus.focus(window);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            self.passkey.leave();
+            if let Some(docked) = self.approval_dock.take() {
+                in_background(cx, move || docked.restore());
+            }
+        }
+        cx.notify();
+    }
+
+    pub(super) fn decline_pending(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.pending_approval.is_some() {
-            self.answer_approval(false, cx);
+            self.answer_approval(false, window, cx);
         } else {
             #[cfg(target_os = "windows")]
-            self.answer_passkey(false, cx);
+            self.answer_passkey(false, window, cx);
         }
     }
 
-    fn approval_content(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+    /// The page that replaces the vault while a request waits for an answer.
+    pub(super) fn approval_content(&self, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if !self.opened {
             return None;
         }
-        if let Some(approval) = &self.pending_approval {
-            return Some(self.ssh_approval_page(approval, cx).into_any_element());
-        }
-        self.passkey_page(cx)
+        let page = if let Some(approval) = &self.pending_approval {
+            self.ssh_approval_page(approval, cx).into_any_element()
+        } else {
+            self.passkey_page(cx)?
+        };
+        let view = div()
+            .size_full()
+            .bg(rgb(0xffffff))
+            .flex()
+            .flex_col()
+            .items_center();
+        #[cfg(target_os = "windows")]
+        let view = view.when_some(self.approval_dock, |view, docked| {
+            let fitted = self.approval_height.clone();
+            view.on_children_prepainted(move |children, _, cx| {
+                let Some(content) = children.first() else {
+                    return;
+                };
+                let height = content.size.height;
+                if fitted.replace(height) != height {
+                    in_background(cx, move || docked.fit(WIDTH, height.into()));
+                }
+            })
+        });
+        Some(
+            view.child(page)
+                .id("approval")
+                .overflow_y_scroll()
+                .into_any_element(),
+        )
     }
 
     #[expect(clippy::too_many_arguments, reason = "one page with two callers")]
@@ -165,21 +111,19 @@ impl VaultUi {
         details: Vec<(&'static str, String)>,
         choices: Option<gpui::AnyElement>,
         note: String,
-        answer: fn(&mut Self, bool, &mut Context<Self>),
+        answer: fn(&mut Self, bool, &mut Window, &mut Context<Self>),
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         div()
             .id("ssh-approval")
             .key_context("HarborSshApproval")
-            .on_action(cx.listener(move |this, _: &DeclineSsh, _, cx| {
-                answer(this, false, cx);
+            .on_action(cx.listener(move |this, _: &DeclineSsh, window, cx| {
+                answer(this, false, window, cx);
                 cx.stop_propagation();
             }))
             .flex_none()
-            .w_full()
+            .w(px(WIDTH))
             .p(px(design::SPACE_4))
-            .border_1()
-            .border_color(rgb(LINE))
             .flex()
             .flex_col()
             .gap(px(design::SPACE_3))
@@ -240,11 +184,9 @@ impl VaultUi {
                 div()
                     .flex()
                     .gap(px(design::SPACE_3))
-                    .child(
-                        action("ssh-decline", "Decline")
-                            .flex_1()
-                            .on_click(cx.listener(move |this, _, _, cx| answer(this, false, cx))),
-                    )
+                    .child(action("ssh-decline", "Decline").flex_1().on_click(
+                        cx.listener(move |this, _, window, cx| answer(this, false, window, cx)),
+                    ))
                     .child(
                         // A plain element, since Button does not accept a focus handle.
                         div()
@@ -263,10 +205,10 @@ impl VaultUi {
                             .hover(|style| style.bg(rgb(design::NAV_SELECTED)))
                             .text_color(rgb(0xffffff))
                             .child("Approve")
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 // Ignores a key already being pressed when the window appeared.
                                 if this.ssh_shown.elapsed() > Duration::from_millis(500) {
-                                    answer(this, true, cx);
+                                    answer(this, true, window, cx);
                                 }
                             })),
                     ),

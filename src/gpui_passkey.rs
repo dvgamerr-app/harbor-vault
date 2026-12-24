@@ -34,7 +34,7 @@ pub(super) struct State {
     stage: Stage,
     choices: Vec<Choice>,
     chosen: usize,
-    /// The approval window shows `pending`.
+    /// The approval page shows `pending`.
     open: bool,
     unlocked: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// The list that Windows offers, and the thread that sends it.
@@ -106,8 +106,7 @@ impl VaultUi {
         }
         // Locking the vault puts the request back in line until the next unlock.
         if self.passkey.open && (self.passkey.pending.is_none() || !self.opened) {
-            self.leave_approval(cx);
-            cx.notify();
+            self.leave_approval(window, cx);
         }
         if self.passkey.pending.is_none()
             && let Ok(request) = self.passkey.requests.try_recv()
@@ -137,7 +136,7 @@ impl VaultUi {
                     self.tray.reveal_hidden();
                 } else if self.find_passkey_choices(cx) {
                     self.passkey.open = true;
-                    self.open_approval(cx);
+                    self.open_approval(window, cx);
                 }
             }
             Stage::Verify => self.verify_passkey(window, cx),
@@ -209,9 +208,13 @@ impl VaultUi {
         false
     }
 
-    pub(super) fn answer_passkey(&mut self, approve: bool, cx: &mut Context<Self>) {
-        self.leave_approval(cx);
-        cx.notify();
+    pub(super) fn answer_passkey(
+        &mut self,
+        approve: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave_approval(window, cx);
         if !approve || !self.opened || self.passkey.pending.is_none() {
             self.passkey.pending = None;
             self.status = "Passkey request declined.".into();

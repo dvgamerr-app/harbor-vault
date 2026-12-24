@@ -4,15 +4,18 @@ use anyhow::{Context, Result, ensure};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{io, mem, path::Path, ptr};
 use windows_sys::Win32::{
-    Foundation::{LPARAM, RECT},
+    Foundation::{HWND, LPARAM, RECT},
     Graphics::Gdi::{
-        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST,
+        EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
         MONITORINFOEXW, MonitorFromWindow,
     },
     UI::HiDpi::GetDpiForWindow,
     UI::WindowsAndMessaging::{
-        GetWindowPlacement, GetWindowRect, HWND_TOPMOST, IsIconic, IsZoomed, MONITORINFOF_PRIMARY,
-        SW_SHOWMAXIMIZED, SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos, ShowWindow, WINDOWPLACEMENT,
+        GetClientRect, GetForegroundWindow, GetWindowPlacement, GetWindowRect, HWND_BOTTOM,
+        HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindowVisible, IsZoomed, MONITORINFOF_PRIMARY,
+        SW_HIDE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER,
+        SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT,
         WPF_RESTORETOMAXIMIZED,
     },
 };
@@ -56,34 +59,163 @@ pub fn native_handle(window: &impl HasWindowHandle) -> Result<*mut std::ffi::c_v
     Ok(handle.hwnd.get() as *mut std::ffi::c_void)
 }
 
-/// Puts the window above every other one in the bottom right corner of the primary display.
-///
-/// # Errors
-/// Fails when Windows refuses the change.
-pub fn dock_bottom_right(window: usize, width: f32, height: f32) -> Result<()> {
-    const MARGIN: f32 = 12.;
-    let hwnd = window as *mut std::ffi::c_void;
-    let monitors = monitors()?;
-    let area = default_monitor(&monitors)?.monitorInfo.rcWork;
-    // SAFETY: both calls tolerate a stale handle.
-    unsafe {
-        let scale = GetDpiForWindow(hwnd) as f32 / 96.;
-        let pixels = |size: f32| (size * scale).ceil() as i32;
-        let height = pixels(height).min(area.bottom - area.top - pixels(2. * MARGIN));
-        if SetWindowPos(
-            hwnd,
-            HWND_TOPMOST,
-            area.right - pixels(width + MARGIN),
-            area.bottom - height - pixels(MARGIN),
-            pixels(width),
-            height,
-            SWP_NOACTIVATE,
-        ) == 0
-        {
-            return Err(io::Error::last_os_error()).context("Cannot move the window");
+/// A window that shrinks into the bottom right corner of its display for a moment. The methods
+/// send messages to the window, so its thread must not be handling one.
+#[derive(Clone, Copy)]
+pub struct Docked {
+    window: usize,
+    foreground: usize,
+    hidden: bool,
+    rect: RECT,
+    placement: WINDOWPLACEMENT,
+}
+impl Docked {
+    /// Notes where the window is, without changing it.
+    ///
+    /// # Errors
+    /// Fails when Windows cannot describe the window.
+    pub fn new(window: &impl HasWindowHandle) -> Result<Self> {
+        let hwnd = native_handle(window)?;
+        let mut rect = RECT::default();
+        let mut placement = WINDOWPLACEMENT {
+            length: mem::size_of::<WINDOWPLACEMENT>() as u32,
+            ..Default::default()
+        };
+        // SAFETY: the handle belongs to the live window and both outputs are writable.
+        unsafe {
+            if GetWindowRect(hwnd, &mut rect) == 0 || GetWindowPlacement(hwnd, &mut placement) == 0
+            {
+                return Err(io::Error::last_os_error()).context("Cannot inspect window placement");
+            }
+            Ok(Self {
+                window: hwnd as usize,
+                foreground: GetForegroundWindow() as usize,
+                hidden: IsWindowVisible(hwnd) == 0,
+                rect,
+                placement,
+            })
         }
     }
-    Ok(())
+
+    /// Shows the window in the corner, above every other one and with the keyboard focus.
+    ///
+    /// # Errors
+    /// Fails when Windows refuses the change.
+    pub fn open(&self, width: f32) -> Result<()> {
+        let hwnd = self.window as HWND;
+        // SAFETY: these calls tolerate a stale handle.
+        unsafe {
+            if IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 {
+                ShowWindow(hwnd, SW_SHOWNORMAL);
+            }
+            // The page reports its real height once it is drawn.
+            self.fit(width, 300.)?;
+            ShowWindow(hwnd, SW_SHOW);
+            SetForegroundWindow(hwnd);
+        }
+        Ok(())
+    }
+
+    /// Gives the content of the window this size.
+    ///
+    /// # Errors
+    /// Fails when Windows refuses the change.
+    pub fn fit(&self, width: f32, height: f32) -> Result<()> {
+        const MARGIN: f32 = 12.;
+        let hwnd = self.window as HWND;
+        let mut info = MONITORINFO {
+            cbSize: mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        let (mut outer, mut inner) = (RECT::default(), RECT::default());
+        // SAFETY: the calls tolerate a stale handle and every output is writable.
+        unsafe {
+            if IsIconic(hwnd) != 0 {
+                return Ok(());
+            }
+            if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut info) == 0
+                || GetWindowRect(hwnd, &mut outer) == 0
+                || GetClientRect(hwnd, &mut inner) == 0
+            {
+                return Err(io::Error::last_os_error()).context("Cannot inspect the window");
+            }
+            let area = info.rcWork;
+            let scale = GetDpiForWindow(hwnd) as f32 / 96.;
+            let pixels = |size: f32| (size * scale).ceil() as i32;
+            let width = pixels(width) + (outer.right - outer.left) - inner.right;
+            let height = (pixels(height) + (outer.bottom - outer.top) - inner.bottom)
+                .min(area.bottom - area.top - pixels(2. * MARGIN));
+            // Without SWP_NOSENDCHANGING the window keeps its minimum size.
+            if SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                area.right - width - pixels(MARGIN),
+                area.bottom - height - pixels(MARGIN),
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOSENDCHANGING,
+            ) == 0
+            {
+                return Err(io::Error::last_os_error()).context("Cannot move the window");
+            }
+        }
+        Ok(())
+    }
+
+    /// Puts the window back where it was, and gives the focus back to the previous window.
+    ///
+    /// # Errors
+    /// Fails when Windows refuses the change.
+    pub fn restore(&self) -> Result<()> {
+        let hwnd = self.window as HWND;
+        let mut placement = self.placement;
+        let maximized = placement.showCmd == SW_SHOWMAXIMIZED as u32;
+        let covered = self.foreground != self.window;
+        // SAFETY: these calls tolerate stale handles, and the placement came from Windows.
+        unsafe {
+            // The user can also minimize or maximize the small window.
+            let minimized = placement.showCmd == SW_SHOWMINIMIZED as u32 || IsIconic(hwnd) != 0;
+            if self.hidden {
+                ShowWindow(hwnd, SW_HIDE);
+            } else if IsZoomed(hwnd) != 0 {
+                ShowWindow(hwnd, SW_SHOWNORMAL);
+            }
+            let order = if covered { HWND_BOTTOM } else { HWND_NOTOPMOST };
+            let RECT {
+                left,
+                top,
+                right,
+                bottom,
+            } = self.rect;
+            let flags = if maximized || minimized {
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE
+            } else {
+                SWP_NOACTIVATE
+            };
+            if SetWindowPos(hwnd, order, left, top, right - left, bottom - top, flags) == 0 {
+                return Err(io::Error::last_os_error()).context("Cannot restore the window");
+            }
+            if maximized || minimized {
+                if minimized || self.hidden {
+                    // Showing a hidden window again restores it from here.
+                    placement.showCmd = SW_SHOWMINNOACTIVE as u32;
+                    if maximized {
+                        placement.flags |= WPF_RESTORETOMAXIMIZED;
+                    }
+                }
+                if SetWindowPlacement(hwnd, &placement) == 0 {
+                    return Err(io::Error::last_os_error()).context("Cannot restore the window");
+                }
+                if self.hidden {
+                    ShowWindow(hwnd, SW_HIDE);
+                }
+            }
+            if covered {
+                SetForegroundWindow(self.foreground as HWND);
+            }
+        }
+        Ok(())
+    }
 }
 
 fn monitors() -> Result<Vec<MONITORINFOEXW>> {

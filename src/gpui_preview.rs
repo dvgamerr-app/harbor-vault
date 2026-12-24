@@ -1338,15 +1338,20 @@ struct VaultUi {
     agent: agent::Shared,
     approvals: tokio::sync::mpsc::Receiver<agent::Approval>,
     pending_approval: Option<agent::Approval>,
-    /// The approval window asks about a request.
+    /// The approval page covers the window.
     ssh_dialog_open: bool,
-    approval_window: Option<gpui::AnyWindowHandle>,
+    #[cfg(target_os = "windows")]
+    approval_dock: Option<harbor_vault::window_placement::Docked>,
+    /// The page height that the docked window was last fitted to.
+    #[cfg(target_os = "windows")]
+    approval_height: std::rc::Rc<std::cell::Cell<gpui::Pixels>>,
     #[cfg(target_os = "windows")]
     passkey: passkey_ui::State,
     /// The Approve button.
     ssh_focus: gpui::FocusHandle,
     ssh_shown: Instant,
     update: UpdateUi,
+    ssh_return_focus: Option<gpui::FocusHandle>,
     agent_status: String,
     clipboard: Option<clipboard::OwnedCopy>,
     clipboard_delay: clipboard::Delay,
@@ -2450,12 +2455,16 @@ impl VaultUi {
             approvals,
             pending_approval: None,
             ssh_dialog_open: false,
-            approval_window: None,
+            #[cfg(target_os = "windows")]
+            approval_dock: None,
+            #[cfg(target_os = "windows")]
+            approval_height: Default::default(),
             #[cfg(target_os = "windows")]
             passkey: passkey_ui::State::start(),
             ssh_focus: cx.focus_handle().tab_stop(true),
             ssh_shown: Instant::now(),
             update: UpdateUi::new(),
+            ssh_return_focus: None,
             agent_status: "Disabled".into(),
             clipboard: None,
             clipboard_delay: clipboard::Delay::default(),
@@ -4264,8 +4273,8 @@ impl VaultUi {
             && !approval.reply.is_closed()
     }
 
-    fn answer_approval(&mut self, approve: bool, cx: &mut Context<Self>) {
-        self.leave_approval(cx);
+    fn answer_approval(&mut self, approve: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_approval(window, cx);
         if let Some(approval) = self.pending_approval.take() {
             let valid = self.approval_valid(&approval);
             let answer = approve && valid;
@@ -4338,8 +4347,7 @@ impl VaultUi {
             return;
         }
         if self.pending_approval.is_none() && self.ssh_dialog_open {
-            self.leave_approval(cx);
-            cx.notify();
+            self.leave_approval(window, cx);
         }
         if self.pending_approval.is_some() || self.approval_blocked(window, cx) {
             return;
@@ -4349,7 +4357,7 @@ impl VaultUi {
                 continue;
             }
             self.pending_approval = Some(approval);
-            self.open_approval(cx);
+            self.open_approval(window, cx);
             break;
         }
     }
@@ -11030,7 +11038,11 @@ impl Render for VaultUi {
                 )
             });
         }
-        let body = if !self.opened {
+        let approval = self.approval_content(cx);
+        let asking = approval.is_some();
+        let body = if let Some(approval) = approval {
+            approval
+        } else if !self.opened {
             self.auth(cx).into_any_element()
         } else {
             div()
@@ -11149,20 +11161,28 @@ impl Render for VaultUi {
             .child(body)
             .children(Root::render_dialog_layer(window, cx))
             .children(self.copy_note())
-            .children(self.toast_layer(
-                // Keeps the buttons at the foot of an open drawer or a selection reachable.
-                if self.opened
-                    && (details_open
-                        || self.page == "Send" && self.send.is_open()
-                        || self.page == "Vault" && !self.selected_items.is_empty()
-                        || self.page == "My folders" && !self.managed_folder_selection.is_empty())
-                {
-                    72.
-                } else {
-                    0.
-                },
-                cx,
-            ))
+            .children(
+                (!asking)
+                    .then(|| {
+                        self.toast_layer(
+                            // Keeps the buttons at the foot of an open drawer or a selection reachable.
+                            if self.opened
+                                && (details_open
+                                    || self.page == "Send" && self.send.is_open()
+                                    || self.page == "Vault" && !self.selected_items.is_empty()
+                                    || self.page == "My folders"
+                                        && !self.managed_folder_selection.is_empty())
+                            {
+                                72.
+                            } else {
+                                0.
+                            },
+                            cx,
+                        )
+                    })
+                    .into_iter()
+                    .flatten(),
+            )
     }
 }
 
@@ -11288,7 +11308,7 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                             save_task = Some(cx.spawn_in(window, async move |weak, cx| {
                                 Timer::after(Duration::from_millis(400)).await;
                                 let _ = weak.update_in(cx, |this, window, cx| {
-                                    if let Err(error) = harbor_vault::window_placement::remember(&path, window) {
+                                    if this.approval_dock.is_none() && let Err(error) = harbor_vault::window_placement::remember(&path, window) {
                                         this.window_notice = format!("Cannot remember window bounds: {error:#}");
                                         cx.notify();
                                     }
@@ -11299,8 +11319,22 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                     }
                     let weak = view.downgrade();
                     window.on_window_should_close(cx, move |window, cx| {
+                        #[cfg(target_os = "windows")]
+                        let mut docked = false;
                         let should_close = weak
                             .update(cx, |this, cx| {
+                                if this.ssh_dialog_open {
+                                    #[cfg(target_os = "windows")]
+                                    {
+                                        docked = this.approval_dock.is_some();
+                                    }
+                                    this.decline_pending(window, cx);
+                                    // The close button answers the request; Exit in the tray menu also exits.
+                                    #[cfg(target_os = "windows")]
+                                    if !this.tray.is_exiting() {
+                                        return false;
+                                    }
+                                }
                                 #[cfg(target_os = "windows")]
                                 if this.tray.hide_on_close() {
                                     return false;
@@ -11337,6 +11371,7 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                             .unwrap_or(true);
                         #[cfg(target_os = "windows")]
                         if should_close
+                            && !docked
                             && let Ok(path) = &placement_path
                             && let Err(error) =
                                 harbor_vault::window_placement::remember(path, window)
