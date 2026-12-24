@@ -6,6 +6,7 @@ mod events;
 mod favorite;
 mod import;
 mod ownership;
+mod passkeys;
 mod row_actions;
 mod row_copy;
 mod send_files;
@@ -3014,7 +3015,12 @@ impl Session {
         folder: &crate::folders::FolderChoice,
     ) -> Result<(Method, String, Value)> {
         if !self.raw.contains_key(&item.id) {
-            return self.prepare_create(item, folder, &crate::creation::Destination::Personal);
+            return self.prepare_create(
+                item,
+                folder,
+                &crate::creation::Destination::Personal,
+                None,
+            );
         }
         self.prepare_save_at(item, folder, None)
     }
@@ -3025,16 +3031,18 @@ impl Session {
         folder: &crate::folders::FolderChoice,
         destination: &crate::creation::Destination,
     ) -> Result<()> {
-        let (method, path, body) = self.prepare_create(&item, folder, destination)?;
+        let (method, path, body) = self.prepare_create(&item, folder, destination, None)?;
         self.request(method, &path, Some(&body))?;
         self.sync()
     }
 
+    /// `passkey` is a plain `fido2Credentials` row for a new login.
     fn prepare_create(
         &self,
         item: &Item,
         folder: &crate::folders::FolderChoice,
         destination: &crate::creation::Destination,
+        passkey: Option<&Value>,
     ) -> Result<(Method, String, Value)> {
         ensure!(
             !self.raw.contains_key(&item.id)
@@ -3054,7 +3062,10 @@ impl Session {
         );
         let mut key = Zeroizing::new(vec![0; 64]);
         OsRng.fill_bytes(&mut key);
-        let seed = self.creation_seed(item.kind, &destination, &key)?;
+        let mut seed = self.creation_seed(item.kind, &destination, &key)?;
+        if let Some(row) = passkey {
+            seed["login"] = json!({"fido2Credentials": [passkeys::sealed(row, &key)?]});
+        }
         let (_, _, body) = self.prepare_save_at(item, folder, Some(&seed))?;
         Self::creation_request(destination, body)
     }
