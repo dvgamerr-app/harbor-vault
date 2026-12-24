@@ -70,3 +70,8 @@ $RECYCLE.BIN/
 
 
 /vendor/*/Cargo.lock
+.env
+.env.*
+!.env.example
+*.pem
+*.key
