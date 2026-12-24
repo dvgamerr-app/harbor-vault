@@ -11,12 +11,13 @@ use windows_sys::Win32::{
     },
     UI::HiDpi::GetDpiForWindow,
     UI::WindowsAndMessaging::{
-        GetClientRect, GetForegroundWindow, GetWindowPlacement, GetWindowRect, HWND_BOTTOM,
-        HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindowVisible, IsZoomed, MONITORINFOF_PRIMARY,
-        SW_HIDE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER,
-        SetForegroundWindow, SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT,
-        WPF_RESTORETOMAXIMIZED,
+        GWL_STYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowPlacement,
+        GetWindowRect, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindowVisible,
+        IsZoomed, MONITORINFOF_PRIMARY, SW_HIDE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED,
+        SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
+        SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW,
+        SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
+        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
     },
 };
 
@@ -58,6 +59,9 @@ pub fn native_handle(window: &impl HasWindowHandle) -> Result<*mut std::ffi::c_v
     };
     Ok(handle.hwnd.get() as *mut std::ffi::c_void)
 }
+
+/// The buttons in the title bar and the frame that resizes the window.
+const CONTROLS: u32 = WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME;
 
 /// A window that shrinks into the bottom right corner of its display for a moment. The methods
 /// send messages to the window, so its thread must not be handling one.
@@ -108,6 +112,8 @@ impl Docked {
             if IsIconic(hwnd) != 0 || IsZoomed(hwnd) != 0 {
                 ShowWindow(hwnd, SW_SHOWNORMAL);
             }
+            // Only the page answers the request.
+            set_controls(hwnd, false);
             // The page reports its real height once it is drawn.
             self.fit(width, 300.)?;
             ShowWindow(hwnd, SW_SHOW);
@@ -173,13 +179,14 @@ impl Docked {
         let covered = self.foreground != self.window;
         // SAFETY: these calls tolerate stale handles, and the placement came from Windows.
         unsafe {
-            // The user can also minimize or maximize the small window.
+            // Shortcuts still minimize or maximize the small window.
             let minimized = placement.showCmd == SW_SHOWMINIMIZED as u32 || IsIconic(hwnd) != 0;
             if self.hidden {
                 ShowWindow(hwnd, SW_HIDE);
             } else if IsZoomed(hwnd) != 0 {
                 ShowWindow(hwnd, SW_SHOWNORMAL);
             }
+            set_controls(hwnd, true);
             let order = if covered { HWND_BOTTOM } else { HWND_NOTOPMOST };
             let RECT {
                 left,
@@ -215,6 +222,31 @@ impl Docked {
             }
         }
         Ok(())
+    }
+}
+
+/// # Safety
+/// A stale handle is allowed; the thread of the window must not be handling one of its messages.
+unsafe fn set_controls(hwnd: HWND, on: bool) {
+    // SAFETY: these calls tolerate a stale handle, and only frame styles change.
+    unsafe {
+        let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+        let controls = CONTROLS as isize;
+        let style = if on {
+            style | controls
+        } else {
+            style & !controls
+        };
+        SetWindowLongPtrW(hwnd, GWL_STYLE, style);
+        SetWindowPos(
+            hwnd,
+            ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
     }
 }
 
