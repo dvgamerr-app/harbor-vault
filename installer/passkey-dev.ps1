@@ -30,7 +30,11 @@ try {
 
 $null = New-Item -ItemType Directory -Force $folder
 Copy-Item "$root\target\debug\harbor-vault.exe", "$root\target\debug\harbor-vault-passkey.exe" $folder
-Copy-Item "$PSScriptRoot\passkey-dev.xml" "$folder\AppxManifest.xml"
+# Windows refuses a changed package with the version that is already installed.
+$now = Get-Date
+$version = '0.1.{0}.{1}' -f ($now - [datetime]'2026-01-01').Days, [int][math]::Floor($now.TimeOfDay.TotalSeconds / 2)
+(Get-Content -Raw "$PSScriptRoot\passkey-dev.xml").Replace('Version="0.1.0.0"', "Version=`"$version`"") |
+    Set-Content -Encoding UTF8 "$folder\AppxManifest.xml"
 # The last image in the icon file is a 256 pixel PNG. System.Drawing garbles it.
 [byte[]]$icon = [IO.File]::ReadAllBytes("$root\assets\app\app.ico")
 $entry = 6 + 16 * ([BitConverter]::ToUInt16($icon, 4) - 1)
