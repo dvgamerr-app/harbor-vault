@@ -114,6 +114,7 @@ impl VaultUi {
                                         - design::SPACE_3 * 2.
                                         - 2.))
                                     .min_w_0()
+                                    .text_color(rgb(0xffffff))
                                     .when(depth > 0, |el| el.pl(px(design::SPACE_4)))
                                     .child(gpui_component::Icon::default().path(icon).size(px(18.)))
                                     .child(div().flex_1().min_w_0().truncate().child(label))

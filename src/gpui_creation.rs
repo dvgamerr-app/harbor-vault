@@ -211,8 +211,9 @@ impl VaultUi {
             .child(
                 primary_action(
                     "add",
-                    format!("+ Add {}", kind_noun(kind.unwrap_or(Kind::Login))),
+                    format!("Add {}", kind_noun(kind.unwrap_or(Kind::Login))),
                 )
+                .icon("icons/plus.svg")
                 .rounded_r(px(0.))
                 .disabled(busy || kind.is_none())
                 .when(kind.is_none(), |button| {
@@ -231,16 +232,11 @@ impl VaultUi {
                 })),
             )
             .child(
-                Button::new("add-item-types")
-                    .primary()
+                AppButton::new("add-item-types", Look::Primary)
+                    .icon("icons/chevron-down.svg")
                     .w(px(36.))
-                    .h(px(design::CONTROL_HEIGHT))
+                    .px_0()
                     .rounded_l(px(0.))
-                    .icon(
-                        gpui_component::Icon::default()
-                            .path("icons/chevron-down.svg")
-                            .text_color(rgb(0xffffff)),
-                    )
                     .disabled(busy || !self.creation_options.ready)
                     .dropdown_menu_with_anchor(gpui::Corner::TopRight, move |menu, _, cx| {
                         let mut menu = menu.min_w(px(300.));
@@ -389,16 +385,16 @@ impl VaultUi {
                                     this.set_creation_collections_open(*open, cx)
                                 }))
                                 .trigger(
-                                    Button::new("creation-collections-trigger")
-                                        .h(px(design::CONTROL_HEIGHT))
-                                        .px(px(design::SPACE_3))
-                                        .text_size(px(design::FONT_BODY))
-                                        .label(if creation.selected.is_empty() {
+                                    action(
+                                        "creation-collections-trigger",
+                                        if creation.selected.is_empty() {
                                             "Select collections".into()
                                         } else {
                                             format!("{} selected", creation.selected.len())
-                                        })
-                                        .disabled(busy),
+                                        },
+                                    )
+                                    .trailing_icon("icons/chevron-down.svg")
+                                    .disabled(busy),
                                 )
                                 .content(move |_, _, cx| {
                                     let Some(view) = view.upgrade() else {

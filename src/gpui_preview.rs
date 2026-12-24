@@ -9,7 +9,6 @@ use gpui_component::{
     Disableable, Root, WindowExt,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     checkbox::Checkbox,
-    dialog::DialogButtonProps,
     input::{Input, InputEvent, InputState},
     menu::ContextMenuExt,
     popover::Popover,
@@ -50,6 +49,12 @@ mod ownership_ui;
 use assignment_ui::AssignmentUi;
 #[path = "gpui_auth_requests.rs"]
 mod auth_requests_ui;
+#[path = "gpui_buttons.rs"]
+mod buttons_ui;
+use buttons_ui::{
+    AppButton, Ask, Look, action, confirm_action, danger_action, danger_outline, icon_button,
+    primary_action, segment, segments, text_link, toolbar_icon, visibility_button,
+};
 #[path = "gpui_creation.rs"]
 mod creation_ui;
 #[path = "gpui_device_login.rs"]
@@ -486,8 +491,7 @@ impl Render for ItemBatchBody {
                     .justify_end()
                     .gap(px(design::SPACE_2))
                     .child(
-                        Button::new("cancel-archive-batch")
-                            .label("Cancel")
+                        action("cancel-archive-batch", "Cancel")
                             .disabled(busy)
                             .on_click(move |_, window, cx| {
                                 let _ = cancel
@@ -495,10 +499,9 @@ impl Render for ItemBatchBody {
                             }),
                     )
                     .child(
-                        Button::new("submit-item-batch")
-                            .primary()
-                            .when(!verifying && batch.action.dangerous(), |el| el.danger())
-                            .label(if verifying {
+                        confirm_action(
+                            "submit-item-batch",
+                            if verifying {
                                 "Verify"
                             } else if matches!(batch.action, BatchAction::Move) {
                                 "Save"
@@ -506,12 +509,14 @@ impl Render for ItemBatchBody {
                                 assignment.submit_label()
                             } else {
                                 batch.action.label()
-                            })
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                let _ = accept
-                                    .update(cx, |this, cx| this.submit_item_batch(window, cx));
-                            }),
+                            },
+                            !verifying && batch.action.dangerous(),
+                        )
+                        .disabled(busy)
+                        .on_click(move |_, window, cx| {
+                            let _ =
+                                accept.update(cx, |this, cx| this.submit_item_batch(window, cx));
+                        }),
                     ),
             )
             .into_any_element()
@@ -576,31 +581,29 @@ impl Render for FolderDialogBody {
                     .flex()
                     .justify_end()
                     .gap(px(design::SPACE_2))
+                    .child(action("folder-cancel", "Cancel").disabled(busy).on_click(
+                        move |_, window, cx| {
+                            let _ = cancel.update(cx, |this, cx| {
+                                if this.job.is_none() {
+                                    this.folder_dialog = None;
+                                    this.folder_dialog_body = None;
+                                    this.error.clear();
+                                    window.close_dialog(cx);
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ))
                     .child(
-                        Button::new("folder-cancel")
-                            .label("Cancel")
-                            .disabled(busy)
-                            .on_click(move |_, window, cx| {
-                                let _ = cancel.update(cx, |this, cx| {
-                                    if this.job.is_none() {
-                                        this.folder_dialog = None;
-                                        this.folder_dialog_body = None;
-                                        this.error.clear();
-                                        window.close_dialog(cx);
-                                        cx.notify();
-                                    }
-                                });
-                            }),
-                    )
-                    .child(
-                        Button::new("folder-submit")
-                            .label(if deleting { "Delete" } else { "Save" })
-                            .primary()
-                            .when(deleting, |el| el.danger())
-                            .disabled(busy)
-                            .on_click(move |_, _, cx| {
-                                let _ = save.update(cx, |this, cx| this.submit_folder(cx));
-                            }),
+                        confirm_action(
+                            "folder-submit",
+                            if deleting { "Delete" } else { "Save" },
+                            deleting,
+                        )
+                        .disabled(busy)
+                        .on_click(move |_, _, cx| {
+                            let _ = save.update(cx, |this, cx| this.submit_folder(cx));
+                        }),
                     ),
             )
             .into_any_element()
@@ -782,13 +785,7 @@ impl Render for CustomFieldDialogBody {
                         .flex_wrap()
                         .gap(px(design::SPACE_2))
                         .child(
-                            Button::new("custom-submit")
-                                .label(if dialog.index.is_some() {
-                                    "Save"
-                                } else {
-                                    "Add"
-                                })
-                                .primary()
+                            primary_action("custom-submit", if dialog.index.is_some() {"Save"} else {"Add"})
                                 .disabled(dialog.label.read(cx).value().is_empty())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.submit_custom_field(false, window, cx)
@@ -799,9 +796,7 @@ impl Render for CustomFieldDialogBody {
                         ))
                         .when(dialog.index.is_some(), |el| {
                             el.child(
-                                Button::new("custom-delete")
-                                    .label("Delete field")
-                                    .danger()
+                                danger_action("custom-delete", "Delete field")
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_custom_field(true, window, cx)
                                     })),
@@ -1187,6 +1182,9 @@ struct VaultUi {
     item_cursor: Option<String>,
     item_batch: Option<ItemBatch>,
     item_batch_body: Option<Entity<ItemBatchBody>>,
+    /// Read by dialogs, which are built while this view is being rendered. The library closes a
+    /// dialog on Escape whatever its handler answers.
+    job_running: std::rc::Rc<std::cell::Cell<bool>>,
     batch_password: Entity<InputState>,
     folder_in_view: Option<String>,
     folder_cards_open: bool,
@@ -2279,6 +2277,7 @@ impl VaultUi {
             item_cursor: None,
             item_batch: None,
             item_batch_body: None,
+            job_running: Default::default(),
             batch_password: input(window, cx, "Master password", true),
             folder_in_view: None,
             folder_cards_open: true,
@@ -3077,6 +3076,10 @@ impl VaultUi {
         cx: &mut Context<Self>,
     ) {
         if self.backend.is_none() {
+            if self.job.is_none() {
+                self.error = "The vault is unavailable. Restart Harbor Vault.".into();
+                cx.notify();
+            }
             return;
         }
         if !matches!(kind, JobKind::VerifyItem) {
@@ -4343,6 +4346,8 @@ impl VaultUi {
             || self.transfer_picker.is_some()
             || self.login_approval_body.is_some()
             || self.reprompt_dialog_body.is_some()
+            // The approval page is drawn below dialogs, yet it takes the keyboard focus.
+            || window.has_active_dialog(cx)
         {
             return;
         }
@@ -4514,7 +4519,23 @@ impl VaultUi {
         }
     }
 
-    fn copy_to_clipboard(&mut self, value: Zeroizing<String>, window: &mut Window, cx: &App) {
+    /// Returns whether the value was copied; a failure is shown to the user.
+    fn copy_to_clipboard(
+        &mut self,
+        value: Zeroizing<String>,
+        window: &mut Window,
+        cx: &App,
+    ) -> bool {
+        self.error.clear();
+        #[cfg(target_os = "windows")]
+        {
+            let _ = cx;
+            if let Err(error) = clipboard::write_private(&value) {
+                self.error = format!("Cannot copy: {error:#}");
+                return false;
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
         cx.write_to_clipboard(ClipboardItem::new_string(value.to_string()));
         self.clipboard = Some(clipboard::OwnedCopy::new(
             value,
@@ -4524,6 +4545,7 @@ impl VaultUi {
         if self.minimize_on_copy {
             window.minimize_window();
         }
+        true
     }
 
     fn copy_username(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -4546,9 +4568,9 @@ impl VaultUi {
         else {
             return;
         };
-        self.copy_to_clipboard(value, window, cx);
-        self.error.clear();
-        self.toasts.copied("Username copied to clipboard.");
+        if self.copy_to_clipboard(value, window, cx) {
+            self.toasts.copied("Username copied to clipboard.");
+        }
         cx.notify();
     }
 
@@ -5093,7 +5115,7 @@ impl VaultUi {
                                 )
                             })
                             .child(
-                                item_details_ui::detail_icon(
+                                toolbar_icon(
                                     "close-details",
                                     "icons/close.svg",
                                     "Close item details",
@@ -5463,37 +5485,37 @@ impl VaultUi {
             .flex_col()
             .gap(px(design::SPACE_4))
             .child(
-                div().flex().p(px(design::SPACE_1)).gap(px(design::SPACE_1)).rounded(px(design::PANEL_RADIUS)).bg(rgb(0xf1f3f8)).children(
+                segments().children(
                     ["Bitwarden US", "Bitwarden EU", "Self-hosted"]
                         .into_iter()
                         .map(|choice| {
                             let selected = self.server_choice == choice;
                             let locked = busy || self.saved_mode;
-                            Button::new(choice)
-                                .ghost()
+                            segment(choice, choice, selected)
                                 .flex_1()
-                                .h(px(design::CONTROL_HEIGHT))
                                 .min_w_0()
-                                .rounded(px(design::CONTROL_RADIUS))
-                                .text_size(px(design::FONT_BODY))
-                                .text_color(rgb(if selected { design::BODY } else { MUTED }))
-                                .when(selected, |tab| tab.bg(rgb(0xffffff)).shadow_sm().font_weight(gpui::FontWeight::SEMIBOLD))
                                 .disabled(locked)
-                                .label(choice)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if this.job.is_none() && !this.saved_mode {
                                         if this.server_choice != choice {
                                             this.error.clear();
                                             this.status.clear();
                                             // A self-hosted address that answered before needs no new check.
-                                            let remembered = match harbor_vault::login_prefs::load(&this.path) {
-                                                Ok(prefs) => prefs.map(|p| p.address).unwrap_or_default(),
+                                            let remembered = match harbor_vault::login_prefs::load(
+                                                &this.path,
+                                            ) {
+                                                Ok(prefs) => {
+                                                    prefs.map(|p| p.address).unwrap_or_default()
+                                                }
                                                 Err(error) => {
-                                                    this.preference_notice = format!("Cannot restore sign-in choice: {error:#}");
+                                                    this.preference_notice = format!(
+                                                        "Cannot restore sign-in choice: {error:#}"
+                                                    );
                                                     String::new()
                                                 }
                                             };
-                                            this.host_ready = choice == "Self-hosted" && !remembered.is_empty();
+                                            this.host_ready =
+                                                choice == "Self-hosted" && !remembered.is_empty();
                                             if this.host_ready {
                                                 this.address.update(cx, |state, cx| {
                                                     state.set_value(remembered, window, cx)
@@ -5512,13 +5534,42 @@ impl VaultUi {
                 ),
             )
             .when(self.server_choice == "Self-hosted", |el| {
-                if self.host_ready && self.auth_route == AuthRoute::Credentials && !self.saved_mode {
-                    el.child(div().flex().items_center().gap(px(design::SPACE_2))
-                        .child(div().flex_1().min_w_0().truncate().text_color(rgb(MUTED)).child(self.address.read(cx).value().to_string()))
-                        .child(text_link("change-server","Change server").disabled(busy).on_click(cx.listener(|this,_,window,cx|{
-                            if this.job.is_none(){this.host_ready=false;this.error.clear();this.status.clear();this.address.update(cx,|s,cx|s.focus(window,cx));cx.notify();}
-                        }))))
-                } else {el.child(field("Server URL",&self.address,busy||self.saved_mode||self.host_ready))}
+                if self.host_ready && self.auth_route == AuthRoute::Credentials && !self.saved_mode
+                {
+                    el.child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(design::SPACE_2))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_color(rgb(MUTED))
+                                    .child(self.address.read(cx).value().to_string()),
+                            )
+                            .child(
+                                text_link("change-server", "Change server")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        if this.job.is_none() {
+                                            this.host_ready = false;
+                                            this.error.clear();
+                                            this.status.clear();
+                                            this.address.update(cx, |s, cx| s.focus(window, cx));
+                                            cx.notify();
+                                        }
+                                    })),
+                            ),
+                    )
+                } else {
+                    el.child(field(
+                        "Server URL",
+                        &self.address,
+                        busy || self.saved_mode || self.host_ready,
+                    ))
+                }
             })
     }
 
@@ -5821,50 +5872,37 @@ impl VaultUi {
     }
 
     fn vault_mode_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .flex()
-            .gap(px(design::SPACE_1))
-            .p(px(design::SPACE_1))
-            .rounded(px(design::PANEL_RADIUS))
-            .bg(rgb(design::BRAND_SOFT))
-            .children(
-                [(false, "Local vault"), (true, "Server account")]
-                    .into_iter()
-                    .map(|(server_mode, label)| {
-                        Button::new(if server_mode {
+        segments().children(
+            [(false, "Local vault"), (true, "Server account")]
+                .into_iter()
+                .map(|(server_mode, label)| {
+                    segment(
+                        if server_mode {
                             "mode-server"
                         } else {
                             "mode-local"
-                        })
-                        .ghost()
-                        .flex_1()
-                        .h(px(design::CONTROL_HEIGHT))
-                        .label(label)
-                        .disabled(self.job.is_some())
-                        .when(self.server_mode == server_mode, |button| {
-                            button
-                                .bg(rgb(0xffffff))
-                                .shadow_sm()
-                                .text_color(rgb(design::BRAND))
-                        })
-                        .on_click(cx.listener(
-                            move |this, _, window, cx| {
-                                if this.job.is_some() || this.server_mode == server_mode {
-                                    return;
-                                }
-                                this.status.clear();
-                                this.error.clear();
-                                this.restore_pending = false;
-                                this.account_menu_open = false;
-                                this.server_mode = server_mode;
-                                this.saved_mode = false;
-                                this.clear_passwords(window, cx);
-                                this.save_login_prefs(cx);
-                                cx.notify();
-                            },
-                        ))
-                    }),
-            )
+                        },
+                        label,
+                        self.server_mode == server_mode,
+                    )
+                    .flex_1()
+                    .disabled(self.job.is_some())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.job.is_some() || this.server_mode == server_mode {
+                            return;
+                        }
+                        this.status.clear();
+                        this.error.clear();
+                        this.restore_pending = false;
+                        this.account_menu_open = false;
+                        this.server_mode = server_mode;
+                        this.saved_mode = false;
+                        this.clear_passwords(window, cx);
+                        this.save_login_prefs(cx);
+                        cx.notify();
+                    }))
+                }),
+        )
     }
 
     fn auth(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
@@ -6113,8 +6151,9 @@ impl VaultUi {
         })();
         match result {
             Ok(value) => {
-                self.copy_to_clipboard(Zeroizing::new(value), window, cx);
-                self.toasts.copied("SSH field copied.");
+                if self.copy_to_clipboard(Zeroizing::new(value), window, cx) {
+                    self.toasts.copied("SSH field copied.");
+                }
             }
             Err(error) => self.error = error.to_string(),
         }
@@ -6142,66 +6181,70 @@ impl VaultUi {
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child("SSH key"),
             )
-            .child(detail(
+            .child(detail_with(
                 "PRIVATE KEY",
                 if self.revealed && can_reveal {
                     item.secret.clone()
                 } else {
                     "••••••••••••••••".into()
                 },
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(design::SPACE_2))
-                    .child(
-                        action(
-                            "reveal-ssh-private",
-                            if self.revealed {
-                                "Hide private key"
-                            } else {
-                                "Show private key"
-                            },
-                        )
-                        .disabled(!can_reveal)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            if this.job.is_none()
-                                && this.selected.as_ref().is_some_and(|id| {
-                                    this.backend
-                                        .as_ref()
-                                        .is_some_and(|backend| backend.can_reveal(id))
-                                })
-                            {
-                                this.revealed = !this.revealed;
-                            }
-                            cx.notify();
-                        })),
+                vec![
+                    visibility_button(
+                        "reveal-ssh-private".into(),
+                        self.revealed,
+                        !can_reveal,
+                        if self.revealed {
+                            "Hide private key"
+                        } else {
+                            "Show private key"
+                        }
+                        .into(),
                     )
-                    .child(
-                        action("copy-ssh-private", "Copy private key")
-                            .disabled(!can_reveal)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.copy_ssh(SshField::Private, window, cx)
-                            })),
-                    ),
-            )
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if this.job.is_none()
+                            && this.selected.as_ref().is_some_and(|id| {
+                                this.backend
+                                    .as_ref()
+                                    .is_some_and(|backend| backend.can_reveal(id))
+                            })
+                        {
+                            this.revealed = !this.revealed;
+                        }
+                        cx.notify();
+                    })),
+                    icon_button("copy-ssh-private", COPY, "Copy private key")
+                        .disabled(!can_reveal)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.copy_ssh(SshField::Private, window, cx)
+                        })),
+                ],
+            ))
             .child(match metadata {
                 Ok(metadata) => div()
                     .flex()
                     .flex_col()
                     .gap(px(design::SPACE_3))
-                    .child(detail("PUBLIC KEY", metadata.public_key))
-                    .child(
-                        action("copy-ssh-public", "Copy public key").on_click(cx.listener(
-                            |this, _, window, cx| this.copy_ssh(SshField::Public, window, cx),
-                        )),
-                    )
-                    .child(detail("FINGERPRINT", metadata.fingerprint))
-                    .child(action("copy-ssh-fingerprint", "Copy fingerprint").on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.copy_ssh(SshField::Fingerprint, window, cx)
-                        }),
+                    .child(detail_with(
+                        "PUBLIC KEY",
+                        metadata.public_key,
+                        vec![
+                            icon_button("copy-ssh-public", COPY, "Copy public key").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.copy_ssh(SshField::Public, window, cx)
+                                }),
+                            ),
+                        ],
+                    ))
+                    .child(detail_with(
+                        "FINGERPRINT",
+                        metadata.fingerprint,
+                        vec![
+                            icon_button("copy-ssh-fingerprint", COPY, "Copy fingerprint").on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.copy_ssh(SshField::Fingerprint, window, cx)
+                                }),
+                            ),
+                        ],
                     )),
                 Err(error) => div().child(
                     div()
@@ -6243,7 +6286,7 @@ impl VaultUi {
         secret: EditorSecret,
         label: &'static str,
         cx: &mut Context<Self>,
-    ) -> Button {
+    ) -> AppButton {
         visibility_button(
             format!("edit-reveal-{}", secret.key()).into(),
             editor.revealed_fields.contains(secret.key()),
@@ -6426,8 +6469,7 @@ impl VaultUi {
                         .flex()
                         .gap(px(design::SPACE_2))
                         .child(
-                            action("discard", "Discard changes")
-                                .danger()
+                            danger_action("discard", "Discard changes")
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.discard_editor(window, cx)
@@ -6651,7 +6693,7 @@ impl VaultUi {
                     .is_some_and(|editor| editor.confirm_discard.is_some()),
                 |el| {
                     el.child("Discard the unsaved draft? It stays hidden until you verify again.")
-                        .child(action("discard-protected", "Discard changes").on_click(
+                        .child(danger_action("discard-protected", "Discard changes").on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.editor = None;
                                 this.select_item(None);
@@ -6729,21 +6771,27 @@ impl VaultUi {
                 .border_1()
                 .border_color(rgb(LINE))
                 .p(px(design::SPACE_3));
+            let mut text = div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(design::SPACE_2));
             if field.kind == FieldType::Boolean {
-                card = card.child(
+                text = text.child(
                     Checkbox::new(SharedString::from(format!("custom-check-{index}")))
                         .label(label)
                         .checked(field.checked())
                         .disabled(true),
                 );
             } else {
-                card = card.child(
+                text = text.child(
                     div()
                         .text_size(px(design::FONT_CAPTION))
                         .text_color(rgb(MUTED))
                         .child(label),
                 );
-                card = card.child(
+                text = text.child(
                     div()
                         .flex()
                         .flex_col()
@@ -6761,19 +6809,20 @@ impl VaultUi {
                 card.child(
                     div()
                         .flex()
-                        .flex_wrap()
-                        .gap(px(design::SPACE_2))
+                        .items_center()
+                        .gap(px(design::SPACE_1))
+                        .child(text)
                         .when(can_count, |el| {
                             el.child(
-                                action(
-                                    SharedString::from(format!("custom-count-{index}")),
+                                icon_button(
+                                    format!("custom-count-{index}"),
+                                    "icons/row-hashtag.svg",
                                     if counted {
                                         "Hide character count"
                                     } else {
                                         "Show character count"
                                     },
                                 )
-                                .h(px(32.))
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         if this.job.is_some()
@@ -6795,11 +6844,12 @@ impl VaultUi {
                         })
                         .when(hidden && field.can_copy(), |el| {
                             el.child(
-                                action(
-                                    SharedString::from(format!("custom-reveal-{index}")),
-                                    if revealed { "Hide" } else { "Show" },
+                                visibility_button(
+                                    format!("custom-reveal-{index}").into(),
+                                    revealed,
+                                    false,
+                                    if revealed { "Hide" } else { "Show" }.into(),
                                 )
-                                .h(px(32.))
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
                                         if this.job.is_none()
@@ -6821,9 +6871,8 @@ impl VaultUi {
                         })
                         .when(field.can_copy(), |el| {
                             el.child(
-                                action(SharedString::from(format!("custom-copy-{index}")), "Copy")
-                                    .h(px(32.))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                icon_button(format!("custom-copy-{index}"), COPY, "Copy").on_click(
+                                    cx.listener(move |this, _, window, cx| {
                                         if this.job.is_some()
                                             || this.selected.as_deref() != Some(copy_id.as_str())
                                         {
@@ -6851,8 +6900,9 @@ impl VaultUi {
                                             });
                                         match result {
                                             Ok((value, hidden)) => {
-                                                this.copy_to_clipboard(value, window, cx);
-                                                this.toasts.copied("Custom field copied.");
+                                                if this.copy_to_clipboard(value, window, cx) {
+                                                    this.toasts.copied("Custom field copied.");
+                                                }
                                                 if hidden {
                                                     this.record_selected_event(Some(
                                                         server::CipherEventKind::HiddenFieldCopied,
@@ -6862,7 +6912,8 @@ impl VaultUi {
                                             Err(error) => this.error = format!("{error:#}"),
                                         }
                                         cx.notify();
-                                    })),
+                                    }),
+                                ),
                             )
                         }),
                 );
@@ -6988,11 +7039,12 @@ impl VaultUi {
                             )
                             .when(field.sensitive, |el| {
                                 el.child(
-                                    action(
-                                        SharedString::from(format!("reveal-{key}")),
-                                        if hidden { "Show" } else { "Hide" },
+                                    visibility_button(
+                                        format!("reveal-{key}").into(),
+                                        !hidden,
+                                        false,
+                                        if hidden { "Show" } else { "Hide" }.into(),
                                     )
-                                    .h(px(32.))
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
                                             if this.job.is_none()
@@ -7012,47 +7064,40 @@ impl VaultUi {
                                 )
                             })
                             .when(details.can_copy(key), |el| {
-                                el.child(
-                                    action(SharedString::from(format!("copy-{key}")), "Copy")
-                                        .h(px(32.))
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            if this.job.is_some()
-                                                || !this.selected.as_ref().is_some_and(|id| {
-                                                    this.backend.as_ref().is_some_and(|backend| {
-                                                        backend.can_reveal(id)
-                                                    })
-                                                })
-                                            {
-                                                return;
-                                            }
-                                            if let Some(value) = this
-                                                .selected
-                                                .as_ref()
-                                                .and_then(|id| {
-                                                    this.data
-                                                        .items
-                                                        .iter()
-                                                        .find(|item| &item.id == id)
-                                                })
-                                                .and_then(|item| item.details.as_ref())
-                                                .and_then(|details| {
-                                                    details.copy_value(
-                                                        key,
-                                                        chrono::Local::now().year(),
-                                                    )
-                                                })
-                                            {
-                                                this.copy_to_clipboard(
-                                                    Zeroizing::new(value.to_string()),
-                                                    window,
-                                                    cx,
-                                                );
+                                el.child(icon_button(format!("copy-{key}"), COPY, "Copy").on_click(
+                                    cx.listener(move |this, _, window, cx| {
+                                        if this.job.is_some()
+                                            || !this.selected.as_ref().is_some_and(|id| {
+                                                this.backend
+                                                    .as_ref()
+                                                    .is_some_and(|backend| backend.can_reveal(id))
+                                            })
+                                        {
+                                            return;
+                                        }
+                                        if let Some(value) = this
+                                            .selected
+                                            .as_ref()
+                                            .and_then(|id| {
+                                                this.data.items.iter().find(|item| &item.id == id)
+                                            })
+                                            .and_then(|item| item.details.as_ref())
+                                            .and_then(|details| {
+                                                details.copy_value(key, chrono::Local::now().year())
+                                            })
+                                        {
+                                            if this.copy_to_clipboard(
+                                                Zeroizing::new(value.to_string()),
+                                                window,
+                                                cx,
+                                            ) {
                                                 this.toasts.copied("Field copied.");
-                                                this.record_field_copy(key);
                                             }
-                                            cx.notify();
-                                        })),
-                                )
+                                            this.record_field_copy(key);
+                                        }
+                                        cx.notify();
+                                    }),
+                                ))
                             }),
                     ),
             );
@@ -7110,15 +7155,13 @@ impl VaultUi {
             let target_cancel = target.clone();
             let password_accept = password.clone();
             let password_cancel = password.clone();
-            dialog.title(if bulk {"Empty personal Trash?"} else {"Delete attachment?"}).confirm().w(px(520.))
-                .button_props(DialogButtonProps::default().ok_text(if bulk {"Empty trash"} else {"Delete attachment"}).cancel_text("Cancel"))
+            dialog.title(if bulk {"Empty personal Trash?"} else {"Delete attachment?"}).w(px(520.))
                 .child(div().flex().flex_col().gap(px(design::SPACE_3))
                     .child(name.clone())
                     .when(!bulk, |el| el.child("This attachment will be permanently deleted. This action cannot be undone."))
                     .when(requires_password, |el| el.child("Enter your master password to delete protected items.").child(field("Master password", &password, false))))
-                .on_ok(move |_, window, cx| {
-                    if let Err(error) = accept.update(cx, |this, cx| {
-                        let secret = Zeroizing::new(password_accept.read(cx).value().to_string());
+                .ask(if bulk {"Empty trash"} else {"Delete attachment"}, "Cancel", true)
+.on_ok(move |_, window, cx| {if let Err(error) = accept.update(cx, |this, cx| {let secret = Zeroizing::new(password_accept.read(cx).value().to_string());
                         password_accept.update(cx, |state,cx|state.set_value("",window,cx));
                         this.accept_delete_target(&target, secret, cx);
                     }) {eprintln!("Delete confirmation view closed: {error}");}
@@ -7126,11 +7169,7 @@ impl VaultUi {
                 })
                 .on_cancel(move |_, window, cx| {
                     if let Err(error) = cancel.update(cx, |this, cx| {password_cancel.update(cx,|state,cx|state.set_value("",window,cx));if this.delete_confirmation.as_ref()==Some(&target_cancel){this.delete_confirmation=None;}cx.notify();}) {
-                        eprintln!("Delete confirmation view closed: {error}");
-                    }
-                    true
-                })
-        });
+                        eprintln!("Delete confirmation view closed: {error}");}true}).dialog()});
         cx.notify();
     }
 
@@ -7382,6 +7421,23 @@ fn nav_row(icon: gpui_component::Icon, label: impl Into<SharedString>) -> gpui::
         .child(label.into())
 }
 
+const COPY: &str = "icons/row-copy.svg";
+
+/// The header button that selects every visible row, or clears them.
+fn select_all(id: &'static str, selected: usize, all: bool) -> AppButton {
+    let button = AppButton::new(id, Look::Plain)
+        .compact()
+        .px_0()
+        .justify_start();
+    if all {
+        button.icon("icons/check.svg").label("All")
+    } else if selected > 0 {
+        button.icon("icons/check.svg").label("Some")
+    } else {
+        button.label("Select all")
+    }
+}
+
 fn nav_style(cx: &App) -> ButtonCustomVariant {
     ButtonCustomVariant::new(cx)
         .color(rgb(design::NAV).into())
@@ -7390,23 +7446,6 @@ fn nav_style(cx: &App) -> ButtonCustomVariant {
         .active(rgb(design::NAV_SELECTED).into())
 }
 
-fn action(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
-    let id: SharedString = id.into();
-    let label: SharedString = label.into();
-    Button::new(id)
-        .child(div().text_color(rgb(design::BODY)).child(label))
-        .h(px(design::CONTROL_HEIGHT))
-        .text_size(px(design::FONT_BODY))
-}
-fn text_link(id: &'static str, label: &'static str) -> Button {
-    Button::new(id)
-        .link()
-        .h(px(32.))
-        .px_0()
-        .text_size(px(design::FONT_BODY))
-        .text_color(rgb(design::BRAND))
-        .label(label)
-}
 /// Maps a remembered or saved server address onto one of the sign-in choices.
 fn server_choice_of(address: &str) -> &'static str {
     match address {
@@ -7414,15 +7453,6 @@ fn server_choice_of(address: &str) -> &'static str {
         "Bitwarden EU" => "Bitwarden EU",
         _ => "Self-hosted",
     }
-}
-fn primary_action(id: impl Into<SharedString>, label: impl Into<SharedString>) -> Button {
-    let id: SharedString = id.into();
-    let label: SharedString = label.into();
-    Button::new(id)
-        .primary()
-        .child(div().text_color(rgb(0xffffff)).child(label))
-        .h(px(design::CONTROL_HEIGHT))
-        .text_size(px(design::FONT_BODY))
 }
 fn count_label(count: usize, noun: &str) -> String {
     format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
@@ -7510,40 +7540,34 @@ fn field_with_input(
         )
         .child(control)
 }
-fn visibility_button(
-    id: SharedString,
-    visible: bool,
-    disabled: bool,
-    tooltip: SharedString,
-) -> Button {
-    Button::new(id)
-        .ghost()
-        .w(px(32.))
-        .h(px(32.))
-        .icon(gpui_component::Icon::default().path(if visible {
-            "icons/eye-off.svg"
-        } else {
-            "icons/eye.svg"
-        }))
-        .tooltip(tooltip)
-        .disabled(disabled)
-}
 fn detail(label: &'static str, value: String) -> impl IntoElement {
+    detail_with(label, value, Vec::new())
+}
+fn detail_with(label: &'static str, value: String, actions: Vec<AppButton>) -> impl IntoElement {
     div()
         .rounded(px(design::PANEL_RADIUS))
         .border_1()
         .border_color(rgb(LINE))
         .p(px(design::SPACE_4))
         .flex()
-        .flex_col()
+        .items_center()
         .gap(px(design::SPACE_2))
         .child(
             div()
-                .text_size(px(design::FONT_CAPTION))
-                .text_color(rgb(MUTED))
-                .child(label),
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(design::SPACE_2))
+                .child(
+                    div()
+                        .text_size(px(design::FONT_CAPTION))
+                        .text_color(rgb(MUTED))
+                        .child(label),
+                )
+                .child(value),
         )
-        .child(value)
+        .children(actions)
 }
 
 impl VaultUi {
@@ -7646,19 +7670,15 @@ impl VaultUi {
             };
             window.open_dialog(cx, move |dialog, _, _| {
                 let accept = weak.clone(); let cancel = weak.clone();
-                dialog.title("Warning").confirm().w(px(560.))
-                    .button_props(DialogButtonProps::default().ok_text("Continue").cancel_text("Cancel"))
+                dialog.title("Warning").w(px(560.))
                     .child(div().flex().flex_col().gap(px(design::SPACE_3))
                         .child(format!("\"{label}\" is an advanced option with increased risk of exposing credentials."))
-                        .child(action("uri-match-help", "More about match detection").on_click(|_, _, cx| cx.open_url("https://bitwarden.com/help/uri-match-detection/"))))
-                    .on_ok(move |_, window, cx| {
-                        if let Err(error) = accept.update(cx, |this, cx| this.finish_uri_match(true, window, cx)) { eprintln!("URI match view closed: {error}"); }
+                        .child(text_link("uri-match-help", "More about match detection").on_click(|_, _, cx| cx.open_url("https://bitwarden.com/help/uri-match-detection/"))))
+                    .ask("Continue", "Cancel", false).on_ok(move |_, window, cx| {if let Err(error) = accept.update(cx, |this, cx| this.finish_uri_match(true, window, cx)) { eprintln!("URI match view closed: {error}"); }
                         true
                     })
                     .on_cancel(move |_, window, cx| {
-                        if let Err(error) = cancel.update(cx, |this, cx| this.finish_uri_match(false, window, cx)) { eprintln!("URI match view closed: {error}"); }
-                        true
-                    })
+                        if let Err(error) = cancel.update(cx, |this, cx| this.finish_uri_match(false, window, cx)) { eprintln!("URI match view closed: {error}"); }true}).dialog()
             });
         } else {
             input.original.match_detection = next;
@@ -8331,35 +8351,35 @@ impl VaultUi {
             .flex_col()
             .gap(px(design::SPACE_4))
             .child(
-                div().flex().gap(px(design::SPACE_2)).children(
-                    [
-                        (GeneratorMode::Password, "Password"),
-                        (GeneratorMode::Passphrase, "Passphrase"),
-                        (GeneratorMode::Username, "Username"),
-                    ]
-                    .into_iter()
-                    .filter(|(mode, _)| {
-                        self.generator_draft.as_ref().is_none_or(|draft| {
-                            (*mode == GeneratorMode::Username)
-                                == (draft.target == GeneratorTarget::Username)
+                div().flex().child(
+                    segments().children(
+                        [
+                            (GeneratorMode::Password, "Password"),
+                            (GeneratorMode::Passphrase, "Passphrase"),
+                            (GeneratorMode::Username, "Username"),
+                        ]
+                        .into_iter()
+                        .filter(|(mode, _)| {
+                            self.generator_draft.as_ref().is_none_or(|draft| {
+                                (*mode == GeneratorMode::Username)
+                                    == (draft.target == GeneratorTarget::Username)
+                            })
                         })
-                    })
-                    .filter(|(mode, _)| {
-                        *mode == GeneratorMode::Username
-                            || self
-                                .required_generator_mode()
-                                .is_none_or(|required| required == *mode)
-                    })
-                    .map(|(mode, label)| {
-                        Button::new(label)
-                            .h(px(design::CONTROL_HEIGHT))
-                            .label(label)
-                            .when(self.generator.mode == mode, |el| el.primary())
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.generator.mode = mode;
-                                this.regenerate(window, cx);
-                            }))
-                    }),
+                        .filter(|(mode, _)| {
+                            *mode == GeneratorMode::Username
+                                || self
+                                    .required_generator_mode()
+                                    .is_none_or(|required| required == *mode)
+                        })
+                        .map(|(mode, label)| {
+                            segment(label, label, self.generator.mode == mode).on_click(
+                                cx.listener(move |this, _, window, cx| {
+                                    this.generator.mode = mode;
+                                    this.regenerate(window, cx);
+                                }),
+                            )
+                        }),
+                    ),
                 ),
             )
             .child(
@@ -8421,12 +8441,13 @@ impl VaultUi {
                             if this.generated.is_empty() || !this.generator_error.is_empty() {
                                 return;
                             }
-                            this.copy_to_clipboard(
+                            if this.copy_to_clipboard(
                                 Zeroizing::new(this.generated.to_string()),
                                 window,
                                 cx,
-                            );
-                            this.toasts.copied("Generated value copied.");
+                            ) {
+                                this.toasts.copied("Generated value copied.");
+                            }
                             cx.notify();
                         })),
                     ),
@@ -8669,9 +8690,9 @@ impl VaultUi {
         })();
         match result {
             Ok(value) => {
-                self.copy_to_clipboard(value, window, cx);
-                self.error.clear();
-                self.toasts.copied("Generated credential copied.");
+                if self.copy_to_clipboard(value, window, cx) {
+                    self.toasts.copied("Generated credential copied.");
+                }
             }
             Err(error) => {
                 self.status.clear();
@@ -8732,10 +8753,9 @@ impl VaultUi {
         let owner = cx.entity().downgrade();
         window.open_dialog(cx,move|dialog,_,_| {
             let accept=owner.clone();let cancel=owner.clone();let close=owner.clone();
-            dialog.title("Clear generator history?").confirm().w(px(520.))
-                .button_props(DialogButtonProps::default().ok_text("Clear history").cancel_text("Cancel"))
+            dialog.title("Clear generator history?").w(px(520.))
                 .child("All generated credentials in this account's history on this device will be removed. This cannot be undone.")
-                .on_ok(move|_,_,cx|match accept.update(cx,|this,cx|this.clear_generated_history(generation,cx)){Ok(close)=>close,Err(error)=>{eprintln!("Generator history confirmation closed: {error}");false}})
+                .ask("Clear history", "Cancel", true).on_ok(move|_,_,cx|match accept.update(cx,|this,cx|this.clear_generated_history(generation,cx)){Ok(close)=>close,Err(error)=>{eprintln!("Generator history confirmation closed: {error}");false}})
                 .on_cancel(move|_,_,cx|cancel.update(cx,|this,cx| {
                     if this.generated_history_generation!=generation||!this.generated_history_confirm{return false;}
                     this.generated_history_confirm=false;cx.notify();true
@@ -8746,9 +8766,7 @@ impl VaultUi {
                     window.defer(cx,move|window,cx| {
                         if let Err(error)=restore.update(cx,|this,_| {
                             if this.opened&&this.generated_history_generation==generation&&this.generator_tab==1{this.generated_history_focus.focus(window);}
-                        }){eprintln!("Generator history focus could not be restored: {error}");}
-                    });
-                })
+                        }){eprintln!("Generator history focus could not be restored: {error}");}});}).dialog()
         });
         cx.notify();
     }
@@ -8839,10 +8857,9 @@ impl VaultUi {
                                         ),
                                 )
                                 .child(
-                                    action(
-                                        SharedString::from(format!(
-                                            "copy-generated-history-{index}"
-                                        )),
+                                    icon_button(
+                                        format!("copy-generated-history-{index}"),
+                                        COPY,
                                         row.copy_label(),
                                     )
                                     .on_click(cx.listener(
@@ -8880,7 +8897,7 @@ impl VaultUi {
             })
             .child(
                 div().flex().child(
-                    action("clear-generated-history", "Clear history")
+                    danger_outline("clear-generated-history", "Clear history")
                         .disabled(!can_clear)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.request_clear_generated_history(window, cx)
@@ -8971,9 +8988,9 @@ impl VaultUi {
         })();
         match value {
             Ok(value) => {
-                self.copy_to_clipboard(value, window, cx);
-                self.error.clear();
-                self.toasts.copied("Password copied.");
+                if self.copy_to_clipboard(value, window, cx) {
+                    self.toasts.copied("Password copied.");
+                }
             }
             Err(error) => {
                 self.status.clear();
@@ -9066,15 +9083,10 @@ impl VaultUi {
                                 ),
                         )
                         .child(
-                            action(
-                                SharedString::from(format!("copy-history-{index}")),
-                                "Copy password",
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, window, cx| {
+                            icon_button(format!("copy-history-{index}"), COPY, "Copy password")
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     this.copy_password_history(index, window, cx)
-                                },
-                            )),
+                                })),
                         )
                 }))
                 .into_any_element(),
@@ -9587,11 +9599,8 @@ impl VaultUi {
             .flex_wrap()
             .gap(px(design::SPACE_2))
             .child(
-                Button::new("folders-root")
-                    .ghost()
-                    .label("My folders")
-                    .text_color(rgb(design::BRAND))
-                    .on_click(cx.listener(|this, _, window, cx| {
+                text_link("folders-root", "My folders").on_click(cx.listener(
+                    |this, _, window, cx| {
                         if this.navigate(cx) {
                             this.page = "My folders";
                             this.folder_in_view = None;
@@ -9601,7 +9610,8 @@ impl VaultUi {
                                 .update(cx, |state, cx| state.set_value("", window, cx));
                         }
                         cx.notify();
-                    })),
+                    },
+                )),
             )
             .children(
                 ancestors
@@ -9614,13 +9624,9 @@ impl VaultUi {
                             .gap(px(design::SPACE_2))
                             .child("/")
                             .child(
-                                Button::new(SharedString::from(format!("crumb-{index}")))
-                                    .ghost()
-                                    .label(name)
-                                    .text_color(rgb(design::BRAND))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_folder(&id, window, cx)
-                                    })),
+                                text_link(format!("crumb-{index}"), name).on_click(cx.listener(
+                                    move |this, _, window, cx| this.open_folder(&id, window, cx),
+                                )),
                             )
                     }),
             )
@@ -9633,25 +9639,22 @@ impl VaultUi {
             )
             .when(trail.is_some(), |el| {
                 el.child(
-                    Button::new("folder-header-edit")
-                        .label("Edit folder")
+                    action("folder-header-edit", "Edit folder")
                         .disabled(self.job.is_some())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.edit_folder(Some(edit.clone()), window, cx)
                         })),
                 )
                 .child(
-                    Button::new("folder-header-delete")
-                        .label("Delete folder")
+                    danger_outline("folder-header-delete", "Delete folder")
                         .disabled(self.job.is_some())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.confirm_folder_delete(&delete, window, cx)
                         })),
                 )
                 .child(
-                    Button::new("folder-header-add")
-                        .label("+ Add folder")
-                        .primary()
+                    action("folder-header-add", "Add folder")
+                        .icon("icons/plus.svg")
                         .disabled(self.job.is_some())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.edit_folder(None, window, cx)),
@@ -9727,8 +9730,8 @@ impl VaultUi {
                                 cx.stop_propagation();this.toggle_folder_section(window,cx);
                             }
                         }))
-                        .child(Button::new("folder-cards-toggle").ghost().tab_stop(false).w_full().justify_start()
-                            .label(format!("{} Folders in {} ({count})",if self.folder_cards_open {"\u{25BE}"}else{"\u{25B8}"},trail.current))
+                        .child(AppButton::new("folder-cards-toggle", Look::Plain).tab_stop(false).w_full().justify_start()
+  .icon(if self.folder_cards_open {"icons/chevron-down.svg"} else {"icons/chevron-right.svg"}).label(format!("Folders in {} ({count})",trail.current))
                             .disabled(self.job.is_some())
                             .on_click(cx.listener(|this,_,window,cx|this.toggle_folder_section(window,cx))))))
                     .when(self.folder_cards_open,|el|el
@@ -9785,8 +9788,8 @@ impl VaultUi {
                                         cx.stop_propagation();this.toggle_folder_overflow(window,cx);
                                     }
                                 }))
-                                .child(Button::new("folder-overflow").ghost().tab_stop(false).w_full().justify_start().text_color(rgb(design::BRAND))
-                                    .label(if self.folder_cards_expanded {"Show less \u{25B4}"}else{"Show all \u{25BE}"}).disabled(self.job.is_some())
+                                .child(AppButton::new("folder-overflow", Look::Plain).tab_stop(false).w_full().justify_start().tint(design::BRAND)
+  .label(if self.folder_cards_expanded {"Show less"}else{"Show all"}).trailing_icon(if self.folder_cards_expanded {"icons/chevron-up.svg"}else{"icons/chevron-down.svg"}).disabled(self.job.is_some())
                                     .on_click(cx.listener(|this,_,window,cx|this.toggle_folder_overflow(window,cx)))))
                     )
             ))
@@ -9833,9 +9836,8 @@ impl VaultUi {
                     )
                     .child(div().flex_1())
                     .child(
-                        Button::new("add-folder")
-                            .label("+ Add folder")
-                            .primary()
+                        primary_action("add-folder", "Add folder")
+                            .icon("icons/plus.svg")
                             .disabled(self.job.is_some())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.edit_folder(None, window, cx)
@@ -9852,15 +9854,7 @@ impl VaultUi {
                     .border_color(rgb(LINE))
                     .child(
                         div().w(px(90.)).flex_none().child(
-                            Button::new("select-visible-folders")
-                                .ghost()
-                                .label(if all_visible {
-                                    "✓ All"
-                                } else if selected_visible > 0 {
-                                    "− Some"
-                                } else {
-                                    "□ All"
-                                })
+                            select_all("select-visible-folders", selected_visible, all_visible)
                                 .tooltip(if all_visible {
                                     "Clear visible folder selection"
                                 } else {
@@ -9941,10 +9935,7 @@ impl VaultUi {
                                 ),
                             )
                             .child(
-                                Button::new(SharedString::from(format!("folder-view-{index}")))
-                                    .ghost()
-                                    .label(label)
-                                    .text_color(rgb(design::BRAND))
+                                text_link(format!("folder-view-{index}"), label)
                                     .flex_1()
                                     .min_w_0()
                                     .justify_start()
@@ -9960,29 +9951,20 @@ impl VaultUi {
                                     .flex()
                                     .gap(px(design::SPACE_2))
                                     .child(
-                                        Button::new(SharedString::from(format!(
-                                            "folder-edit-{index}"
-                                        )))
-                                        .label("Edit")
-                                        .disabled(self.job.is_some())
-                                        .on_click(
-                                            cx.listener(move |this, _, window, cx| {
+                                        action(format!("folder-edit-{index}"), "Edit")
+                                            .compact()
+                                            .disabled(self.job.is_some())
+                                            .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.edit_folder(Some(edit_id.clone()), window, cx);
-                                            }),
-                                        ),
+                                            })),
                                     )
                                     .child(
-                                        Button::new(SharedString::from(format!(
-                                            "folder-delete-{index}"
-                                        )))
-                                        .label("Delete")
-                                        .danger()
-                                        .disabled(self.job.is_some())
-                                        .on_click(
-                                            cx.listener(move |this, _, window, cx| {
+                                        danger_outline(format!("folder-delete-{index}"), "Delete")
+                                            .compact()
+                                            .disabled(self.job.is_some())
+                                            .on_click(cx.listener(move |this, _, window, cx| {
                                                 this.confirm_folder_delete(&delete_id, window, cx);
-                                            }),
-                                        ),
+                                            })),
                                     ),
                             )
                     }))
@@ -10034,8 +10016,7 @@ impl VaultUi {
                                 .child(format!("{} selected", self.managed_folder_selection.len())),
                         )
                         .child(
-                            Button::new("clear-folder-selection")
-                                .label("Clear selection")
+                            action("clear-folder-selection", "Clear selection")
                                 .disabled(self.job.is_some())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.managed_folder_selection.clear();
@@ -10043,9 +10024,7 @@ impl VaultUi {
                                 })),
                         )
                         .child(
-                            Button::new("delete-selected-folders")
-                                .label("Delete selected")
-                                .danger()
+                            danger_outline("delete-selected-folders", "Delete selected")
                                 .disabled(self.job.is_some())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.confirm_selected_folders(window, cx)
@@ -10219,12 +10198,15 @@ impl VaultUi {
         let owner = weak.clone();
         let body = cx.new(|_| FolderDialogBody { owner });
         self.folder_dialog_body = Some(body.clone());
+        let busy = self.job_running.clone();
         window.open_dialog(cx, move |dialog, _, _| {
             let accept = weak.clone();
             let cancel = weak.clone();
             dialog
                 .title(title)
                 .confirm()
+                .close_button(false)
+                .keyboard(!busy.get())
                 .w(px(520.))
                 .child(body.clone())
                 .on_ok(move |_, _, cx| {
@@ -10414,6 +10396,7 @@ impl VaultUi {
                 .title(format!("{} selected items", action.label()))
                 .confirm()
                 .keyboard(false)
+                .close_button(false)
                 .w(px(520.))
                 .child(body.clone())
                 .on_ok(move |_, window, cx| {
@@ -10652,6 +10635,7 @@ impl VaultUi {
                     .tooltip(item.name.clone())
                     .child(
                         div()
+                            .text_color(rgb(design::BRAND))
                             .w_full()
                             .min_w_0()
                             .flex()
@@ -10791,15 +10775,7 @@ impl VaultUi {
                     .text_size(px(design::FONT_BODY))
                     .child(
                         div().w(px(90.)).flex_none().child(
-                            Button::new("select-visible-items")
-                                .ghost()
-                                .label(if all_visible {
-                                    "✓ All"
-                                } else if selected_visible > 0 {
-                                    "− Some"
-                                } else {
-                                    "□ All"
-                                })
+                            select_all("select-visible-items", selected_visible, all_visible)
                                 .tooltip("Select or clear visible items (maximum 500)")
                                 .disabled(
                                     self.job.is_some()
@@ -10962,8 +10938,7 @@ impl VaultUi {
                                 .child(format!("{} selected", self.selected_items.len())),
                         )
                         .child(
-                            Button::new("clear-item-selection")
-                                .label("Clear selection")
+                            action("clear-item-selection", "Clear selection")
                                 .disabled(self.job.is_some() || self.editor.is_some())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.selected_items.clear();
@@ -10976,8 +10951,7 @@ impl VaultUi {
                             }),
                             |el| {
                                 el.child(
-                                    Button::new("move-selected-items")
-                                        .label("Add to folder")
+                                    action("move-selected-items", "Add to folder")
                                         .disabled(self.job.is_some() || self.editor.is_some())
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.begin_item_batch(BatchAction::Move, window, cx)
@@ -10991,8 +10965,7 @@ impl VaultUi {
                             }),
                             |el| {
                                 el.child(
-                                    Button::new("assign-selected-collections")
-                                        .label("Assign to Collections")
+                                    action("assign-selected-collections", "Assign to collections")
                                         .disabled(self.job.is_some() || self.editor.is_some())
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.begin_item_batch(BatchAction::Assign, window, cx)
@@ -11018,11 +10991,15 @@ impl VaultUi {
                                         action.available(backend, &self.selected_items)
                                     })
                                     .map(|_| {
-                                        Button::new(SharedString::from(format!(
-                                            "batch-{operation:?}"
-                                        )))
+                                        AppButton::new(
+                                            SharedString::from(format!("batch-{operation:?}")),
+                                            if action.dangerous() {
+                                                Look::DangerOutline
+                                            } else {
+                                                Look::Secondary
+                                            },
+                                        )
                                         .label(action.label())
-                                        .when(action.dangerous(), |el| el.danger())
                                         .disabled(self.job.is_some() || self.editor.is_some())
                                         .on_click(
                                             cx.listener(move |this, _, window, cx| {
@@ -11038,8 +11015,7 @@ impl VaultUi {
                             }),
                             |el| {
                                 el.child(
-                                    Button::new("archive-selected-items")
-                                        .label("Archive")
+                                    action("archive-selected-items", "Archive")
                                         .disabled(self.job.is_some() || self.editor.is_some())
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.begin_item_batch(BatchAction::Archive, window, cx)
@@ -11053,8 +11029,7 @@ impl VaultUi {
                             }),
                             |el| {
                                 el.child(
-                                    Button::new("unarchive-selected-items")
-                                        .label("Unarchive")
+                                    action("unarchive-selected-items", "Unarchive")
                                         .disabled(self.job.is_some() || self.editor.is_some())
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.begin_item_batch(
@@ -11073,6 +11048,7 @@ impl VaultUi {
 
 impl Render for VaultUi {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.job_running.set(self.job.is_some());
         let ids: Vec<_> = if self.opened && self.page == "Vault" {
             self.folder_in_view
                 .as_deref()
@@ -11262,8 +11238,13 @@ impl Render for VaultUi {
             .children(Root::render_dialog_layer(window, cx))
             .children(self.copy_note())
             .children(self.toast_layer(
-                // Keeps the buttons at the foot of an open drawer reachable.
-                if self.opened && (details_open || self.page == "Send" && self.send.is_open()) {
+                // Keeps the buttons at the foot of an open drawer or a selection reachable.
+                if self.opened
+                    && (details_open
+                        || self.page == "Send" && self.send.is_open()
+                        || self.page == "Vault" && !self.selected_items.is_empty()
+                        || self.page == "My folders" && !self.managed_folder_selection.is_empty())
+                {
                     72.
                 } else {
                     0.

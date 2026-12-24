@@ -62,16 +62,14 @@ impl VaultUi {
                     let account = backend.selected_account();
                     let generation = self.row_copy_generation;
                     controls = controls.child(
-                        Button::new(SharedString::from(format!("row-launch-{id}")))
-                            .ghost()
-                            .w(px(40.))
-                            .h(px(40.))
-                            .icon(
-                                gpui_component::Icon::default().path("icons/row-external-link.svg"),
-                            )
-                            .tooltip("Launch website")
-                            .disabled(self.job.is_some())
-                            .on_click(cx.listener(move |this, _, window, cx| {
+                        icon_button(
+                            format!("row-launch-{id}"),
+                            "icons/row-external-link.svg",
+                            "Launch website",
+                        )
+                        .disabled(self.job.is_some())
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
                                 if !this.opened
                                     || this.job.is_some()
                                     || window.has_active_dialog(cx)
@@ -96,7 +94,8 @@ impl VaultUi {
                                         cx.notify();
                                     }
                                 }
-                            })),
+                            },
+                        )),
                     );
                 }
                 Ok(None) => {}
@@ -263,9 +262,9 @@ impl VaultUi {
         })();
         match result {
             Ok((value, kind)) if !value.is_empty() => {
-                self.copy_to_clipboard(value, window, cx);
-                self.error.clear();
-                self.toasts.copied("Value copied to clipboard.");
+                if self.copy_to_clipboard(value, window, cx) {
+                    self.toasts.copied("Value copied to clipboard.");
+                }
                 if field.event(kind).is_some()
                     && let Some(backend) = self.backend.as_mut()
                     && let Err(error) = backend.collect_row_copy_event(id, field)
@@ -336,12 +335,7 @@ impl VaultUi {
                 "Copy".into()
             }
         });
-        let trigger = Button::new(SharedString::from(format!("row-copy-{id}")))
-            .ghost()
-            .icon(gpui_component::Icon::default().path("icons/row-copy.svg"))
-            .w(px(32.))
-            .h(px(32.))
-            .tooltip(tooltip)
+        let trigger = icon_button(format!("row-copy-{id}"), COPY, tooltip)
             .disabled(self.job.is_some() || fields.is_empty());
         if single {
             let field = fields[0];
@@ -400,23 +394,20 @@ impl VaultUi {
                             let id = id.clone();
                             let account = account.clone();
                             menu = menu.child(
-                                Button::new(SharedString::from(format!(
-                                    "row-copy-{}-{id}",
-                                    field.key()
-                                )))
-                                .ghost()
+                                AppButton::new(
+                                    SharedString::from(format!("row-copy-{}-{id}", field.key())),
+                                    Look::Plain,
+                                )
                                 .w_full()
                                 .justify_start()
                                 .label(field.label())
-                                .on_click(
-                                    move |_, window, cx| {
-                                        let _ = weak.update(cx, |this, cx| {
-                                            this.begin_row_copy(
-                                                &id, field, &account, generation, window, cx,
-                                            )
-                                        });
-                                    },
-                                ),
+                                .on_click(move |_, window, cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.begin_row_copy(
+                                            &id, field, &account, generation, window, cx,
+                                        )
+                                    });
+                                }),
                             );
                         }
                         menu.into_any_element()
@@ -443,13 +434,12 @@ impl VaultUi {
                     .w(px(width))
                     .flex_none()
                     .child(
-                        Button::new(SharedString::from(format!(
-                            "quick-copy-unavailable-{}",
-                            item.id
-                        )))
-                        .icon(gpui_component::Icon::default().path("icons/row-copy.svg"))
-                        .disabled(true)
-                        .tooltip(format!("Copy unavailable: {error:#}")),
+                        icon_button(
+                            format!("quick-copy-unavailable-{}", item.id),
+                            COPY,
+                            format!("Copy unavailable: {error:#}"),
+                        )
+                        .disabled(true),
                     )
                     .into_any_element();
             }
@@ -487,15 +477,11 @@ impl VaultUi {
             let id = item.id.clone();
             let account = account.clone();
             controls = controls.child(
-                Button::new(SharedString::from(format!(
-                    "row-quick-{}-{id}",
-                    field.key()
-                )))
-                .ghost()
-                .w(px(32.))
-                .h(px(32.))
-                .icon(gpui_component::Icon::default().path(format!("icons/row-{icon}.svg")))
-                .tooltip(if present { field.label() } else { empty })
+                icon_button(
+                    format!("row-quick-{}-{id}", field.key()),
+                    format!("icons/row-{icon}.svg"),
+                    if present { field.label() } else { empty },
+                )
                 .disabled(self.job.is_some() || !enabled)
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.begin_row_copy(&id, field, &account, generation, window, cx)

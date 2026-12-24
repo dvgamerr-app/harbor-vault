@@ -16,16 +16,25 @@ impl CaptureUi {
         let loaded = (|| -> Result<_> {
             let store =
                 screen_capture::Store::new(harbor_vault::window_state::application_path()?)?;
-            let prevent = store.load()?;
+            // Unreadable settings must not silently turn protection off.
+            let (prevent, error) = match store.load() {
+                Ok(prevent) => (prevent, String::new()),
+                Err(error) => (
+                    true,
+                    format!(
+                        "Capture preference could not be read; screenshots are blocked: {error:#}"
+                    ),
+                ),
+            };
             screen_capture::apply(window, prevent)?;
-            Ok((store, prevent))
+            Ok((store, prevent, error))
         })();
         let (store, prevent, error) = match loaded {
-            Ok((store, prevent)) => (Some(store), prevent, String::new()),
+            Ok((store, prevent, error)) => (Some(store), prevent, error),
             Err(error) => (
                 None,
                 false,
-                format!("Capture preference could not be loaded/applied: {error:#}"),
+                format!("Capture preference could not be applied: {error:#}"),
             ),
         };
         Self {
@@ -71,8 +80,7 @@ impl VaultUi {
             self.capture
                 .store
                 .as_ref()
-                .context("Capture settings are unavailable")?
-                .load()?;
+                .context("Capture settings are unavailable")?;
             let revision = self
                 .capture
                 .revision

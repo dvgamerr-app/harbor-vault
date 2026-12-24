@@ -1,12 +1,10 @@
 //! Native personal account creation cards and worker handoff.
 use super::{
-    AuthRoute, CancelSignup, INK, JobKind, LINE, MUTED, VaultUi, action, field, input,
-    primary_action,
+    Ask, AuthRoute, CancelSignup, INK, JobKind, LINE, MUTED, VaultUi, action, field, input,
+    primary_action, text_link,
 };
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
-use gpui_component::{
-    Disableable, WindowExt, button::ButtonVariants, checkbox::Checkbox, dialog::DialogButtonProps,
-};
+use gpui_component::{Disableable, WindowExt, checkbox::Checkbox};
 use harbor_vault::{
     design,
     login_challenge::LoginControl,
@@ -213,14 +211,9 @@ impl VaultUi {
             let cancel = weak.clone();
             dialog
                 .title(title)
-                .confirm()
                 .w(px(520.))
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text("Yes")
-                        .cancel_text("No"),
-                )
                 .child(div().child(message))
+                .ask("Yes", "No", false)
                 .on_ok(move |_, _, cx| {
                     if let Err(error) = accept.update(cx, |this, cx| this.confirm_signup(cx)) {
                         eprintln!("Signup view closed: {error}");
@@ -233,6 +226,7 @@ impl VaultUi {
                     }
                     true
                 })
+                .dialog()
         });
     }
 
@@ -394,10 +388,10 @@ impl VaultUi {
                             div()
                                 .flex()
                                 .gap(px(design::SPACE_2))
-                                .child(action("signup-terms", "Terms of Service").link().on_click(
+                                .child(text_link("signup-terms", "Terms of Service").on_click(
                                     |_, _, cx| cx.open_url("https://bitwarden.com/terms/"),
                                 ))
-                                .child(action("signup-privacy", "Privacy Policy").link().on_click(
+                                .child(text_link("signup-privacy", "Privacy Policy").on_click(
                                     |_, _, cx| cx.open_url("https://bitwarden.com/privacy/"),
                                 )),
                         );

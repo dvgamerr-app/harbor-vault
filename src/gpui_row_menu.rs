@@ -133,17 +133,16 @@ impl VaultUi {
                 .row_actions(&item.id)
                 .is_ok_and(|actions| !actions.is_empty())
         });
-        Button::new(SharedString::from(format!("row-more-{}", item.id)))
-            .ghost()
-            .w(px(40.))
-            .h(px(40.))
-            .icon(gpui_component::Icon::default().path("icons/row-menu-more-vertical.svg"))
-            .tooltip("More options")
-            .disabled(self.job.is_some() || !available)
-            .dropdown_menu_with_anchor(gpui::Corner::TopRight, move |menu, _, cx| {
-                popup(owner.clone(), target.clone(), menu, cx)
-            })
-            .into_any_element()
+        icon_button(
+            format!("row-more-{}", item.id),
+            "icons/row-menu-more-vertical.svg",
+            "More options",
+        )
+        .disabled(self.job.is_some() || !available)
+        .dropdown_menu_with_anchor(gpui::Corner::TopRight, move |menu, _, cx| {
+            popup(owner.clone(), target.clone(), menu, cx)
+        })
+        .into_any_element()
     }
 
     fn dispatch_row_action(
@@ -300,9 +299,13 @@ impl VaultUi {
             target,
             body: body.clone(),
         });
+        let busy = self.job_running.clone();
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
                 .title("Attachments")
+                .keyboard(!busy.get())
+                // Without an answer the library closes the dialog on Enter.
+                .on_ok(|_, _, _| false)
                 .w(px(640.))
                 .close_button(false)
                 .overlay_closable(false)
@@ -355,18 +358,9 @@ impl VaultUi {
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
                 .title("Upgrade to Premium")
-                .confirm()
                 .w(px(480.))
-                .close_button(false)
-                .overlay_closable(false)
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text("Upgrade to Premium")
-                        .cancel_text("Cancel"),
-                )
             .child("Premium includes file attachments and item archive. Manage your subscription in the web vault.")
-                .on_ok({
-                    let owner = owner.clone();
+                .ask("Upgrade to Premium", "Cancel", false).on_ok({let owner = owner.clone();
                     let target = target.clone();
                     let url = url.clone();
                     move |_, _, cx| {
@@ -391,7 +385,7 @@ impl VaultUi {
                         let _ = cancel.update(cx, |this, _| this.row_menu.premium = false);
                         true
                     }
-                })
+                }).dialog()
         });
     }
 }

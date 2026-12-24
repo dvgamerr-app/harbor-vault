@@ -1,12 +1,10 @@
 //! Source mandatory password-update form for restricted authenticated grants.
 use super::{
-    AuthRoute, CancelPasswordChange, INK, JobKind, LINE, MUTED, VaultUi, action, field,
-    field_with_input, input, primary_action, text_input, visibility_button,
+    Ask, AuthRoute, CancelPasswordChange, INK, JobKind, LINE, MUTED, VaultUi, action, field,
+    field_with_input, input, primary_action, text_input, text_link, visibility_button,
 };
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
-use gpui_component::{
-    Disableable, WindowExt, button::ButtonVariants, checkbox::Checkbox, dialog::DialogButtonProps,
-};
+use gpui_component::{Disableable, WindowExt, checkbox::Checkbox};
 use harbor_vault::{
     design,
     password_change::{self, Reason, Step},
@@ -102,14 +100,9 @@ impl VaultUi {
             let no = weak.clone();
             dialog
                 .title(title)
-                .confirm()
                 .w(px(520.))
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text("Yes")
-                        .cancel_text("No"),
-                )
                 .child(div().child(message))
+                .ask("Yes", "No", false)
                 .on_ok(move |_, _, cx| {
                     if let Err(error) = yes.update(cx, |this, cx| this.confirm_password_change(cx))
                     {
@@ -123,6 +116,7 @@ impl VaultUi {
                     }
                     true
                 })
+                .dialog()
         });
     }
     fn logout_password_change_ui(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -134,14 +128,9 @@ impl VaultUi {
             let weak = weak.clone();
             dialog
                 .title("Log out")
-                .confirm()
                 .w(px(496.))
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text("Log out")
-                        .cancel_text("Cancel"),
-                )
                 .child(div().child("Are you sure you want to log out?"))
+                .ask("Log out", "Cancel", false)
                 .on_ok(move |_, _, cx| {
                     if let Err(error) = weak.update(cx, |this, cx| {
                         this.start_job(
@@ -154,6 +143,7 @@ impl VaultUi {
                     }
                     true
                 })
+                .dialog()
         });
     }
     pub(super) fn apply_password_change_result(
@@ -328,8 +318,7 @@ impl VaultUi {
         }
         card = card
             .child(
-                action("logout-password-change", "Log out")
-                    .link()
+                text_link("logout-password-change", "Log out")
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.logout_password_change_ui(window, cx)

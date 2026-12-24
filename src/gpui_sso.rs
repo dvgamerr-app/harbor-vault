@@ -1,12 +1,10 @@
 //! Native SSO browser handoff, OTP verification and authenticated account unlock.
 use super::{
-    AuthRoute, CancelSso, INK, JobKind, LINE, MUTED, VaultUi, action, field, input, primary_action,
+    Ask, AuthRoute, CancelSso, INK, JobKind, LINE, MUTED, VaultUi, action, field, icon_button,
+    input, primary_action, text_link,
 };
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
-use gpui_component::{
-    Disableable, StyledExt, WindowExt, button::ButtonVariants, checkbox::Checkbox,
-    dialog::DialogButtonProps,
-};
+use gpui_component::{Disableable, StyledExt, WindowExt, checkbox::Checkbox};
 use harbor_vault::{
     design,
     login_challenge::{LoginControl, LoginStep, RememberChoice},
@@ -291,9 +289,9 @@ impl VaultUi {
             let weak = cx.entity().downgrade();
             window.open_dialog(cx, move |dialog, _, _| {
                 let yes = weak.clone(); let no = weak.clone();
-                dialog.title("Leave organization").confirm().w(px(496.))
-                    .button_props(DialogButtonProps::default().ok_text("Leave now").cancel_text("Cancel"))
+                dialog.title("Leave organization").w(px(496.))
                     .child(div().child("If you don't verify your organization, your access to the organization will be revoked."))
+.ask("Leave now", "Cancel", true)
                     .on_ok(move |_,window,cx| {
                         match yes.update(cx, |this,cx|this.submit_sso(window,cx)) {
                             Ok(()) => true,
@@ -309,7 +307,7 @@ impl VaultUi {
                             this.sso_focus.focus(window);cx.notify();
                         }) {eprintln!("Organization leave view closed: {error}");}
                         true
-                    })
+                    }).dialog()
             });
         } else {
             window.close_dialog(cx);
@@ -780,8 +778,7 @@ impl VaultUi {
                     }
                 }
                 card = card.child(
-                    action("back-sso-device", "View all log in options")
-                        .link()
+                    text_link("back-sso-device", "View all log in options")
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.start_job(
@@ -808,8 +805,7 @@ impl VaultUi {
                             .child(migration.organization.clone())
                             .child(div().flex().items_center().gap(px(design::SPACE_1))
                                 .child(div().font_weight(gpui::FontWeight::BOLD).child("Domain"))
-                                .child(gpui_component::button::Button::new("migration-domain-info").ghost().w(px(24.)).h(px(24.)).icon(gpui_component::IconName::Info)
-                                    .tooltip("This domain will store your account encryption keys, so make sure you trust it. If you're not sure, check with your admin.")))
+                                .child(icon_button("migration-domain-info", "icons/info.svg", "This domain will store your account encryption keys, so make sure you trust it. If you're not sure, check with your admin.")))
                             .child(div().font_family("monospace").child(migration.domain.clone()))
                             .child(primary_action("migrate-key-connector","Continue with log in").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.submit_sso(window,cx))))
                             .child(action("decline-key-connector-migration","Do not continue").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.migration_leave_warning(true,window,cx))));
@@ -836,8 +832,7 @@ impl VaultUi {
                     }
                     card=card.child(div().flex().items_center().gap(px(design::SPACE_1))
                         .child(div().font_weight(gpui::FontWeight::BOLD).child("Domain"))
-                        .child(gpui_component::button::Button::new("key-connector-domain-info").ghost().w(px(24.)).h(px(24.)).icon(gpui_component::IconName::Info)
-                            .tooltip("This domain will store your account encryption keys, so make sure you trust it. If you're not sure, check with your admin.")))
+                        .child(icon_button("key-connector-domain-info", "icons/info.svg", "This domain will store your account encryption keys, so make sure you trust it. If you're not sure, check with your admin.")))
                         .child(div().font_family("monospace").child(confirmation.domain.clone()))
                         .child(primary_action("confirm-key-connector-domain","Continue with log in").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.submit_sso(window,cx))));
                 } else {

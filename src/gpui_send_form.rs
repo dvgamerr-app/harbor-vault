@@ -379,13 +379,8 @@ impl VaultUi {
             let decline = owner.clone();
             dialog
                 .title("Discard unsaved Send changes?")
-                .confirm()
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text("Discard")
-                        .cancel_text("Keep editing"),
-                )
                 .child("Your changes have not been saved.")
+                .ask("Discard", "Keep editing", true)
                 .on_ok(move |_, window, cx| {
                     let _ = accept.update(cx, |this, cx| {
                         if this.send.generation == generation {
@@ -404,6 +399,7 @@ impl VaultUi {
                     });
                     true
                 })
+                .dialog()
         });
     }
     fn choose_send_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -845,13 +841,15 @@ impl VaultUi {
                     } else {
                         "Send details"
                     })
-                    .child(action("close-send", "Close").on_click(cx.listener(
-                        move |this, _, window, cx| {
-                            if this.send.generation == generation {
-                                this.cancel_send_form(window, cx);
-                            }
-                        },
-                    ))),
+                    .child(
+                        toolbar_icon("close-send", "icons/close.svg", "Close").on_click(
+                            cx.listener(move |this, _, window, cx| {
+                                if this.send.generation == generation {
+                                    this.cancel_send_form(window, cx);
+                                }
+                            }),
+                        ),
+                    ),
             )
             .child(fields)
             .child(
@@ -915,50 +913,47 @@ impl VaultUi {
                                         == harbor_vault::send_policy::Authentication::Any
                             });
                         el.child(
-                            action("copy-send-link", "Copy link")
+                            toolbar_icon("copy-send-link", COPY, "Copy link")
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.copy_send_link(&copy_target, &copy_id, window, cx)
                                 })),
                         )
                         .child(
-                            Button::new("send-detail-actions")
-                                .ghost()
-                                .label("⋮")
-                                .w(px(design::CONTROL_HEIGHT))
-                                .h(px(design::CONTROL_HEIGHT))
-                                .tooltip("Send actions")
-                                .disabled(busy)
-                                .dropdown_menu(move |mut menu, _, _| {
-                                    if remove {
-                                        let weak = menu_owner.clone();
-                                        let id = menu_id.clone();
-                                        let target = menu_target.clone();
-                                        menu = menu.item(
-                                            PopupMenuItem::new("Remove authentication").on_click(
-                                                move |_, window, cx| {
-                                                    let _ = weak.update(cx, |this, cx| {
-                                                        this.confirm_send_change(
-                                                            &target, &id, false, window, cx,
-                                                        )
-                                                    });
-                                                },
-                                            ),
-                                        );
-                                    }
+                            toolbar_icon(
+                                "send-detail-actions",
+                                "icons/row-menu-more-vertical.svg",
+                                "Send actions",
+                            )
+                            .disabled(busy)
+                            .dropdown_menu(move |mut menu, _, _| {
+                                if remove {
                                     let weak = menu_owner.clone();
                                     let id = menu_id.clone();
                                     let target = menu_target.clone();
-                                    menu.item(PopupMenuItem::new("Delete Send").on_click(
-                                        move |_, window, cx| {
-                                            let _ = weak.update(cx, |this, cx| {
-                                                this.confirm_send_change(
-                                                    &target, &id, true, window, cx,
-                                                )
-                                            });
-                                        },
-                                    ))
-                                }),
+                                    menu = menu.item(
+                                        PopupMenuItem::new("Remove authentication").on_click(
+                                            move |_, window, cx| {
+                                                let _ = weak.update(cx, |this, cx| {
+                                                    this.confirm_send_change(
+                                                        &target, &id, false, window, cx,
+                                                    )
+                                                });
+                                            },
+                                        ),
+                                    );
+                                }
+                                let weak = menu_owner.clone();
+                                let id = menu_id.clone();
+                                let target = menu_target.clone();
+                                menu.item(PopupMenuItem::new("Delete Send").on_click(
+                                    move |_, window, cx| {
+                                        let _ = weak.update(cx, |this, cx| {
+                                            this.confirm_send_change(&target, &id, true, window, cx)
+                                        });
+                                    },
+                                ))
+                            }),
                         )
                     })
                     .when(form.editing || busy, |el| {

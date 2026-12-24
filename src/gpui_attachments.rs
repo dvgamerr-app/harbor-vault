@@ -131,7 +131,7 @@ impl VaultUi {
                     )
                     .when(can_read && !row.needs_upgrade, |el| {
                         el.child(
-                            item_details_ui::detail_icon(
+                            icon_button(
                                 SharedString::from(format!("download-attachment-{}", row.id)),
                                 "icons/download.svg",
                                 "Download attachment",
@@ -166,7 +166,7 @@ impl VaultUi {
                     })
                     .when(can_delete, |el| {
                         el.child(
-                            item_details_ui::detail_icon(
+                            icon_button(
                                 SharedString::from(format!("delete-attachment-{}", row.id)),
                                 "icons/row-menu-delete.svg",
                                 "Delete attachment",

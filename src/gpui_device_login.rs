@@ -1,7 +1,7 @@
 //! Native known-device gate and fingerprint waiting view; approval IO runs in a worker.
-use super::{AuthRoute, CancelLogin, INK, JobKind, LINE, MUTED, VaultUi, action};
+use super::{AuthRoute, CancelLogin, INK, JobKind, LINE, MUTED, VaultUi, action, text_link};
 use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
-use gpui_component::{Disableable, button::ButtonVariants};
+use gpui_component::Disableable;
 use harbor_vault::{design, login_challenge::LoginControl, server};
 use std::sync::{
     Arc,
@@ -238,7 +238,7 @@ impl VaultUi {
             card=card.child(view.email.clone()).child("A notification has been sent to your logged-in devices. Approve this login from another device.")
                 .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Verify that this fingerprint phrase matches the phrase shown on your other device."))
                 .child(div().p(px(design::SPACE_4)).bg(rgb(design::BACKGROUND)).rounded(px(design::PANEL_RADIUS)).child(view.fingerprint.clone()))
-                .child(action("device-management","Manage your devices").link().on_click(cx.listener(|this,_,_,cx| {
+                .child(text_link("device-management","Manage your devices").on_click(cx.listener(|this,_,_,cx| {
                     if let Some(view)=&this.device_view {cx.open_url(&view.device_management_url);}
                 })));
             if let Some(error) = &view.connection_error {
@@ -273,8 +273,7 @@ impl VaultUi {
                     .child("Need another option?"),
             )
             .child(
-                action("device-all-options", "View all log in options")
-                    .link()
+                text_link("device-all-options", "View all log in options")
                     .disabled(busy)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.back_from_device_login(window, cx)),

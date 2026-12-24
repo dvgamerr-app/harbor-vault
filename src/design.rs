@@ -5,6 +5,9 @@ pub const MUTED: u32 = 0x62748e;
 pub const BORDER: u32 = 0xd5dde8;
 pub const BACKGROUND: u32 = 0xf7f9fa;
 pub const BRAND: u32 = 0x175ddc;
+/// Text on a disabled control.
+pub const DISABLED: u32 = 0x8a99ae;
+pub const DANGER: u32 = 0xc62828;
 pub const BRAND_SOFT: u32 = 0xeef6ff;
 pub const NAV: u32 = 0x162455;
 pub const NAV_SELECTED: u32 = 0x0d43af;
@@ -19,6 +22,8 @@ pub const SPACE_6: f32 = 24.;
 pub const SPACE_8: f32 = 32.;
 /// Minimum field height; multiline fields grow with their content.
 pub const CONTROL_HEIGHT: f32 = 40.;
+/// Controls inside table rows, cards and fields.
+pub const ROW_CONTROL_HEIGHT: f32 = 32.;
 /// Field and panel corner radii in logical pixels.
 pub const CONTROL_RADIUS: f32 = 8.;
 pub const PANEL_RADIUS: f32 = 12.;
@@ -235,6 +240,12 @@ pub fn configure_gpui(cx: &mut gpui::App) -> anyhow::Result<()> {
     theme.colors.primary_hover = rgb(0x0d43af).into();
     theme.colors.primary_active = rgb(NAV).into();
     theme.colors.primary_foreground = rgb(0xffffff).into();
+    theme.colors.danger = rgb(DANGER).into();
+    theme.colors.danger_hover = rgb(0xa91f1f).into();
+    theme.colors.danger_active = rgb(0x8c1919).into();
+    theme.colors.danger_foreground = rgb(0xffffff).into();
+    theme.colors.secondary_hover = rgb(BRAND_SOFT).into();
+    theme.colors.secondary_foreground = rgb(BODY).into();
     theme.colors.ring = rgb(BRAND).into();
     theme.colors.accent = rgb(BRAND_SOFT).into();
     theme.colors.muted = rgb(BACKGROUND).into();

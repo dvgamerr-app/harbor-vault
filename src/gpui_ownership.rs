@@ -376,14 +376,14 @@ impl VaultUi {
             .child(if leaving{"By declining, your personal items will stay in your account, but you'll lose access to shared items and organization features.".to_owned()}
                 else{format!("{} now requires all member items to be owned by the organization. Your personal items will move to a folder called My items that only you can see.",c.info.organization_name)})
             .when(leaving,|el|el.child(format!("Leave {}? Contact your admin to regain access.",c.info.organization_name)))
-            .child(Button::new("ownership-help").ghost().label(if leaving{"How do I manage my vault?"}else{"Learn more"}).on_click(|_,_,cx|cx.open_url("https://bitwarden.com/help/transfer-ownership/")))
+            .child(text_link("ownership-help", if leaving{"How do I manage my vault?"}else{"Learn more"}).on_click(|_,_,cx|cx.open_url("https://bitwarden.com/help/transfer-ownership/")))
             .when(!leaving&&c.requires_password&&!c.review,|el|el.child(field_with_input("Master password",&c.password,text_input(&c.password).disabled(busy))))
             .when(!self.error.is_empty(),|el|el.child(div().text_color(rgb(0xB91C1C)).child(self.error.clone())))
             .when(busy,|el|el.child("Working…"))
-            .when(c.review,|el|el.child(Button::new("ownership-review").primary().label("Sync and review").disabled(busy).on_click(move|_,window,cx|{if let Err(error)=review.update(cx,|this,cx|this.review_ownership(generation,window,cx)){eprintln!("Ownership view closed: {error}");}})))
+            .when(c.review,|el|el.child(primary_action("ownership-review", "Sync and review").disabled(busy).on_click(move|_,window,cx|{if let Err(error)=review.update(cx,|this,cx|this.review_ownership(generation,window,cx)){eprintln!("Ownership view closed: {error}");}})))
             .when(!c.review,|el|el.child(div().flex().flex_wrap().gap(px(design::SPACE_2))
-                .child(Button::new("ownership-submit").when(leaving,|b|b.danger()).when(!leaving,|b|b.primary()).label(if leaving{"Leave organization"}else{"Accept transfer"}).disabled(busy).on_click(move|_,window,cx|{if let Err(error)=submit.update(cx,|this,cx|this.submit_ownership(generation,if leaving{Stage::Leave}else{Stage::Transfer},window,cx)){eprintln!("Ownership view closed: {error}");}}))
-                .child(Button::new("ownership-back").label(if leaving{"Go back"}else{"Decline and leave"}).disabled(busy).on_click(move|_,window,cx|{if let Err(error)=change.update(cx,|this,cx|this.ownership_stage(generation,if leaving{Stage::Transfer}else{Stage::Leave},window,cx)){eprintln!("Ownership view closed: {error}");}}))))
+                .child(confirm_action("ownership-submit", if leaving{"Leave organization"}else{"Accept transfer"}, leaving).disabled(busy).on_click(move|_,window,cx|{if let Err(error)=submit.update(cx,|this,cx|this.submit_ownership(generation,if leaving{Stage::Leave}else{Stage::Transfer},window,cx)){eprintln!("Ownership view closed: {error}");}}))
+                .child(AppButton::new("ownership-back", if leaving{Look::Secondary}else{Look::DangerOutline}).label(if leaving{"Go back"}else{"Decline and leave"}).disabled(busy).on_click(move|_,window,cx|{if let Err(error)=change.update(cx,|this,cx|this.ownership_stage(generation,if leaving{Stage::Transfer}else{Stage::Leave},window,cx)){eprintln!("Ownership view closed: {error}");}}))))
             .into_any_element()
     }
 }

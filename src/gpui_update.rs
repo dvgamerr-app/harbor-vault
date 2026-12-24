@@ -82,7 +82,12 @@ impl VaultUi {
                         "Finish or cancel what is open, then install the update again.".into();
                 } else {
                     match result.and_then(|setup| updater::install(&setup)) {
-                        Ok(()) => cx.quit(),
+                        Ok(()) => {
+                            // Quitting skips the window close handler that does this.
+                            this.shutdown_agent();
+                            this.clear_clipboard(cx);
+                            cx.quit();
+                        }
                         Err(error) => this.update.error = format!("Update failed: {error:#}"),
                     }
                 }

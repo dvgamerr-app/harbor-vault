@@ -79,40 +79,12 @@ fn labelled(label: impl IntoElement, control: impl IntoElement) -> gpui::Div {
         .child(control)
 }
 
-fn small_icon(id: impl Into<SharedString>, icon: &'static str, tooltip: &'static str) -> Button {
-    let id: SharedString = id.into();
-    Button::new(id)
-        .ghost()
-        .w(px(32.))
-        .h(px(32.))
-        .icon(gpui_component::Icon::default().path(icon).size(px(16.)))
-        .tooltip(tooltip)
-}
-
 /// A button that adds one more row to its card.
-fn add_row(id: &'static str, label: &'static str) -> Button {
-    Button::new(id)
-        .ghost()
-        .h(px(32.))
-        .px(px(design::SPACE_2))
-        .ml(px(-design::SPACE_2))
-        .text_size(px(design::FONT_BODY))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(design::SPACE_2))
-                .text_color(rgb(design::BRAND))
-                .child(
-                    gpui_component::Icon::default()
-                        .path("icons/plus.svg")
-                        .size(px(16.)),
-                )
-                .child(label),
-        )
+fn add_row(id: &'static str, label: &'static str) -> AppButton {
+    text_link(id, label).icon("icons/plus.svg")
 }
 
-fn key_value(label: &'static str, value: String, trailing: Option<Button>) -> gpui::Div {
+fn key_value(label: &'static str, value: String, trailing: Option<AppButton>) -> gpui::Div {
     labelled(
         field_label(label),
         div()
@@ -288,13 +260,13 @@ impl VaultUi {
             })
     }
 
-    fn generate_button(&self, target: GeneratorTarget, cx: &mut Context<Self>) -> Button {
+    fn generate_button(&self, target: GeneratorTarget, cx: &mut Context<Self>) -> AppButton {
         let (id, tooltip) = if target == GeneratorTarget::Username {
             ("generate-login-username", "Generate username")
         } else {
             ("generate-login-password", "Generate password")
         };
-        small_icon(id, "icons/nav-generator.svg", tooltip)
+        icon_button(id, "icons/nav-generator.svg", tooltip)
             .disabled(!self.login_generator_allowed(target))
             .on_click(
                 cx.listener(move |this, _, window, cx| {
@@ -308,7 +280,7 @@ impl VaultUi {
         editor: &Editor,
         secret: EditorSecret,
         label: &'static str,
-        extra: Option<Button>,
+        extra: Option<AppButton>,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let state = secret.state(editor).expect("Known editor secret");
@@ -338,7 +310,7 @@ impl VaultUi {
                     "Website (URI)".into()
                 };
                 let change = |id: &str, icon, tooltip, blocked, action: UriAction| {
-                    small_icon(format!("uri-{id}-{index}"), icon, tooltip)
+                    icon_button(format!("uri-{id}-{index}"), icon, tooltip)
                         .disabled(!allowed || blocked)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.change_uri(action, window, cx)
@@ -358,7 +330,7 @@ impl VaultUi {
                         .child(
                             div().flex_1().min_w_0().child(
                                 text_input(&row.state).disabled(!allowed).suffix(
-                                    small_icon(
+                                    icon_button(
                                         format!("uri-match-toggle-{index}"),
                                         "icons/nav-settings.svg",
                                         if row.match_open {
@@ -690,7 +662,7 @@ impl VaultUi {
                 }
             };
             let shift = |down: bool| {
-                small_icon(
+                icon_button(
                     format!("custom-move-{id}-{down}"),
                     if down {
                         "icons/chevron-down.svg"
@@ -727,7 +699,7 @@ impl VaultUi {
                             .child(div().flex_1().min_w_0().child(control))
                             .when(editable, |el| {
                                 el.child(
-                                    small_icon(
+                                    icon_button(
                                         format!("custom-label-{id}"),
                                         "icons/row-menu-edit.svg",
                                         "Edit label",
