@@ -86,8 +86,22 @@ fn parse_settings(response: &Value) -> Result<Value> {
     Ok(settings)
 }
 
+fn legacy_settings(response: &Value) -> Value {
+    json!({
+        "kdf":property(response, "Kdf"),
+        "kdfIterations":property(response, "KdfIterations"),
+        "kdfMemory":property(response, "KdfMemory"),
+        "kdfParallelism":property(response, "KdfParallelism"),
+    })
+}
+
 pub(crate) fn settings(response: &Value) -> Result<Value> {
     let settings = parse_settings(response)?;
+    ensure_safe(&settings)?;
+    Ok(settings)
+}
+
+fn ensure_safe(settings: &Value) -> Result<()> {
     let safe = match settings["kdf"].as_u64() {
         Some(0) => settings["kdfIterations"]
             .as_u64()
@@ -100,7 +114,7 @@ pub(crate) fn settings(response: &Value) -> Result<Value> {
         _ => false,
     };
     ensure!(safe, "Unsafe password prelogin KDF cost");
-    Ok(settings)
+    Ok(())
 }
 
 fn with_salt(mut settings: Value, salt: &str, email: &str) -> Result<Value> {
@@ -147,16 +161,16 @@ pub(crate) fn fetch(
         let response = json_response(response)?;
         return Ok(Prelogin {
             feature_flags,
-            settings: json!({
-                "kdf":property(&response, "Kdf"),
-                "kdfIterations":property(&response, "KdfIterations"),
-                "kdfMemory":property(&response, "KdfMemory"),
-                "kdfParallelism":property(&response, "KdfParallelism"),
-            }),
+            settings: legacy_settings(&response),
         });
     }
     let response = json_response(response)?;
-    let settings = if use_sdk_salt {
+    let settings = if property(&response, "KdfSettings").is_null() {
+        // The US cloud answers this endpoint in the legacy shape, which has no salt either.
+        let settings = legacy_settings(&response);
+        ensure_safe(&settings)?;
+        settings
+    } else if use_sdk_salt {
         let response: PasswordPreloginResponseModel = serde_json::from_value(response)
             .map_err(|_| anyhow::anyhow!("Invalid SDK password prelogin response"))?;
         let kdf = response
