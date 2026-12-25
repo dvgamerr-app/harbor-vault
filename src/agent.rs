@@ -249,7 +249,8 @@ pub fn spawn(shared: Shared, approvals: mpsc::Sender<Approval>) {
                     tokio::select! {
                         result=listen(shared.clone(),approvals.clone()) => {
                             if let Err(error)=result {shared.lock().expect("Agent state poisoned").status=format!("Agent unavailable: {error:#}");}
-                            while shared.lock().expect("Agent state poisoned").enabled {tokio::time::sleep(Duration::from_millis(200)).await;}
+                            // The pipe may still be held by an old connection or another agent.
+                            tokio::select! {()=tokio::time::sleep(Duration::from_secs(5))=>{},()=wait_disabled(&shared)=>{}}
                         },
                         ()=wait_disabled(&shared)=>{},
                     }
@@ -424,14 +425,21 @@ pub(crate) async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
         {
             wait_unlocked(&shared).await;
         }
-        let response = handle_with_host(
+        let handled = handle_with_host(
             &body,
             &shared,
             &approvals,
             binding.as_ref().map(|(_, host)| host.as_str()),
-        )
-        .await
-        .unwrap_or_else(|error| {
+        );
+        let handled = tokio::select! {
+            handled = handled => handled,
+            // A client that gave up must not leave its approval request on screen.
+            early = stream.read_u8() => {
+                ensure!(early.is_err(), "SSH client sent data before its reply");
+                return Ok(());
+            }
+        };
+        let response = handled.unwrap_or_else(|error| {
             shared.lock().expect("Agent state poisoned").status =
                 format!("SSH request rejected: {error}");
             vec![5]

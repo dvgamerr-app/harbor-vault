@@ -954,10 +954,8 @@ fn revalidate_profile(
         .bearer_auth(access)
         .send()
         .context("Cannot revalidate authenticated SSO account")?;
-    if matches!(
-        response.status(),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-    ) {
+    // An expired session removes local data, and a proxy can answer 403 on its own.
+    if response.status() == StatusCode::UNAUTHORIZED {
         return Err(SessionExpired.into());
     }
     let profile = Json(server::response(response)?);

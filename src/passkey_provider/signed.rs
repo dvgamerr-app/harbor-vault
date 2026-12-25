@@ -52,8 +52,15 @@ pub fn verify_user(hash: &[u8; 32], signature: &[u8]) -> Result<()> {
 /// Rejects an unreadable or incomplete request.
 pub fn question(operation: Operation, encoded: &[u8]) -> Result<Option<Question>> {
     // A request may keep its CTAP command byte; a CBOR map never starts with one.
+    // Only that byte is signed, so it must agree with the operation the caller names.
     let encoded = match encoded {
-        [1 | 2, rest @ ..] => rest,
+        [command @ (1 | 2), rest @ ..] => {
+            ensure!(
+                (*command == 1) == (operation == Operation::Create),
+                "The request is for another operation"
+            );
+            rest
+        }
         _ => encoded,
     };
     let request: Value =

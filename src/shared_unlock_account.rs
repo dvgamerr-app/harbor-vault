@@ -305,8 +305,8 @@ pub(crate) fn save(
     let path = path(base, account)?;
     let _catalog = catalog_lock(base)?;
     let _lock = lock(&path)?;
-    let previous = read(base, account, device)?;
-    if let Some(previous) = previous {
+    // This sign-in just proved the identity, so a damaged record is replaced.
+    if let Ok(Some(previous)) = read(base, account, device) {
         ensure!(
             previous.subject == subject,
             "Protected account subject changed; sign out before replacing it"
@@ -357,45 +357,49 @@ pub(crate) fn forget(base: &Path, account: &SavedAccount) -> Result<()> {
     }
     Ok(())
 }
-/// Enumerates validated logged-in contexts; one invalid record reports an error.
+/// Lists the validated logged-in contexts, and the reason for each record that cannot be used.
 /// # Errors
-/// Rejects invalid filenames, and DPAPI bindings without exposing keys.
-pub fn accounts(base: &Path, device: &str) -> Result<Vec<Account>> {
+/// Fails only when the records cannot be listed at all.
+pub fn accounts(base: &Path, device: &str) -> Result<(Vec<Account>, Vec<String>)> {
     let _catalog = catalog_lock(base)?;
     let entries = match fs::read_dir(base.with_extension("account-contexts")) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), Vec::new()));
+        }
         Err(error) => return Err(error.into()),
     };
     let mut result = Vec::new();
+    let mut errors = Vec::new();
     for entry in entries {
-        let entry = entry?;
-        ensure!(
-            entry.file_type()?.is_file(),
-            "Unexpected directory in account contexts"
-        );
-        match entry.path().extension().and_then(|v| v.to_str()) {
-            Some("lock" | "pending") => continue,
-            Some("json") => {}
-            _ => anyhow::bail!("Unexpected account context file"),
+        let file = entry?.path();
+        if file.extension().is_none_or(|extension| extension != "json") {
+            continue;
         }
-        let file = fs::File::open(entry.path())?;
-        let mut bytes = Vec::new();
-        file.take(MAX_FILE as u64 + 1).read_to_end(&mut bytes)?;
-        ensure!(
-            bytes.len() <= MAX_FILE,
-            "Account context exceeds its size limit"
-        );
-        let envelope: Envelope = serde_json::from_slice(&bytes)
-            .map_err(|_| anyhow::anyhow!("Invalid protected account context"))?;
-        ensure!(
-            path(base, &envelope.account)? == entry.path(),
-            "Account context filename changed"
-        );
-        result.push(load(base, &envelope.account, device)?.context("Account context disappeared")?);
+        match listed(base, &file, device) {
+            Ok(account) => result.push(account),
+            Err(error) => errors.push(format!("Cannot read a protected account: {error:#}")),
+        }
     }
     result.sort_by(|a, b| {
         (&a.account.email, &a.account.address).cmp(&(&b.account.email, &b.account.address))
     });
-    Ok(result)
+    Ok((result, errors))
+}
+fn listed(base: &Path, file: &Path, device: &str) -> Result<Account> {
+    let mut bytes = Vec::new();
+    fs::File::open(file)?
+        .take(MAX_FILE as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() <= MAX_FILE,
+        "Account context exceeds its size limit"
+    );
+    let envelope: Envelope = serde_json::from_slice(&bytes)
+        .map_err(|_| anyhow::anyhow!("Invalid protected account context"))?;
+    ensure!(
+        path(base, &envelope.account)? == file,
+        "Account context filename changed"
+    );
+    load(base, &envelope.account, device)?.context("Account context disappeared")
 }

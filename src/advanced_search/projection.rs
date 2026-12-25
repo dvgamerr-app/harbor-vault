@@ -52,7 +52,9 @@ impl Document {
                     .subtitle
                     .take()
                     .map(Ok)
-                    .unwrap_or_else(|| item.search_subtitle())?,
+                    .unwrap_or_else(|| item.search_subtitle())
+                    // One unreadable key must not stop the search of every other item.
+                    .unwrap_or_default(),
             );
             set(
                 Field::Subtitle,

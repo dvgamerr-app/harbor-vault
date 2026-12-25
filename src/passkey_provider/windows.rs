@@ -40,7 +40,7 @@ pub(super) async fn listen(
     approvals: &mpsc::Sender<Approval>,
 ) -> Result<()> {
     let (events, mut received) = mpsc::channel(8);
-    let server = Arc::new(Server::start(&scope()?, events)?);
+    let server = Arc::new(Server::start(&scope()?, None, events)?);
     let mut waiting: HashMap<ClientId, Waiting> = HashMap::new();
     while let Some(event) = received.recv().await {
         match event {
@@ -166,17 +166,18 @@ impl Connection {
     }
 }
 
-/// Gives Windows the websites and account names of the passkeys to offer. Does nothing when the
-/// provider package is not installed.
+/// Gives Windows the websites and account names of the passkeys to offer. False when the provider
+/// package is not installed, so nothing was sent.
 ///
 /// # Errors
 /// Fails when the provider process does not start or reports a failure.
-pub fn publish(passkeys: &[Passkey]) -> Result<()> {
+pub fn publish(passkeys: &[Passkey]) -> Result<bool> {
+    const TIMEOUT: Duration = Duration::from_secs(30);
     let provider = PathBuf::from(std::env::var_os("LOCALAPPDATA").context("No local data folder")?)
         .join(r"Microsoft\WindowsApps\harbor-vault-passkey.exe");
     // An execution alias is a link that only starting it can follow.
     if provider.symlink_metadata().is_err() {
-        return Ok(());
+        return Ok(false);
     }
     let mut child = Command::new(provider)
         .arg("sync")
@@ -188,9 +189,18 @@ pub fn publish(passkeys: &[Passkey]) -> Result<()> {
         .take()
         .context("The passkey provider takes no input")?
         .write_all(&serde_json::to_vec(passkeys)?)?;
-    anyhow::ensure!(
-        child.wait()?.success(),
-        "Windows did not accept the passkey list"
-    );
-    Ok(())
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if std::time::Instant::now() >= deadline {
+            child.kill()?;
+            child.wait()?;
+            anyhow::bail!("The passkey provider did not finish");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    anyhow::ensure!(status.success(), "Windows did not accept the passkey list");
+    Ok(true)
 }

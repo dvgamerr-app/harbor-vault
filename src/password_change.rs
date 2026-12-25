@@ -270,6 +270,10 @@ impl Pending {
             };
             let response = self.client.request(method, format!("{}{route}",self.endpoints.api)).bearer_auth(self.access.as_str()).json(&body.0).send().context("Cannot confirm password update. Sign in with your new password before retrying")?;
             ensure!(
+                response.status() != reqwest::StatusCode::UNAUTHORIZED,
+                "Password update failed (HTTP 401). If an earlier attempt lost its connection, sign in with your new password"
+            );
+            ensure!(
                 response.status().is_success(),
                 "Password update failed (HTTP {})",
                 response.status()

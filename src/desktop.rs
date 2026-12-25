@@ -791,7 +791,8 @@ impl DesktopVault {
             match server::device_id()
                 .and_then(|device| crate::shared_unlock_account::accounts(base, &device))
             {
-                Ok(accounts) => {
+                Ok((accounts, errors)) => {
+                    catalog.errors.extend(errors);
                     for context in accounts {
                         if !catalog.accounts.contains(context.account()) {
                             catalog.accounts.push(context.account().clone());
@@ -2334,7 +2335,16 @@ impl DesktopVault {
                             .filter(|item| format.includes(item))
                             .count(),
                         folders: names.len(),
-                        excluded: 0,
+                        excluded: opened
+                            .data
+                            .items
+                            .iter()
+                            .filter(|item| {
+                                !item.trash
+                                    && item.kind == Kind::Passkey
+                                    && format != crate::vault_transfer::ExportFormat::Csv
+                            })
+                            .count(),
                         attachments: 0,
                     },
                 }
@@ -2344,15 +2354,17 @@ impl DesktopVault {
         control.begin_commit()?;
         let mut file = create_export(path)?;
         use std::io::Write;
-        file.write_all(&exported.bytes)
+        if let Err(error) = file
+            .write_all(&exported.bytes)
             .and_then(|()| file.sync_all())
-            .context(
-                if format == crate::vault_transfer::TransferFormat::PasswordProtectedJson {
-                    "Export failed; a partial encrypted file may remain at the selected path"
-                } else {
-                    "Export failed; a partial plaintext file may remain at the selected path"
-                },
-            )?;
+        {
+            drop(file);
+            return Err(match std::fs::remove_file(path) {
+                Ok(()) => anyhow::Error::from(error).context("Export failed; no file was kept"),
+                Err(_) => anyhow::Error::from(error)
+                    .context("Export failed; delete the partial file at the selected path"),
+            });
+        }
         Ok(exported.summary)
     }
 
@@ -3253,7 +3265,8 @@ impl DesktopVault {
             metadata.len() <= server::MAX_ATTACHMENT_BYTES as u64,
             "Attachment exceeds 500 MiB"
         );
-        let mut plain = zeroize::Zeroizing::new(Vec::new());
+        // Growing the buffer would leave unwiped copies of the file in freed memory.
+        let mut plain = zeroize::Zeroizing::new(Vec::with_capacity(metadata.len() as usize));
         let mut chunk = zeroize::Zeroizing::new([0; 64 * 1024]);
         loop {
             control.check()?;

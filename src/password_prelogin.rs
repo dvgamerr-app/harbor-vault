@@ -153,7 +153,7 @@ pub(crate) fn fetch(
         .header("Bitwarden-Client-Name", "cli")
         .json(&json!({"email":email}))
         .send()
-        .context("Cannot reach password prelogin")?;
+        .context("Cannot reach this server. Check the address and your connection")?;
     control.check()?;
     if matches!(
         response.status(),

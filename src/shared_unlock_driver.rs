@@ -28,6 +28,9 @@ pub enum FeatureGate {
     Disabled,
     Enabled,
 }
+/// Signing out removes an account's damaged sharing data.
+pub(crate) const REPAIR: &str =
+    "Its saved data is damaged. Sign out of the account, then sign in again";
 /// Callback failures contain no key, received payload, or server response.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -405,19 +408,38 @@ impl Driver {
     }
     fn catalog(&self) -> Result<Vec<(UserId, Account)>> {
         ensure!(!self.0.stop.is_stopped(), "Shared-unlock driver is closed");
-        let accounts = shared_unlock_account::accounts(&self.0.base, &self.0.device)?;
-        let mut ids = HashSet::new();
-        accounts
+        // The account list reports unreadable records; they only leave their own account out.
+        let (accounts, _) = shared_unlock_account::accounts(&self.0.base, &self.0.device)?;
+        let accounts = accounts
             .into_iter()
-            .map(|account| {
-                let id: UserId = account.subject().parse()?;
-                ensure!(
-                    ids.insert(id),
-                    "Shared-unlock UUID belongs to multiple environments"
-                );
-                Ok((id, account))
-            })
-            .collect()
+            .map(|account| Ok((account.subject().parse()?, account)))
+            .collect::<Result<Vec<(UserId, Account)>>>()?;
+        // Peers name a user by UUID alone, so one that belongs to two servers is never shared.
+        let mut seen = HashSet::new();
+        let repeated: HashSet<_> = accounts
+            .iter()
+            .filter_map(|(id, _)| (!seen.insert(*id)).then_some(*id))
+            .collect();
+        Ok(accounts
+            .into_iter()
+            .filter(|(id, _)| !repeated.contains(id))
+            .collect())
+    }
+    /// The user that this account shares as, or none without a logged-in record.
+    /// # Errors
+    /// Reports a damaged record and a UUID that belongs to several servers.
+    pub(crate) fn user(&self, account: &SavedAccount) -> Result<Option<UserId>> {
+        let Some(context) =
+            shared_unlock_account::load(&self.0.base, account, &self.0.device).context(REPAIR)?
+        else {
+            return Ok(None);
+        };
+        let id = context.subject().parse()?;
+        ensure!(
+            self.catalog()?.iter().any(|(known, _)| *known == id),
+            "Another server has an account with the same ID. Sign out of one of them"
+        );
+        Ok(Some(id))
     }
     fn account(&self, user: UserId) -> Result<Account> {
         self.catalog()?
@@ -426,9 +448,10 @@ impl Driver {
             .context("No logged-in shared-unlock account")
     }
     /// Computes destinations before peer start and whenever selection/config/settings change.
+    /// Unusable settings or device metadata fail only their own account.
     /// # Errors
-    /// Reports unusable protected account/settings/device metadata.
-    pub fn destinations(&self) -> Result<Vec<(UserId, Vec<SharedUnlockClient>)>> {
+    /// Fails when the accounts cannot be listed.
+    pub fn destinations(&self) -> Result<Vec<(UserId, Result<Vec<SharedUnlockClient>>)>> {
         let decisions = {
             let s = self
                 .0
@@ -437,22 +460,34 @@ impl Driver {
                 .expect("shared unlock selection lock poisoned");
             s.decisions.clone()
         };
-        self.catalog()?
+        Ok(self
+            .catalog()?
             .into_iter()
             .map(|(id, account)| {
-                let allowed = decisions.iter().any(|entry| {
+                let enabled = decisions.iter().any(|entry| {
                     &entry.account == account.account() && entry.gate == FeatureGate::Enabled
-                }) && account.permits_live_sharing(&self.0.base, &self.0.device)?;
-                Ok((
-                    id,
+                });
+                let allowed = if enabled {
+                    account.permits_live_sharing(&self.0.base, &self.0.device)
+                } else {
+                    Ok(false)
+                };
+                let clients = allowed.map(|allowed| {
                     if allowed {
                         vec![SharedUnlockClient::Browser]
                     } else {
                         Vec::new()
-                    },
-                ))
+                    }
+                });
+                (id, clients)
             })
-            .collect()
+            .collect())
+    }
+    /// Persists a Lock while the account's record cannot be read, so that an older unlock from a
+    /// browser never reopens the vault later.
+    pub(crate) fn save_lock(&self, account: &SavedAccount, user: UserId, at: u64) -> Result<()> {
+        shared_unlock_state::Store::new(&self.0.base, account, &user.to_string())?
+            .set_last_manual_lock(at)
     }
     /// The account's persisted Lock time, or none without a logged-in record.
     pub(crate) fn persisted_lock(&self, account: &SavedAccount) -> Result<Option<u64>> {

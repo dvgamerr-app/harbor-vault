@@ -1,6 +1,6 @@
 //! Basic vault search terms; category and folder scopes remain with their callers.
 use crate::vault::Item;
-use anyhow::{Context, Result};
+use anyhow::Result;
 use icu_normalizer::DecomposingNormalizerBorrowed;
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
@@ -73,9 +73,10 @@ impl Query {
         if missing.is_empty() {
             return Ok(true);
         }
-        let raw = Zeroizing::new(
-            load_subtitle().with_context(|| format!("Cannot search subtitle for {}", item.name))?,
-        );
+        // One unreadable key or passkey must not stop the search of every other item.
+        let Ok(raw) = load_subtitle().map(Zeroizing::new) else {
+            return Ok(false);
+        };
         let subtitle = Zeroizing::new(normalize(&raw));
         Ok(missing.iter().all(|term| subtitle.contains(term.as_str())))
     }

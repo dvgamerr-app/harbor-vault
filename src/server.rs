@@ -486,7 +486,7 @@ pub struct Session {
     /// Push listener of this session; dropping the session stops it.
     push: crate::notifications::Feed,
 }
-fn now_millis() -> u64 {
+pub(crate) fn now_millis() -> u64 {
     // A clock before the epoch yields zero, so any persisted Lock wins.
     u64::try_from(chrono::Utc::now().timestamp_millis()).unwrap_or_default()
 }
@@ -776,7 +776,8 @@ impl Session {
             let mut row = if account_bound {
                 crate::server_export::account_cipher(raw)?
             } else {
-                crate::server_export::cipher(export_raw, &key)?
+                crate::server_export::cipher(export_raw, &key)
+                    .with_context(|| format!("Cannot export \"{}\"", item.name))?
             };
             if format == TransferFormat::Csv {
                 let folder = raw["folderId"]
@@ -904,8 +905,10 @@ impl Session {
             self.request(Method::DELETE, &format!("/folders/{}", folders[0].0), None)?;
         } else {
             let body = json!({"ids":folders.iter().map(|(id, _)| id).collect::<Vec<_>>()});
-            let reply = self.send(Method::DELETE, "/folders", Some(&body))?;
-            if reply.status() == reqwest::StatusCode::NOT_FOUND {
+            if self
+                .optional_request(Method::DELETE, "/folders", &body)?
+                .is_none()
+            {
                 // Vaultwarden has no request for several folders.
                 for (deleted, (id, _)) in folders.iter().enumerate() {
                     if let Err(error) =
@@ -919,8 +922,6 @@ impl Session {
                         });
                     }
                 }
-            } else {
-                response(reply)?;
             }
         }
         self.sync()?;
@@ -1403,6 +1404,7 @@ impl Session {
         Ok(Client::builder()
             .default_headers(headers)
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(Duration::from_secs(30))
             .timeout(Duration::from_secs(30))
             .user_agent("HarborVault/0.1")
             .build()?)
@@ -1633,14 +1635,12 @@ impl Session {
                     .context("Invalid search custom fields")?
                 {
                     ensure!(row.is_object(), "Invalid search custom field row");
-                    metadata.field_strings.push(
-                        field(row, "name", &key).context("Cannot decrypt search field name")?,
-                    );
+                    // A damaged value is left out; it must not stop every search.
+                    metadata.field_strings.extend(field(row, "name", &key).ok());
                     if row["type"].is_null() || row["type"].as_i64() == Some(0) {
-                        metadata.field_strings.push(
-                            field(row, "value", &key)
-                                .context("Cannot decrypt search Text field")?,
-                        );
+                        metadata
+                            .field_strings
+                            .extend(field(row, "value", &key).ok());
                     }
                 }
             }
@@ -1650,10 +1650,9 @@ impl Session {
                     .context("Invalid search attachments")?
                 {
                     ensure!(row.is_object(), "Invalid search attachment row");
-                    metadata.attachment_names.push(
-                        field(row, "fileName", &key)
-                            .context("Cannot decrypt search attachment name")?,
-                    );
+                    metadata
+                        .attachment_names
+                        .extend(field(row, "fileName", &key).ok());
                 }
             }
             if !raw["organizationId"].is_null() {
@@ -1663,10 +1662,11 @@ impl Session {
                     .to_owned();
             }
             if sensitive && item.kind == Kind::Ssh {
-                metadata.subtitle = Some(field(&raw["sshKey"], "keyFingerprint", &key)?);
+                metadata.subtitle =
+                    Some(field(&raw["sshKey"], "keyFingerprint", &key).unwrap_or_default());
             }
             if sensitive && item.kind == Kind::Login && item.username.is_empty() {
-                metadata.subtitle = Some(fido2_username(raw, &key)?);
+                metadata.subtitle = Some(fido2_username(raw, &key).unwrap_or_default());
             }
         }
         Document::project(item, metadata, readable, sensitive)
@@ -1911,14 +1911,14 @@ impl Session {
 
     pub fn set_archived_many(&mut self, ids: &[String], value: bool, password: &str) -> Result<()> {
         let body = self.prepare_archive_many(ids, value, password)?;
-        self.request(
+        self.batch_request(
             Method::PUT,
             if value {
                 "/ciphers/archive"
             } else {
                 "/ciphers/unarchive"
             },
-            Some(&body),
+            &body,
         )?;
         self.sync()?;
         ensure!(
@@ -1983,10 +1983,10 @@ impl Session {
             }
             crate::folders::FolderChoice::Keep => bail!("Select a destination folder or No folder"),
         };
-        self.request(
+        self.batch_request(
             Method::PUT,
             "/ciphers/move",
-            Some(&json!({"ids":ids,"folderId":folder_id})),
+            &json!({"ids":ids,"folderId":folder_id}),
         )?;
         self.sync()?;
         ensure!(
@@ -2064,7 +2064,7 @@ impl Session {
             BatchLifecycle::Restore => (Method::PUT, "/ciphers/restore"),
             BatchLifecycle::Delete => (Method::DELETE, "/ciphers"),
         };
-        self.request(method, path, Some(&body))?;
+        self.batch_request(method, path, &body)?;
         self.sync()?;
         ensure!(
             ids.iter().all(|id| match action {
@@ -2119,7 +2119,7 @@ impl Session {
 
     pub fn delete_items(&mut self, ids: &[String], password: &str) -> Result<()> {
         let body = self.prepare_delete_many(ids, password)?;
-        self.request(Method::DELETE, "/ciphers", Some(&body))?;
+        self.batch_request(Method::DELETE, "/ciphers", &body)?;
         self.sync()?;
         ensure!(
             ids.iter().all(|id| !self.raw.contains_key(id)),
@@ -2444,16 +2444,23 @@ impl Session {
 
     fn refresh_access(&mut self) -> Result<()> {
         if self.expires <= Instant::now() + Duration::from_secs(60) {
-            let mut v = response(
-                self.client
-                    .post(format!("{}/connect/token", self.endpoints.identity))
-                    .form(&[
-                        ("grant_type", "refresh_token"),
-                        ("refresh_token", self.refresh.as_str()),
-                        ("client_id", "desktop"),
-                    ])
-                    .send()?,
-            )?;
+            let reply = self
+                .client
+                .post(format!("{}/connect/token", self.endpoints.identity))
+                .form(&[
+                    ("grant_type", "refresh_token"),
+                    ("refresh_token", self.refresh.as_str()),
+                    ("client_id", "desktop"),
+                ])
+                .send()?;
+            ensure!(
+                !matches!(
+                    reply.status(),
+                    reqwest::StatusCode::BAD_REQUEST | reqwest::StatusCode::UNAUTHORIZED
+                ),
+                "Your session on this server has expired. Sign out, then sign in again"
+            );
+            let mut v = response(reply)?;
             self.access = Zeroizing::new(required(&v, "access_token")?.into());
             if let Some(s) = v["refresh_token"].as_str() {
                 self.refresh = Zeroizing::new(s.into());
@@ -2469,9 +2476,52 @@ impl Session {
                 }
             }
             self.push.publish(&self.access, self.expires);
-            self.persist_cache()?;
+            // The new tokens work without the cache; the next sync writes them again.
+            if let Err(error) = self.persist_cache() {
+                eprintln!("Cannot save the renewed session: {error:#}");
+            }
         }
         Ok(())
+    }
+
+    /// Sends a change to several items. A server may stop halfway, so a failure is followed by
+    /// a sync that shows what was done.
+    fn batch_request(&mut self, method: Method, path: &str, body: &Value) -> Result<()> {
+        let Err(error) = self.request(method, path, Some(body)) else {
+            return Ok(());
+        };
+        Err(match self.sync() {
+            Ok(()) => error.context("Some items may not have changed; the list was synced"),
+            Err(sync) => anyhow::anyhow!("{error:#}; Sync failed: {sync:#}"),
+        })
+    }
+
+    /// Returns nothing when the server does not have this request at all.
+    fn optional_request(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> Result<Option<Value>> {
+        let reply = self.send(method, path, Some(body))?;
+        let status = reply.status();
+        if !matches!(
+            status,
+            reqwest::StatusCode::NOT_FOUND | reqwest::StatusCode::METHOD_NOT_ALLOWED
+        ) {
+            return response(reply).map(Some);
+        }
+        // A refusal of the request itself comes with a message.
+        let text = reply.text().unwrap_or_default();
+        let reason = failure_reason(&serde_json::from_str(&text).unwrap_or(Value::Null));
+        ensure!(reason.is_empty(), "Server returned {status}: {reason}");
+        Ok(None)
+    }
+
+    /// The sync after a saved item.
+    fn sync_saved(&mut self) -> Result<()> {
+        self.sync()
+            .context("Saved on the server, but Sync failed. Sync before saving again")
     }
 
     fn request(&mut self, method: Method, path: &str, body: Option<&Value>) -> Result<Value> {
@@ -2496,6 +2546,10 @@ impl Session {
                 .client
                 .request(method.clone(), format!("{}{path}", session.endpoints.api))
                 .bearer_auth(session.access.as_str());
+            if path.starts_with("/sync") {
+                // A large vault on a slow line takes longer than any other reply.
+                req = req.timeout(Duration::from_secs(120));
+            }
             if let Some(body) = body {
                 req = req.json(body);
             }
@@ -2510,6 +2564,23 @@ impl Session {
             res = send(self)?;
         }
         Ok(res)
+    }
+    /// Sends a request this session builds itself, and once more with a new token if the server
+    /// refused the old one. A refused request did nothing.
+    fn authorized(
+        &mut self,
+        build: impl Fn(&Self) -> reqwest::blocking::RequestBuilder,
+    ) -> reqwest::Result<reqwest::blocking::Response> {
+        let reply = build(self).bearer_auth(self.access.as_str()).send()?;
+        if reply.status() != reqwest::StatusCode::UNAUTHORIZED {
+            return Ok(reply);
+        }
+        self.expires = Instant::now();
+        if let Err(error) = self.refresh_access() {
+            eprintln!("Cannot renew the session: {error:#}");
+            return Ok(reply);
+        }
+        build(self).bearer_auth(self.access.as_str()).send()
     }
     fn item_key(&self, v: &Value) -> Result<Zeroizing<Vec<u8>>> {
         if !v["organizationId"].is_null() {
@@ -2853,7 +2924,7 @@ impl Session {
     pub fn save(&mut self, item: Item) -> Result<()> {
         let (method, path, body) = self.prepare_save(&item)?;
         self.request(method, &path, Some(&body))?;
-        self.sync()
+        self.sync_saved()
     }
 
     fn prepare_edit(
@@ -2883,7 +2954,7 @@ impl Session {
         let restore = item.archived && !self.premium;
         let (method, path, body) = self.prepare_edit(&item, folder)?;
         self.request(method, &path, Some(&body))?;
-        self.sync()?;
+        self.sync_saved()?;
         ensure!(
             !restore
                 || self
@@ -2929,7 +3000,7 @@ impl Session {
     ) -> Result<()> {
         let (method, path, body) = self.prepare_clone(source, &item, folder, destination)?;
         self.request(method, &path, Some(&body))?;
-        self.sync()
+        self.sync_saved()
     }
 
     fn prepare_clone(
@@ -3062,7 +3133,7 @@ impl Session {
     ) -> Result<()> {
         let (method, path, body) = self.prepare_create(&item, folder, destination, None)?;
         self.request(method, &path, Some(&body))?;
-        self.sync()
+        self.sync_saved()
     }
 
     /// `passkey` is a plain `fido2Credentials` row for a new login.
@@ -3780,8 +3851,11 @@ pub(crate) fn reencrypt_fields(value: &mut Value, old_key: &[u8], new_key: &[u8]
             }
         }
         Value::Object(values) => {
-            for value in values.values_mut() {
-                reencrypt_fields(value, old_key, new_key)?;
+            for (name, value) in values {
+                // An attachment's display size, such as "2.00 KB", looks like an encrypted value.
+                if name != "sizeName" {
+                    reencrypt_fields(value, old_key, new_key)?;
+                }
             }
         }
         _ => {}

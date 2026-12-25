@@ -243,15 +243,15 @@ fn check_peer(stream: &UnixStream, team: &str) -> Result<()> {
     Ok(())
 }
 
-/// Gives macOS the websites and account names of the passkeys to offer. Does nothing while the
-/// user has not turned the extension on.
+/// Gives macOS the websites and account names of the passkeys to offer. False while the
+/// user has not turned the extension on, so nothing was sent.
 ///
 /// # Errors
 /// Fails when macOS refuses the list or does not answer.
-pub fn publish(passkeys: &[Passkey]) -> Result<()> {
+pub fn publish(passkeys: &[Passkey]) -> Result<bool> {
     const TIMEOUT: Duration = Duration::from_secs(10);
     if TEAM.is_none() {
-        return Ok(());
+        return Ok(false);
     }
     // SAFETY: the shared store may be used from any thread, and the blocks own what they use.
     unsafe {
@@ -266,7 +266,7 @@ pub fn publish(passkeys: &[Passkey]) -> Result<()> {
             .recv_timeout(TIMEOUT)
             .context("macOS did not report the AutoFill state")?
         {
-            return Ok(());
+            return Ok(false);
         }
         let list: Vec<Retained<ProtocolObject<dyn ASCredentialIdentity>>> = passkeys
             .iter()
@@ -306,5 +306,5 @@ pub fn publish(passkeys: &[Passkey]) -> Result<()> {
             message.unwrap_or_default()
         );
     }
-    Ok(())
+    Ok(true)
 }
