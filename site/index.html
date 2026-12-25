@@ -133,7 +133,7 @@ footer p+p{margin-top:8px}
       <div><dt>Read codes offline</dt><dd>Verification codes sit beside the password they belong to.</dd></div>
       <div><dt>Move in and out</dt><dd>Import and export Bitwarden JSON, CSV, password-protected JSON and ZIP with attachments.</dd></div>
       <div><dt>Send a secret</dt><dd>Share text or a file by link from a server account.</dd></div>
-      <div><dt>Walk away</dt><dd>It locks after five minutes out of focus. Copied secrets are cleared after five minutes and stay out of clipboard history.</dd></div>
+      <div><dt>Walk away</dt><dd>On Windows it locks after five minutes without mouse or keyboard input; on other systems, after five minutes out of focus. Copied secrets are cleared after five minutes and stay out of clipboard history.</dd></div>
     </dl>
   </div>
 </section>
@@ -143,7 +143,7 @@ footer p+p{margin-top:8px}
     <div>
       <h2>SSH asks you first</h2>
       <p>Turn on the SSH agent and <code>ssh</code> and <code>git</code> use the keys in your vault through the standard Windows OpenSSH pipe. Private keys are not written to disk unencrypted.</p>
-      <p>Each prompt shows the key and the server. Approving a known server covers that key and server until the vault locks; for an unknown server it covers one request. A prompt you ignore expires after 60 seconds.</p>
+      <p>Each prompt shows the key and the server. Approving a server that OpenSSH verified covers that key and server until the vault locks; otherwise it covers one request. A prompt you ignore expires after 60 seconds.</p>
       <pre><code>ssh-add -L</code></pre>
     </div>
     <img class="shot" src="screenshots/ssh-approval.png" width="1536" height="864" loading="lazy" alt="Approve SSH sign-in prompt with the server, key fingerprint, and Decline and Approve buttons">
