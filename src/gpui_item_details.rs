@@ -443,8 +443,10 @@ impl VaultUi {
             window,
             cx,
         )
+        .selectable(true)
         .scrollable(true);
         div()
+            .capture_action(cx.listener(Self::own_note_copy))
             .flex_grow()
             .flex()
             .flex_col()
@@ -464,6 +466,32 @@ impl VaultUi {
             )
             .child(note_area(document))
             .into_any_element()
+    }
+
+    /// The text view puts its selection on the clipboard itself. Copying that again as a secret
+    /// keeps it out of clipboard history and clears it in time.
+    fn own_note_copy(
+        &mut self,
+        _: &gpui_component::input::Copy,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let before = cx.read_from_clipboard();
+        cx.defer_in(window, move |this, window, cx| {
+            let text = cx
+                .read_from_clipboard()
+                .and_then(|item| item.text())
+                .unwrap_or_default();
+            if !text.is_empty() {
+                if this.copy_to_clipboard(Zeroizing::new(text), window, cx) {
+                    this.toasts.copied("Notes copied.");
+                }
+                cx.notify();
+            } else if let Some(before) = before {
+                // Without a selection the text view writes an empty text.
+                cx.write_to_clipboard(before);
+            }
+        });
     }
 
     pub(super) fn notes_details(&self, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {

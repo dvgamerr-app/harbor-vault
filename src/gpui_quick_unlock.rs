@@ -8,8 +8,16 @@ use harbor_vault::{
 type Status = std::result::Result<UnlockStatus, String>;
 
 pub(super) struct QuickUnlockUi {
-    /// The account the two statuses describe; `None` forces a fresh read.
+    /// The account the two statuses describe.
     account: Option<server::SavedAccount>,
+    /// The statuses must be read again.
+    stale: bool,
+    /// The user chose the master password over a PIN or Windows Hello.
+    use_master: bool,
+    /// The account Windows Hello opened by itself for, so that cancelling it is final.
+    hello_asked: Option<server::SavedAccount>,
+    /// The unlock field needs the keyboard focus.
+    focus_pending: bool,
     pin: Status,
     hello: Status,
     /// `None` until Windows answers.
@@ -54,6 +62,10 @@ impl QuickUnlockUi {
         let (unlock_pin, subscription) = unlock_input(window, cx);
         Self {
             account: None,
+            stale: false,
+            use_master: false,
+            hello_asked: None,
+            focus_pending: true,
             pin: Ok(UnlockStatus::Disabled),
             hello: Ok(UnlockStatus::Disabled),
             hello_available: None,
@@ -70,12 +82,21 @@ impl QuickUnlockUi {
     /// Replaces the fields so undo cannot restore a PIN.
     pub(super) fn clear_inputs(&mut self, window: &mut Window, cx: &mut Context<VaultUi>) {
         (self.unlock_pin, self._subscription) = unlock_input(window, cx);
+        self.focus_pending = true;
         self.new_pin = pin_input("New PIN", window, cx);
         self.confirm_pin = pin_input("Confirm PIN", window, cx);
     }
 
     pub(super) fn invalidate(&mut self) {
-        self.account = None;
+        self.stale = true;
+    }
+
+    fn pin_ready(&self) -> bool {
+        matches!(self.pin, Ok(UnlockStatus::Available(_)))
+    }
+
+    fn hello_ready(&self) -> bool {
+        self.hello_available == Some(true) && matches!(self.hello, Ok(UnlockStatus::Available(_)))
     }
 }
 
@@ -123,7 +144,19 @@ impl VaultUi {
         (self.saved_mode || self.saved_accounts.contains(&account)).then_some(account)
     }
 
-    pub(super) fn poll_quick_unlock(&mut self, cx: &mut Context<Self>) {
+    /// Whether the page only has to unlock an account that is already on this device.
+    pub(super) fn asks_to_unlock(&self) -> bool {
+        !self.opened
+            && self.auth_route == AuthRoute::Credentials
+            && self.login_step.is_none()
+            && if self.server_mode {
+                self.saved_mode
+            } else {
+                self.local_exists
+            }
+    }
+
+    pub(super) fn poll_quick_unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(receiver) = &self.quick.availability {
             match receiver.try_recv() {
                 Ok(result) => {
@@ -140,13 +173,24 @@ impl VaultUi {
                 Err(TryRecvError::Disconnected) => self.quick.availability = None,
             }
         }
+        // Before the check for a running job: the vault may be locked during a sync.
+        if self.opened {
+            self.quick.use_master = false;
+            self.quick.hello_asked = None;
+        }
         if self.job.is_some() || self.backend.is_none() {
             return;
         }
         let target = self.quick_unlock_target(cx);
-        if target == self.quick.account {
+        if target == self.quick.account && !self.quick.stale {
+            self.start_unlock_method(window, cx);
             return;
         }
+        if target != self.quick.account {
+            self.quick.use_master = false;
+            self.quick.focus_pending = true;
+        }
+        self.quick.stale = false;
         if let (Some(account), Some(backend)) = (&target, &self.backend) {
             let text = |error: anyhow::Error| format!("{error:#}");
             self.quick.pin = backend
@@ -159,6 +203,35 @@ impl VaultUi {
         self.quick.account = target;
         self.notify_folder_dialog(cx);
         cx.notify();
+    }
+
+    /// Focuses the field to fill in, and opens Windows Hello once each time the vault is locked.
+    fn start_unlock_method(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !(self.asks_to_unlock() || self.online_account.is_some() && !self.opened) {
+            return;
+        }
+        if self.quick.focus_pending {
+            self.quick.focus_pending = false;
+            let quick = self.quick.account.is_some() && !self.quick.use_master;
+            if quick && self.quick.pin_ready() {
+                self.quick
+                    .unlock_pin
+                    .update(cx, |state, cx| state.focus(window, cx));
+            } else if self.asks_to_unlock() {
+                self.master.update(cx, |state, cx| state.focus(window, cx));
+            }
+        }
+        // An idle lock waits for the user to come back before it asks.
+        if self.quick.account.is_some()
+            && self.quick.hello_ready()
+            && self.quick.hello_asked != self.quick.account
+            && window.is_window_active()
+            && harbor_vault::system_events::idle_duration()
+                .is_ok_and(|idle| idle < Duration::from_secs(5))
+        {
+            self.quick.hello_asked = self.quick.account.clone();
+            self.unlock_with_hello(window, cx);
+        }
     }
 
     fn start_quick_unlock(
@@ -189,7 +262,7 @@ impl VaultUi {
     }
 
     fn unlock_with_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.quick.pin, Ok(UnlockStatus::Available(_))) {
+        if !self.quick.pin_ready() {
             return;
         }
         let pin = Zeroizing::new(self.quick.unlock_pin.read(cx).value().to_string());
@@ -206,7 +279,7 @@ impl VaultUi {
     }
 
     fn unlock_with_hello(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.quick.hello, Ok(UnlockStatus::Available(_))) {
+        if !self.quick.hello_ready() {
             return;
         }
         self.start_quick_unlock(
@@ -216,62 +289,223 @@ impl VaultUi {
         );
     }
 
-    /// Lock screen controls; the master password field stays beside them.
+    /// The PIN and Windows Hello of the account the lock screen asks for, when one can be used.
     pub(super) fn quick_unlock_controls(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
-        let view = div().flex().flex_col().gap(px(design::SPACE_2));
-        if self.quick.account.is_none() || self.quick.account != self.quick_unlock_target(cx) {
+        let (pin, hello) = (self.quick.pin_ready(), self.quick.hello_ready());
+        if !(pin || hello)
+            || self.quick.account.is_none()
+            || self.quick.account != self.quick_unlock_target(cx)
+        {
             return None;
         }
         let busy = self.job.is_some();
-        let hello = self.quick.hello_available == Some(true);
-        let needs_master =
-            |status: &Status| matches!(status, Ok(UnlockStatus::NeedsMasterPassword(_)));
-        let unreadable = |name: &str, status: &Status| {
-            status.as_ref().err().map(|error| {
-                warning(format!(
-                    "{name} unlock is unavailable: {error}. Unlock with your master password, then turn it off in Settings > Security."
-                ))
-            })
+        let hello_label = if self.lock_waits() {
+            "Please wait…"
+        } else if busy && !pin {
+            "Waiting for Windows Hello…"
+        } else {
+            "Unlock with Windows Hello"
+        };
+        let hello_button = if pin {
+            action("unlock-hello", hello_label)
+        } else {
+            primary_action("unlock-hello", hello_label)
         };
         Some(
-            view.when(
-                matches!(self.quick.pin, Ok(UnlockStatus::Available(_))),
-                |view| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(design::SPACE_3))
+                .when(pin, |view| {
                     view.child(field("PIN", &self.quick.unlock_pin, busy))
                         .child(
-                            action("unlock-pin", "Unlock with PIN")
+                            primary_action("unlock-pin", self.unlock_label())
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.unlock_with_pin(window, cx)
                                 })),
                         )
-                },
-            )
-            .when(
-                hello && matches!(self.quick.hello, Ok(UnlockStatus::Available(_))),
-                |view| {
-                    view.child(
-                        action("unlock-hello", "Unlock with Windows Hello")
-                            .disabled(busy)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.unlock_with_hello(window, cx)
-                            })),
-                    )
-                },
-            )
-            .when(needs_master(&self.quick.pin), |view| {
-                view.child(note(
-                    "Enter your master password once to use your PIN again after the restart.",
-                ))
-            })
-            .when(hello && needs_master(&self.quick.hello), |view| {
-                view.child(note(
-                    "Enter your master password once to use Windows Hello again after the restart.",
-                ))
-            })
-            .children(unreadable("PIN", &self.quick.pin))
-            .children(unreadable("Windows Hello", &self.quick.hello)),
+                })
+                .when(hello, |view| {
+                    view.child(hello_button.disabled(busy).on_click(
+                        cx.listener(|this, _, window, cx| this.unlock_with_hello(window, cx)),
+                    ))
+                }),
         )
+    }
+
+    /// Whether the vault was locked while an operation, such as a sync, was still running.
+    fn lock_waits(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.cancelled)
+    }
+
+    fn unlock_label(&self) -> &'static str {
+        if self.lock_waits() {
+            "Please wait…"
+        } else if self.job.is_some() {
+            "Unlocking…"
+        } else {
+            "Unlock"
+        }
+    }
+
+    /// Why a PIN or Windows Hello that is turned on cannot be used now.
+    fn quick_unlock_notes(&self) -> Vec<gpui::Div> {
+        if self.quick.account.is_none() {
+            return Vec::new();
+        }
+        let mut notes = Vec::new();
+        let hello = self.quick.hello_available == Some(true);
+        for (name, shown, status) in [
+            ("your PIN", true, &self.quick.pin),
+            ("Windows Hello", hello, &self.quick.hello),
+        ] {
+            match status {
+                Ok(UnlockStatus::NeedsMasterPassword(_)) if shown => notes.push(note(format!(
+                    "Enter your master password once to use {name} again after the restart."
+                ))),
+                Err(error) => notes.push(warning(format!(
+                    "Cannot use {name}: {error}. Unlock with your master password, then turn it off in Settings > Security."
+                ))),
+                _ => {}
+            }
+        }
+        notes
+    }
+
+    /// Asks only for what unlocks the account in use: PIN, Windows Hello or master password.
+    pub(super) fn unlock_card(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let busy = self.job.is_some();
+        let quick = self.quick_unlock_controls(cx);
+        let has_quick = quick.is_some();
+        let quick = quick.filter(|_| !self.quick.use_master);
+        let with_password = quick.is_none();
+        let agent_on = self.agent.lock().expect("Agent state poisoned").enabled;
+        let link_row = || div().flex().justify_center();
+        div()
+            .size_full()
+            .bg(rgb(design::BACKGROUND))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                self.auth_card(
+                    div()
+                        .id("unlock")
+                        .w(px(496.))
+                        .min_h_0()
+                        .track_scroll(&self.auth_scroll)
+                        .overflow_y_scroll()
+                        .p(px(design::SPACE_8))
+                        .bg(rgb(0xffffff))
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .rounded(px(design::PANEL_RADIUS))
+                        .flex()
+                        .flex_col()
+                        .gap(px(design::SPACE_3))
+                        .child(self.unlock_identity(cx))
+                        .children(quick)
+                        .when(with_password, |el| {
+                            el.child(self.auth_password_field(false, cx)).child(
+                                primary_action("unlock", self.unlock_label())
+                                    .disabled(busy)
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.unlock(window, cx)),
+                                    ),
+                            )
+                        })
+                        .children(self.quick_unlock_notes())
+                        .when(busy && !self.lock_waits(), |el| {
+                            el.child(link_row().child(text_link("cancel-job", "Cancel").on_click(
+                                cx.listener(|this, _, window, cx| this.lock(window, cx)),
+                            )))
+                        })
+                        .when(!busy, |el| {
+                            el.child(
+                                link_row()
+                                    .gap_x(px(design::SPACE_4))
+                                    .when(has_quick, |el| {
+                                        let label = if with_password {
+                                            "Use PIN or Windows Hello"
+                                        } else {
+                                            "Use master password"
+                                        };
+                                        el.child(text_link("unlock-method", label).on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.quick.use_master = !this.quick.use_master;
+                                                this.quick.focus_pending = true;
+                                                cx.notify();
+                                            }),
+                                        ))
+                                    })
+                                    .child(
+                                        text_link(
+                                            "auth-options",
+                                            if self.auth_options_open {
+                                                "Fewer options"
+                                            } else {
+                                                "More options"
+                                            },
+                                        )
+                                        .on_click(
+                                            cx.listener(|this, _, _, cx| {
+                                                this.auth_options_open = !this.auth_options_open;
+                                                cx.notify();
+                                            }),
+                                        ),
+                                    ),
+                            )
+                        })
+                        .when(!busy && self.auth_options_open, |el| {
+                            el.child(
+                                link_row()
+                                    .flex_wrap()
+                                    .gap_x(px(design::SPACE_4))
+                                    .when(self.server_mode, |el| {
+                                        el.child(
+                                            text_link("online-account", "Sign in online instead")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    if this.job.is_none() {
+                                                        this.restore_pending = false;
+                                                        this.saved_mode = false;
+                                                        this.clear_passwords(window, cx);
+                                                        this.error.clear();
+                                                        this.status.clear();
+                                                    }
+                                                    cx.notify();
+                                                })),
+                                        )
+                                    })
+                                    .when(self.device_login_available(cx), |el| {
+                                        el.child(
+                                            text_link("device-login", "Log in with device")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.start_device_login_ui(window, cx)
+                                                })),
+                                        )
+                                    })
+                                    .child(
+                                        text_link("another-account", "Use another account")
+                                            .on_click(cx.listener(|this, _, window, cx| {
+                                                this.switch_to_account(None, window, cx)
+                                            })),
+                                    )
+                                    .when(agent_on, |el| {
+                                        el.child(
+                                            text_link("disable-locked-ssh", "Turn off SSH agent")
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    this.set_agent_enabled(false, window, cx)
+                                                })),
+                                        )
+                                    }),
+                            )
+                        })
+                        .children(self.sign_in_accounts(true, cx))
+                        .child(self.messages()),
+                ),
+            )
+            .into_any_element()
     }
 
     fn enable_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {

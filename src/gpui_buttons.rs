@@ -179,10 +179,15 @@ impl RenderOnce for AppButton {
                     .map(|path| Icon::default().path(path).size(px(12.))),
             )
             .children(self.children);
-        let button = if self.look == Look::Nav {
-            self.button.custom(nav_style(cx))
-        } else {
-            self.button
+        let button = match self.look {
+            Look::Nav => self.button.custom(nav_style(cx)),
+            // The library's ghost button turns gray on hover.
+            Look::Plain => self.button.custom(
+                ButtonCustomVariant::new(cx)
+                    .hover(rgb(design::HOVER).into())
+                    .active(rgb(design::PRESSED).into()),
+            ),
+            _ => self.button,
         };
         button.disabled(self.disabled).child(content)
     }

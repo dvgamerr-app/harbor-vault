@@ -70,7 +70,12 @@ fn popup(
         Ok(actions) => actions,
         Err(error) => return menu.label(format!("Actions unavailable: {error:#}")),
     };
+    menu = menu.min_w(px(200.));
     for action in actions {
+        let removes = matches!(action, Action::Trash | Action::Delete);
+        if removes {
+            menu = menu.separator();
+        }
         let owner = owner.clone();
         let target = target.clone();
         let label = if action == Action::Archive && !backend.has_archive_entitlement() {
@@ -79,16 +84,30 @@ fn popup(
             action.label(favorite)
         };
         menu = menu.item(
-            PopupMenuItem::new(label)
-                .icon(
-                    gpui_component::Icon::default()
-                        .path(format!("icons/row-menu-{}.svg", action.icon())),
-                )
-                .on_click(move |_, window, cx| {
-                    let _ = owner.update(cx, |this, cx| {
-                        this.dispatch_row_action(&target, action, window, cx)
-                    });
-                }),
+            PopupMenuItem::element(move |_, _| {
+                div()
+                    .h(px(design::ROW_CONTROL_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .gap(px(design::SPACE_3))
+                    .text_size(px(design::FONT_BODY))
+                    .text_color(rgb(if removes {
+                        design::DANGER
+                    } else {
+                        design::BODY
+                    }))
+                    .child(
+                        gpui_component::Icon::default()
+                            .path(format!("icons/row-menu-{}.svg", action.icon()))
+                            .size(px(16.)),
+                    )
+                    .child(label)
+            })
+            .on_click(move |_, window, cx| {
+                let _ = owner.update(cx, |this, cx| {
+                    this.dispatch_row_action(&target, action, window, cx)
+                });
+            }),
         );
     }
     menu

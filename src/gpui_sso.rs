@@ -38,21 +38,11 @@ impl VaultUi {
                     .flex()
                     .flex_col()
                     .gap(px(design::SPACE_4))
-                    .child(
-                        div()
-                            .text_size(px(design::FONT_TITLE))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Harbor Vault"),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(design::FONT_SUBHEADING))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Unlock your vault"),
-                    )
-                    .child(account.email.clone())
-                    .child("Connect to your organization to unlock. Network access is required.")
+                    .child(self.unlock_identity(cx))
                     .children(self.quick_unlock_controls(cx))
+                    .child(div().text_color(rgb(MUTED)).child(
+                        "Connect to your organization to unlock. Network access is required.",
+                    ))
                     .child(
                         primary_action("reconnect-key-connector", "Unlock")
                             .disabled(busy)
@@ -338,7 +328,7 @@ impl VaultUi {
                 self.saved_mode = false;
             } else if matches!(kind, JobKind::SsoResume) && self.saved_mode {
                 self.auth_route = AuthRoute::Credentials;
-                self.status="Enter this saved account's master password. Unlock does not connect to the server.".into();
+                self.status.clear();
                 self.master.update(cx, |state, cx| state.focus(window, cx));
                 return;
             }

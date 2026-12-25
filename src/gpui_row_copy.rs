@@ -113,14 +113,6 @@ impl VaultUi {
             .into_any_element()
     }
 
-    pub(super) fn row_options_width(&self) -> f32 {
-        if self.copy_appearance.mode == CopyMode::Quick {
-            224.
-        } else {
-            160.
-        }
-    }
-
     pub(super) fn row_copy_preference(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .flex()
@@ -300,14 +292,13 @@ impl VaultUi {
     }
 
     pub(super) fn row_copy_control(&self, item: &Item, cx: &mut Context<Self>) -> gpui::AnyElement {
-        let width = self.row_options_width() - 100.;
         if item.trash || item.archived || item.kind == Kind::Passkey {
-            return div().w(px(width)).flex_none().into_any_element();
+            return div().into_any_element();
         }
         if self.copy_appearance.mode == CopyMode::Quick
             && matches!(item.kind, Kind::Login | Kind::Card)
         {
-            return self.quick_copy_controls(item, width, cx);
+            return self.quick_copy_controls(item, cx);
         }
         let result = self
             .backend
@@ -339,7 +330,6 @@ impl VaultUi {
         if single {
             let field = fields[0];
             return div()
-                .w(px(width))
                 .flex_none()
                 .child(trigger.on_click(cx.listener(move |this, _, window, cx| {
                     this.begin_row_copy(&id, field, &account, generation, window, cx);
@@ -349,7 +339,6 @@ impl VaultUi {
         let view = cx.entity().downgrade();
         let menu_id = id.clone();
         div()
-            .w(px(width))
             .flex_none()
             .child(
                 Popover::new(SharedString::from(format!("row-copy-menu-{id}")))
@@ -415,12 +404,7 @@ impl VaultUi {
             .into_any_element()
     }
 
-    fn quick_copy_controls(
-        &self,
-        item: &Item,
-        width: f32,
-        cx: &mut Context<Self>,
-    ) -> gpui::AnyElement {
+    fn quick_copy_controls(&self, item: &Item, cx: &mut Context<Self>) -> gpui::AnyElement {
         let result = self
             .backend
             .as_ref()
@@ -430,7 +414,6 @@ impl VaultUi {
             Ok(options) => options,
             Err(error) => {
                 return div()
-                    .w(px(width))
                     .flex_none()
                     .child(
                         icon_button(
@@ -454,7 +437,6 @@ impl VaultUi {
             .as_ref()
             .and_then(|backend| backend.selected_account());
         let mut controls = div()
-            .w(px(width))
             .flex_none()
             .flex()
             .items_center()

@@ -279,19 +279,9 @@ impl VaultUi {
                         cx.listener(|this, _, window, cx| this.back_from_device_login(window, cx)),
                     ),
             )
-            .child(
-                action("cancel-device-login", "Cancel").on_click(
-                    cx.listener(|this, _, window, cx| this.cancel_pending_login(window, cx)),
-                ),
-            )
-            .when(!self.error.is_empty(), |card| {
-                card.child(
-                    div()
-                        .text_size(px(design::FONT_BODY))
-                        .text_color(rgb(0xa13333))
-                        .child(self.error.clone()),
-                )
-            });
+            .child(action("cancel-device-login", "Cancel").on_click(
+                cx.listener(|this, _, window, cx| this.cancel_pending_login(window, cx)),
+            ));
         div()
             .size_full()
             .bg(rgb(design::BACKGROUND))
