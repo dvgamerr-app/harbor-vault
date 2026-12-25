@@ -1410,6 +1410,7 @@ Feature: SSO และอุปกรณ์ที่เชื่อถือ
     And หลัง shared bootstrap บัญชีที่มี password cache ต้องยังมี offline unlock ส่วนบัญชีไม่มี master password ต้องไม่สร้าง password cache และใช้ authenticated online route ตามจริง
     And suppression มี deadline แยกจาก user activity; config/Storage failure แสดง sharing notice โดยไม่ทับ vault-operation error และปิด runtime แล้ว controller เก่าหรือ pipe ค้างต้องใช้ต่อไม่ได้
     And SDK callback ที่บันทึกหรืออ่าน timestamp ไม่สำเร็จต้องหยุดแชร์และรายงาน Storage; ไม่ใช้ timestamp เก่าจาก pending write หรือแสดงว่า Lock สำเร็จทั้งที่ยังไม่ได้ Lock
+    And ข้อมูล sharing ที่เสียของบัญชีหนึ่ง หรือ UUID ที่ซ้ำกันหลาย server ต้องปิดแชร์เฉพาะบัญชีนั้นและแจ้งชื่อบัญชี; Lock ระหว่างนั้นยังต้องบันทึก timestamp
   Scenario: Shared unlock ไม่ทำให้สถานะเก่าปลดล็อกหลัง Reload
     Given peer มี unlocked state เก่ากว่า timestamp ของ Lock ที่บันทึกไว้
     When client เปิดใหม่หรือรับ peer state ที่ timestamp เท่ากัน
@@ -1417,6 +1418,7 @@ Feature: SSO และอุปกรณ์ที่เชื่อถือ
     And ต้องเก็บ timestamp ก่อนเรียก Lock และไม่ส่ง manual event ซ้ำจาก shared Lock/Unlock
   Scenario: Native messaging แยก connection และปิดได้แม้ browser ยังเปิด stdin
     Given Windows pipe มี protected DACL เฉพาะ current user และ proxy ส่ง announcement ก่อนข้อมูล
+    And host รับเฉพาะ client ที่รันจาก harbor-vault-proxy.exe ข้างตัวแอป; ไม่ใช่การป้องกันโปรแกรมอันตรายของผู้ใช้เดียวกัน ซึ่งเปิด proxy เองได้
     And startup worker สร้าง Chrome/Firefox stdio manifests จาก proxy ที่มีจริง พร้อม source host name และ release allowlists โดยไม่บล็อกหน้าจอ
     And ตรวจ user/machine และ 32/64 registry views ก่อนเผยแพร่; ถ้ามี owner อื่นต้องคง registration เดิม และไฟล์ที่เสีย/ถูกแก้/pending ต้องไม่ถูกทิ้ง
     And registration ล้มเหลวต้องรายงานผ่าน browser notice แยกจาก shared/vault errors พร้อมคง valid manifest เพื่อ retry; proxy หายต้องไม่เริ่ม registry IO
