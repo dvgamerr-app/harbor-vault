@@ -85,6 +85,7 @@ impl From<Timeout> for Wire {
     }
 }
 impl Default for Timeout {
+    /// The fallback that needs neither readable settings nor system events.
     fn default() -> Self {
         Self::Minutes(5)
     }
@@ -179,10 +180,19 @@ pub enum TimeoutAction {
 }
 
 /// One account's own choice, before any organization policy.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preference {
     pub timeout: Timeout,
     pub action: TimeoutAction,
+}
+impl Default for Preference {
+    /// For an account that never chose; [`clamp`] replaces it where the system cannot report idle.
+    fn default() -> Self {
+        Self {
+            timeout: Timeout::OnIdle,
+            action: TimeoutAction::default(),
+        }
+    }
 }
 
 /// Kind of maximum set by an organization.
