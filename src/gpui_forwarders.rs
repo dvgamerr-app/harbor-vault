@@ -49,6 +49,7 @@ impl ForwarderUi {
         let subscription = cx.subscribe_in(&service, window, |this, _, event, window, cx| {
             if matches!(event, gpui_component::select::SelectEvent::Confirm(Some(_))) {
                 this.show_forwarder_service(window, cx);
+                this.save_forwarder_service(cx);
                 this.regenerate(window, cx);
             }
         });
@@ -134,6 +135,21 @@ impl VaultUi {
         });
         self.forwarder.website_prefix = settings.website_prefix;
         self.forwarder.trusted_url = settings.allow_unsafe_url_for;
+    }
+
+    /// Remembers the chosen service without waiting for its first alias.
+    fn save_forwarder_service(&mut self, cx: &App) {
+        let mut saved = self.forwarder.saved.clone();
+        saved.selected = Some(self.forwarder.selected(cx));
+        let Some(backend) = &self.backend else {
+            return;
+        };
+        match backend.save_forwarder_settings(&saved) {
+            Ok(()) => self.forwarder.saved = saved,
+            Err(error) => {
+                self.forwarder.load_error = format!("Forwarder settings were not saved: {error:#}")
+            }
+        }
     }
 
     /// Saves the service settings, then asks the service for a new alias on a worker.

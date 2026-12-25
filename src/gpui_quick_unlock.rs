@@ -223,6 +223,7 @@ impl VaultUi {
         }
         // An idle lock waits for the user to come back before it asks.
         if self.quick.account.is_some()
+            && !self.quick.use_master
             && self.quick.hello_ready()
             && self.quick.hello_asked != self.quick.account
             && window.is_window_active()
@@ -380,8 +381,6 @@ impl VaultUi {
         let has_quick = quick.is_some();
         let quick = quick.filter(|_| !self.quick.use_master);
         let with_password = quick.is_none();
-        let agent_on = self.agent.lock().expect("Agent state poisoned").enabled;
-        let link_row = || div().flex().justify_center();
         div()
             .size_full()
             .bg(rgb(design::BACKGROUND))
@@ -417,95 +416,99 @@ impl VaultUi {
                         })
                         .children(self.quick_unlock_notes())
                         .when(busy && !self.lock_waits(), |el| {
-                            el.child(link_row().child(text_link("cancel-job", "Cancel").on_click(
-                                cx.listener(|this, _, window, cx| this.lock(window, cx)),
-                            )))
+                            el.child(div().flex().justify_center().child(
+                                text_link("cancel-job", "Cancel").on_click(
+                                    cx.listener(|this, _, window, cx| this.lock(window, cx)),
+                                ),
+                            ))
                         })
                         .when(!busy, |el| {
-                            el.child(
-                                link_row()
-                                    .gap_x(px(design::SPACE_4))
-                                    .when(has_quick, |el| {
-                                        let label = if with_password {
-                                            "Use PIN or Windows Hello"
-                                        } else {
-                                            "Use master password"
-                                        };
-                                        el.child(text_link("unlock-method", label).on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.quick.use_master = !this.quick.use_master;
-                                                this.quick.focus_pending = true;
-                                                cx.notify();
-                                            }),
-                                        ))
-                                    })
-                                    .child(
-                                        text_link(
-                                            "auth-options",
-                                            if self.auth_options_open {
-                                                "Fewer options"
-                                            } else {
-                                                "More options"
-                                            },
-                                        )
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| {
-                                                this.auth_options_open = !this.auth_options_open;
-                                                cx.notify();
-                                            }),
-                                        ),
-                                    ),
-                            )
-                        })
-                        .when(!busy && self.auth_options_open, |el| {
-                            el.child(
-                                link_row()
-                                    .flex_wrap()
-                                    .gap_x(px(design::SPACE_4))
-                                    .when(self.server_mode, |el| {
-                                        el.child(
-                                            text_link("online-account", "Sign in online instead")
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    if this.job.is_none() {
-                                                        this.restore_pending = false;
-                                                        this.saved_mode = false;
-                                                        this.clear_passwords(window, cx);
-                                                        this.error.clear();
-                                                        this.status.clear();
-                                                    }
-                                                    cx.notify();
-                                                })),
-                                        )
-                                    })
-                                    .when(self.device_login_available(cx), |el| {
-                                        el.child(
-                                            text_link("device-login", "Log in with device")
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.start_device_login_ui(window, cx)
-                                                })),
-                                        )
-                                    })
-                                    .child(
-                                        text_link("another-account", "Use another account")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.switch_to_account(None, window, cx)
-                                            })),
-                                    )
-                                    .when(agent_on, |el| {
-                                        el.child(
-                                            text_link("disable-locked-ssh", "Turn off SSH agent")
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.set_agent_enabled(false, window, cx)
-                                                })),
-                                        )
-                                    }),
-                            )
+                            el.children(self.unlock_links(has_quick, with_password, cx))
                         })
                         .children(self.sign_in_accounts(true, cx))
                         .child(self.messages()),
                 ),
             )
             .into_any_element()
+    }
+
+    /// The other way to unlock, and the options behind "More options".
+    fn unlock_links(
+        &self,
+        has_quick: bool,
+        with_password: bool,
+        cx: &mut Context<Self>,
+    ) -> Vec<gpui::Div> {
+        let agent_on = self.agent.lock().expect("Agent state poisoned").enabled;
+        let link_row = || div().flex().justify_center();
+        let methods = link_row()
+            .gap_x(px(design::SPACE_4))
+            .when(has_quick, |el| {
+                let label = if with_password {
+                    "Use PIN or Windows Hello"
+                } else {
+                    "Use master password"
+                };
+                el.child(text_link("unlock-method", label).on_click(cx.listener(
+                    |this, _, window, cx| {
+                        this.quick.use_master = !this.quick.use_master;
+                        this.quick.clear_inputs(window, cx);
+                        cx.notify();
+                    },
+                )))
+            })
+            .child(
+                text_link(
+                    "auth-options",
+                    if self.auth_options_open {
+                        "Fewer options"
+                    } else {
+                        "More options"
+                    },
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.auth_options_open = !this.auth_options_open;
+                    cx.notify();
+                })),
+            );
+        if !self.auth_options_open {
+            return vec![methods];
+        }
+        let options = link_row()
+            .flex_wrap()
+            .gap_x(px(design::SPACE_4))
+            .when(self.server_mode, |el| {
+                el.child(
+                    text_link("online-account", "Sign in online instead").on_click(cx.listener(
+                        |this, _, window, cx| {
+                            if this.job.is_none() {
+                                this.restore_pending = false;
+                                this.saved_mode = false;
+                                this.sign_in_online = true;
+                                this.clear_passwords(window, cx);
+                                this.error.clear();
+                                this.status.clear();
+                            }
+                            cx.notify();
+                        },
+                    )),
+                )
+            })
+            .child(
+                text_link("another-account", "Use another account").on_click(
+                    cx.listener(|this, _, window, cx| this.switch_to_account(None, window, cx)),
+                ),
+            )
+            .when(agent_on, |el| {
+                el.child(
+                    text_link("disable-locked-ssh", "Turn off SSH agent").on_click(
+                        cx.listener(|this, _, window, cx| {
+                            this.set_agent_enabled(false, window, cx)
+                        }),
+                    ),
+                )
+            });
+        vec![methods, options]
     }
 
     fn enable_pin(&mut self, window: &mut Window, cx: &mut Context<Self>) {

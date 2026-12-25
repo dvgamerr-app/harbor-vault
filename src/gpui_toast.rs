@@ -76,6 +76,7 @@ impl Tone {
             "Review",
             "aiting",
             "Please wait",
+            "No pending",
         ]) {
             None
         } else {
@@ -88,6 +89,8 @@ impl Tone {
 enum Key {
     Status,
     Error,
+    /// Shown on the sign-in page after its account was removed.
+    SignedOut,
     Notice(String),
 }
 
@@ -367,13 +370,26 @@ pub(super) fn error_text(error: &anyhow::Error) -> String {
     } else if error.to_string().starts_with("Cannot reach") {
         error.to_string()
     } else {
-        format!("{error}. No response from the server.")
+        let text = error.to_string();
+        format!(
+            "{}. No response from the server.",
+            text.trim_end_matches('.')
+        )
     }
 }
 
 impl VaultUi {
     fn running_label(&self) -> Option<&'static str> {
         self.job.as_ref().and_then(|job| job_label(job.kind))
+    }
+
+    pub(super) fn announce_sign_out(&mut self) {
+        self.toasts.show(
+            Key::SignedOut,
+            Tone::Success,
+            "Signed out. Saved account removed from this device.",
+            Instant::now(),
+        );
     }
 
     /// The running operation, for the page header.
@@ -409,7 +425,7 @@ impl VaultUi {
             // Nothing from the closed vault may stay on the sign-in pages.
             self.toasts.list.retain(|toast| match &toast.key {
                 Key::Status => false,
-                Key::Error => true,
+                Key::Error | Key::SignedOut => true,
                 Key::Notice(text) => notices.contains(text),
             });
             self.toasts.copied = None;
@@ -488,7 +504,7 @@ impl VaultUi {
         match key {
             Key::Error => self.error.clear(),
             Key::Notice(text) => self.toasts.dismissed.push(text.clone()),
-            Key::Status => {}
+            Key::Status | Key::SignedOut => {}
         }
         self.toasts.hide(key, Instant::now());
         // The dismissed toast folds away under the pointer without reporting that it left.
