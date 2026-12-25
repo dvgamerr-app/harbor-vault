@@ -219,6 +219,42 @@ impl Session {
         })
     }
 
+    /// Sets the collections of the organization items in a bulk request one by one. Adds the
+    /// items this account can no longer open to `hidden`.
+    fn assign_each(
+        &mut self,
+        body: &Value,
+        target: &Target,
+        active: Option<&str>,
+        hidden: &mut BTreeSet<String>,
+    ) -> Result<()> {
+        let ids: Vec<String> = serde_json::from_value(body["cipherIds"].clone())?;
+        // These requests replace the whole list, so it must be the current one.
+        self.sync()?;
+        for (assigned, id) in ids.iter().enumerate() {
+            let mut collections: BTreeSet<String> = serde_json::from_value(
+                self.raw.get(id).context("Selected item no longer exists")?["collectionIds"]
+                    .clone(),
+            )
+            .context("Missing item collections")?;
+            if let Some(active) = active {
+                collections.remove(active);
+            }
+            collections.extend(target.collection_ids.iter().cloned());
+            let response = self
+                .request(
+                    Method::PUT,
+                    &format!("/ciphers/{id}/shared-folders_v2"),
+                    Some(&json!({"sharedFolderIds":collections})),
+                )
+                .with_context(|| format!("Assigned {assigned} of {} items", ids.len()))?;
+            if response["cipher"].is_null() || !response["cipher"]["partialData"].is_null() {
+                hidden.insert(id.clone());
+            }
+        }
+        Ok(())
+    }
+
     fn evict_assignment_views(&mut self, ids: &BTreeSet<String>) -> Result<()> {
         self.raw.retain(|id, _| !ids.contains(id));
         self.data.items.retain(|item| !ids.contains(&item.id));
@@ -243,8 +279,21 @@ impl Session {
         let active_id = origin.active_collection()?;
         let mut inaccessible = BTreeSet::new();
         for (method, path, body) in requests {
-            let response = match self.request(method, &path, Some(&body)) {
-                Ok(response) => response,
+            let result = if path == "/ciphers/bulk-shared-folders" {
+                match self.optional_request(method, &path, &body) {
+                    // Vaultwarden has no such request. Each item gets its final list
+                    // instead, which also covers the removal that may come next.
+                    Ok(None) => self
+                        .assign_each(&body, &target, active_id.as_deref(), &mut inaccessible)
+                        .map(|()| None),
+                    other => other,
+                }
+            } else {
+                self.request(method, &path, Some(&body)).map(Some)
+            };
+            let response = match result {
+                Ok(Some(response)) => response,
+                Ok(None) => break,
                 Err(error) => {
                     let sync = self.sync();
                     if !inaccessible.is_empty() {

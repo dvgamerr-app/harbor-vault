@@ -295,11 +295,20 @@ impl Session {
         for folder in rows(document, "folders")? {
             let (id, name) = (plain(folder, "id")?, plain(folder, "name")?);
             crate::folders::validate_path(name)?;
+            // Items with files find their new folder by name, so equal names share one folder.
+            let same = archive
+                .as_ref()
+                .and_then(|_| folders.iter().position(|folder| folder == name));
             ensure!(
-                !id.is_empty() && folder_index.insert(id, folders.len()).is_none(),
+                !id.is_empty()
+                    && folder_index
+                        .insert(id, same.unwrap_or(folders.len()))
+                        .is_none(),
                 "Missing or duplicate imported folder ID"
             );
-            folders.push(name.to_owned());
+            if same.is_none() {
+                folders.push(name.to_owned());
+            }
         }
         let mut prepared = Vec::new();
         let mut excluded = 0;
@@ -409,13 +418,13 @@ impl Session {
         });
         let ciphers: std::collections::HashSet<_> = self.raw.keys().cloned().collect();
         let old_folders = self.folders.len();
-        let sent = self
-            .client
-            .post(format!("{}/ciphers/import", self.endpoints.api))
-            .bearer_auth(self.access.as_str())
-            .timeout(Duration::from_secs(300))
-            .json(&request)
-            .send();
+        let sent = self.authorized(|session| {
+            session
+                .client
+                .post(format!("{}/ciphers/import", session.endpoints.api))
+                .timeout(Duration::from_secs(300))
+                .json(&request)
+        });
         let unanswered = match sent {
             Ok(response) if response.status().is_success() => None,
             Ok(response) if response.status().is_client_error() => bail!(
