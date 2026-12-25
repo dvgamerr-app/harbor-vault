@@ -43,6 +43,7 @@ pub enum UsernameType {
     #[serde(rename = "subaddress")]
     PlusAddress,
     Catchall,
+    Forwarder,
 }
 impl UsernameType {
     pub fn ui_value(self) -> &'static str {
@@ -50,6 +51,7 @@ impl UsernameType {
             Self::Word => "word",
             Self::PlusAddress => "plus",
             Self::Catchall => "catchall",
+            Self::Forwarder => "forwarder",
         }
     }
 }

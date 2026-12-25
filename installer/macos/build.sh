@@ -25,7 +25,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$extension/Contents/Ma
 cp "target/$target/release/harbor-vault" "$app/Contents/MacOS/"
 sips -s format icns -z 256 256 assets/app/app.ico --out "$app/Contents/Resources/app.icns" >/dev/null
 xcrun swiftc -O -swift-version 5 -module-name HarborVaultAutoFill -application-extension \
-    -target "${target/aarch64/arm64}14.0" -Xlinker -e -Xlinker _NSExtensionMain \
+    -target "$(uname -m)-apple-macos14.0" -Xlinker -e -Xlinker _NSExtensionMain \
     -o "$extension/Contents/MacOS/autofill" installer/macos/CredentialProviderViewController.swift
 cp "$APP_PROFILE" "$app/Contents/embedded.provisionprofile"
 cp "$EXTENSION_PROFILE" "$extension/Contents/embedded.provisionprofile"
