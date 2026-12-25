@@ -74,7 +74,11 @@ pub(crate) fn sort(base: &Path, accounts: &mut [SavedAccount]) -> Result<()> {
 }
 pub(crate) fn remember(base: &Path, account: &SavedAccount, known: &[SavedAccount]) -> Result<()> {
     let _lock = locked(base)?;
-    let mut accounts = read(base)?;
+    // An unreadable order only loses the sorting, so it is replaced.
+    let mut accounts = read(base).unwrap_or_else(|error| {
+        eprintln!("Replacing the account activity order: {error:#}");
+        Vec::new()
+    });
     accounts.retain(|entry| entry != account && known.contains(entry));
     accounts.insert(0, account.clone());
     ensure!(

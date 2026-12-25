@@ -115,8 +115,16 @@ impl Approval {
         control: Arc<LoginControl>,
     ) -> Result<Option<Self>> {
         control.check()?;
-        let Some(snapshot) = store.load()? else {
-            return Ok(None);
+        let snapshot = match store.load() {
+            Ok(Some(snapshot)) => snapshot,
+            Ok(None) => return Ok(None),
+            Err(error) if error.is::<std::io::Error>() => return Err(error),
+            // A damaged record can never open again, and keeping it would block every sign-in.
+            Err(error) => {
+                eprintln!("Discarding an unusable admin approval request: {error:#}");
+                store.clear()?;
+                return Ok(None);
+            }
         };
         let der = Zeroizing::new(
             STANDARD

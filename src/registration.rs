@@ -113,6 +113,10 @@ fn checked_response(response: Response) -> Result<Response> {
         {
             return Err(LinkExpired.into());
         }
+        let reason = crate::server::failure_reason(model);
+        if !reason.is_empty() {
+            anyhow::bail!("Server rejected registration: {reason}");
+        }
         anyhow::bail!("Registration request failed (HTTP 400 Bad Request). Try again.");
     }
     ensure!(

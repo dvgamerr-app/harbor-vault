@@ -161,8 +161,9 @@ impl VerificationLink {
         );
         let prefix = base.path().trim_end_matches('/');
         let query = if let Some(fragment) = link.fragment() {
+            // Vaultwarden puts a slash before the query.
             ensure!(
-                fragment.starts_with("/finish-signup?"),
+                fragment.starts_with("/finish-signup?") || fragment.starts_with("/finish-signup/?"),
                 "Invalid account verification route"
             );
             ensure!(
@@ -173,7 +174,8 @@ impl VerificationLink {
             let route = Url::parse(&format!("https://verification.invalid{fragment}"))
                 .map_err(|_| anyhow::anyhow!("Invalid account verification route"))?;
             ensure!(
-                route.path() == "/finish-signup" && route.fragment().is_none(),
+                matches!(route.path(), "/finish-signup" | "/finish-signup/")
+                    && route.fragment().is_none(),
                 "Invalid account verification route"
             );
             route

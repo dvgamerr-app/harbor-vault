@@ -261,12 +261,37 @@ impl Pending {
             response.status()
         );
         self.connector_confirmation = None;
+        // The server answers with its own shape of the account keys, which later checks compare.
+        let profile = Json(server::response(self.setup_request(
+            reqwest::Method::GET,
+            &["accounts", "profile"],
+            None,
+        )?)?);
+        let expected = keys.private.as_deref().or_else(|| {
+            keys.account_keys.as_ref()?["publicKeyEncryptionKeyPair"]["wrappedPrivateKey"].as_str()
+        });
+        let nested = property(
+            property(
+                property(&profile.0, "AccountKeys"),
+                "PublicKeyEncryptionKeyPair",
+            ),
+            "WrappedPrivateKey",
+        );
+        ensure!(
+            expected.is_some()
+                && (nested.as_str() == expected
+                    || (keys.private.is_some()
+                        && nested.is_null()
+                        && property(&profile.0, "PrivateKey").as_str() == expected)),
+            "Enrolled account keys changed. Sign in again"
+        );
         let Phase::Grant(grant) = &mut self.phase else {
             unreachable!()
         };
         grant.token.0["Key"] = keys.wrapped.into();
-        grant.token.0["PrivateKey"] = keys.private.map(Value::String).unwrap_or(Value::Null);
-        grant.token.0["AccountKeys"] = keys.account_keys.unwrap_or(Value::Null);
+        for name in ["PrivateKey", "AccountKeys"] {
+            grant.token.0[name] = property(&profile.0, name).clone();
+        }
         grant.token.0["ApiUseKeyConnector"] = true.into();
         grant.needs_profile_check = true;
         self.refresh_for_unlock(base)?;

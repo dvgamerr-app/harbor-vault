@@ -194,7 +194,14 @@ impl Pending {
             expires: Instant::now() + login_challenge::LOGIN_TIMEOUT,
             started: false,
         });
-        self.exchange()
+        // The approval is used up, so a refusal here must not leave a code prompt open.
+        self.exchange().map_err(|error| {
+            if login_challenge::retryable(&error) {
+                anyhow::anyhow!("{error:#}")
+            } else {
+                error
+            }
+        })
     }
     pub(crate) fn step(&self) -> Option<LoginStep> {
         self.verification.as_ref().map(|v| v.step)
