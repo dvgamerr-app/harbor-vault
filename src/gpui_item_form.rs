@@ -79,6 +79,69 @@ fn labelled(label: impl IntoElement, control: impl IntoElement) -> gpui::Div {
         .child(control)
 }
 
+/// A secure note as one sheet: title and folder on top, the text below in all the space left.
+fn note_sheet(editor: &Editor, folder: gpui::Div, busy: bool) -> gpui::Div {
+    let label = |text: &'static str, state: &Entity<InputState>| {
+        let target = state.clone();
+        field_label(text).on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
+            target.update(cx, |state, cx| state.focus(window, cx))
+        })
+    };
+    let (title, note) = (&editor.fields[0], &editor.fields[4]);
+    div()
+        .flex_grow()
+        .flex()
+        .flex_col()
+        .rounded(px(design::PANEL_RADIUS))
+        .border_1()
+        .border_color(rgb(LINE))
+        .bg(rgb(0xffffff))
+        .child(
+            div()
+                .flex()
+                .gap(px(design::SPACE_4))
+                .p(px(design::SPACE_4))
+                .border_b_1()
+                .border_color(rgb(LINE))
+                .child(
+                    labelled(
+                        label("Title (required)", title),
+                        text_input(title)
+                            .appearance(false)
+                            .px_0()
+                            .text_size(px(design::FONT_SUBHEADING))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .disabled(busy),
+                    )
+                    .flex_1()
+                    .min_w_0(),
+                )
+                .child(folder.flex_none().w(px(220.))),
+        )
+        .child(
+            div()
+                .flex_grow()
+                .flex()
+                .flex_col()
+                .gap(px(design::SPACE_2))
+                .p(px(design::SPACE_4))
+                .child(
+                    div()
+                        .flex()
+                        .justify_between()
+                        .child(label("Note", note))
+                        .child(hint("Markdown supported")),
+                )
+                .child(note_area(
+                    text_input(note)
+                        .appearance(false)
+                        .px_0()
+                        .h_full()
+                        .disabled(busy),
+                )),
+        )
+}
+
 /// A button that adds one more row to its card.
 fn add_row(id: &'static str, label: &'static str) -> AppButton {
     text_link(id, label).icon("icons/plus.svg")
@@ -122,54 +185,40 @@ impl VaultUi {
         let secret_notice = hidden_secret.then(|| {
             hint("The server hides this item's private value. Saving keeps it unchanged.")
         });
+        let owner = editor
+            .creation
+            .as_ref()
+            .filter(|creation| creation.has_choices())
+            .map(|creation| self.creation_fields(creation, cx));
+        let folder = labelled(
+            field_label("Folder").on_mouse_down(gpui::MouseButton::Left, {
+                let folder = editor.folder.clone();
+                move |_, window, cx| folder.update(cx, |state, cx| state.focus(window, cx))
+            }),
+            select_input(&editor.folder).w_full().disabled(busy),
+        );
+        let older = self.older_fields(editor, cx);
+        let custom = self.custom_fields_editor(editor, cx);
+        if kind == Kind::Note {
+            return div()
+                .flex_grow()
+                .flex()
+                .flex_col()
+                .gap(px(design::SPACE_4))
+                .children(secret_notice)
+                .child(note_sheet(editor, folder, busy))
+                .children(owner.map(|owner| card("Save to").child(owner)))
+                .children(older)
+                .child(custom)
+                .into_any_element();
+        }
         let name = field("Name (required)", &editor.fields[0], busy);
         let place = div()
             .flex()
             .flex_col()
             .gap(px(design::SPACE_4))
-            .children(
-                editor
-                    .creation
-                    .as_ref()
-                    .filter(|creation| creation.has_choices())
-                    .map(|creation| self.creation_fields(creation, cx)),
-            )
-            .child(labelled(
-                field_label("Folder").on_mouse_down(gpui::MouseButton::Left, {
-                    let folder = editor.folder.clone();
-                    move |_, window, cx| folder.update(cx, |state, cx| state.focus(window, cx))
-                }),
-                select_input(&editor.folder).w_full().disabled(busy),
-            ));
-        let older = self.older_fields(editor, cx);
-        let custom = self.custom_fields_editor(editor, cx);
-        if kind == Kind::Note {
-            // Notes cover the whole list panel, so the rest sits beside the text.
-            return div()
-                .flex_grow()
-                .flex()
-                .gap(px(design::SPACE_4))
-                .child(
-                    card("Note")
-                        .flex_grow()
-                        .min_w_0()
-                        .child(name)
-                        .child(note_editor(&editor.fields[4], busy)),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_none()
-                        .gap(px(design::SPACE_4))
-                        .w(px(320.))
-                        .children(secret_notice)
-                        .child(card("Save to").child(place))
-                        .children(older)
-                        .child(custom),
-                )
-                .into_any_element();
-        }
+            .children(owner)
+            .child(folder);
         div()
             .flex()
             .flex_col()

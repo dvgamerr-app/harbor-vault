@@ -4,6 +4,7 @@
 //! icon, and later folds back into the circle. A toast whose message changes updates in place.
 use super::*;
 use gpui::{PathBuilder, Pixels, Point, point};
+use gpui_component::spinner::Spinner;
 use std::f32::consts::{PI, TAU};
 
 const SIZE: f32 = 44.;
@@ -35,47 +36,50 @@ const CROSS: [[(f32, f32); 2]; 2] = [[(9., 9.), (15., 15.)], [(15., 9.), (9., 15
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tone {
-    Loading,
     Success,
-    Info,
     Warning,
     Error,
 }
 impl Tone {
     fn color(self) -> u32 {
         match self {
-            Self::Loading => TEXT,
             Self::Success => 0x4ade80,
-            Self::Info => 0x60a5fa,
             Self::Warning => 0xfbbf24,
             Self::Error => 0xf87171,
         }
     }
-    /// Problems stay until dismissed; an operation stays until it ends.
+    /// Problems stay until dismissed.
     fn duration(self) -> Option<Duration> {
-        matches!(self, Self::Success | Self::Info).then_some(DURATION)
+        (self == Self::Success).then_some(DURATION)
     }
     fn dismissible(self) -> bool {
         matches!(self, Self::Warning | Self::Error)
     }
-    fn of_status(status: &str) -> Self {
-        let neutral = [
-            "cancel",
-            "declined",
+    /// Toasts tell how something ended. A next step, or the user's own cancelling, needs none.
+    fn of_status(status: &str) -> Option<Self> {
+        let has = |words: &[&str]| words.iter().any(|word| status.contains(word));
+        if has(&[
             "expired",
             "discarded",
             "ended",
+            "stopped waiting",
+            "removed from the server",
+        ]) {
+            Some(Self::Warning)
+        } else if has(&[
+            "cancel",
+            "declined",
             "Choose",
+            "Confirm with",
+            "Continue",
+            "Enter",
             "Review",
             "aiting",
-            "No pending",
-            "hidden",
-            "removed from the server",
-        ];
-        if neutral.iter().any(|word| status.contains(word)) {
-            Self::Info
+            "Please wait",
+        ]) {
+            None
         } else {
-            Self::Success
+            Some(Self::Success)
         }
     }
 }
@@ -124,7 +128,6 @@ struct Toast {
     text: SharedString,
     /// The message that rolls out after an update.
     previous: Option<SharedString>,
-    was_loading: bool,
     born: Instant,
     changed: Instant,
     opened: bool,
@@ -146,7 +149,6 @@ impl Toast {
             tone,
             text: text.into(),
             previous: None,
-            was_loading: false,
             born: now,
             changed: now,
             opened: false,
@@ -202,7 +204,6 @@ impl Toast {
     fn moving(&self, now: Instant) -> bool {
         self.closing.is_some()
             || !self.opened
-            || self.tone == Tone::Loading
             || seconds(self.changed, now) < DRAW
             || [self.width, self.height, self.enter, self.shake]
                 .iter()
@@ -276,14 +277,6 @@ impl Toasts {
     }
 
     fn show(&mut self, key: Key, tone: Tone, text: &str, now: Instant) {
-        // A failed operation turns its own toast into the error.
-        if key == Key::Error
-            && self.live(&key).is_none()
-            && let Some(toast) = self.live(&Key::Status)
-            && toast.tone == Tone::Loading
-        {
-            toast.key = Key::Error;
-        }
         let Some(toast) = self.live(&key) else {
             self.list.push(Toast::new(key, tone, text.to_owned(), now));
             return;
@@ -291,7 +284,6 @@ impl Toasts {
         if toast.tone == tone && toast.text.as_ref() == text {
             return;
         }
-        toast.was_loading = toast.tone == Tone::Loading;
         toast.tone = tone;
         toast.previous = Some(std::mem::replace(&mut toast.text, text.to_owned().into()));
         toast.changed = now;
@@ -357,30 +349,79 @@ fn job_label(kind: JobKind) -> Option<&'static str> {
     })
 }
 
+/// A lost connection in one sentence instead of every layer's own message.
+pub(super) fn error_text(error: &anyhow::Error) -> String {
+    let offline = error
+        .chain()
+        .filter_map(|cause| cause.downcast_ref::<reqwest::Error>())
+        .any(|cause| cause.is_connect() || cause.is_timeout());
+    if !offline {
+        return format!("{error:#}");
+    }
+    if error
+        .chain()
+        .next()
+        .is_some_and(|top| top.is::<reqwest::Error>())
+    {
+        "No response from the server. Check your connection and the server address.".into()
+    } else if error.to_string().starts_with("Cannot reach") {
+        error.to_string()
+    } else {
+        format!("{error}. No response from the server.")
+    }
+}
+
 impl VaultUi {
-    /// Moves the current messages of an open vault into toasts.
+    fn running_label(&self) -> Option<&'static str> {
+        self.job.as_ref().and_then(|job| job_label(job.kind))
+    }
+
+    /// The running operation, for the page header.
+    pub(super) fn activity(&self) -> Option<impl IntoElement + use<>> {
+        let label = self.running_label()?;
+        let text = if self.status.is_empty() {
+            label.into()
+        } else {
+            self.status.clone()
+        };
+        Some(
+            div()
+                .flex_none()
+                .max_w(px(320.))
+                .flex()
+                .items_center()
+                .gap(px(design::SPACE_2))
+                .text_size(px(design::FONT_LABEL))
+                .text_color(rgb(MUTED))
+                .child(Spinner::new().color(rgb(design::BRAND).into()))
+                .child(div().min_w_0().truncate().child(text)),
+        )
+    }
+
+    /// Moves the current messages into toasts. Sign-in pages keep their status beside the form.
     pub(super) fn sync_toasts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.opened {
-            // Sign-in pages show their messages beside the form.
-            self.toasts = Toasts::default();
-            return;
-        }
         let now = Instant::now();
         let dialog = window.has_active_dialog(cx);
-        let running = self.job.as_ref().and_then(|job| job_label(job.kind));
-        if let Some(label) = running {
-            if !dialog {
-                let text = if self.status.is_empty() {
-                    label
-                } else {
-                    &self.status
-                };
-                self.toasts.show(Key::Status, Tone::Loading, text, now);
-            }
-        } else if !self.status.is_empty() {
+        let mut notices = self.notice_texts();
+        if self.opened {
+            notices.extend(self.vault_directory.view_notice.map(str::to_owned));
+        } else {
+            // Nothing from the closed vault may stay on the sign-in pages.
+            self.toasts.list.retain(|toast| match &toast.key {
+                Key::Status => false,
+                Key::Error => true,
+                Key::Notice(text) => notices.contains(text),
+            });
+            self.toasts.copied = None;
+        }
+        // While an operation runs, the page header shows its status.
+        if self.opened && self.running_label().is_none() && !self.status.is_empty() {
             let status = std::mem::take(&mut self.status);
-            self.toasts
-                .show(Key::Status, Tone::of_status(&status), &status, now);
+            if let Some(tone) = Tone::of_status(&status) {
+                self.toasts.show(Key::Status, tone, &status, now);
+            } else {
+                self.toasts.hide(&Key::Status, now);
+            }
             if let Some(toast) = self.toasts.live(&Key::Status)
                 && toast.changed != now
             {
@@ -395,14 +436,6 @@ impl VaultUi {
         } else {
             self.toasts.show(Key::Error, Tone::Error, &self.error, now);
         }
-        if running.is_none()
-            && let Some(toast) = self.toasts.live(&Key::Status)
-            && toast.tone == Tone::Loading
-        {
-            toast.close(now);
-        }
-        let mut notices = self.notice_texts();
-        notices.extend(self.vault_directory.view_notice.map(str::to_owned));
         self.toasts.dismissed.retain(|text| notices.contains(text));
         for toast in &mut self.toasts.list {
             if matches!(&toast.key, Key::Notice(text) if !notices.contains(text)) {
@@ -537,12 +570,7 @@ impl VaultUi {
                 };
                 let key = toast.key.clone();
                 let close_key = toast.key.clone();
-                let (tone, was_loading, icon_age, born) = (
-                    toast.tone,
-                    toast.was_loading,
-                    toast.icon_age(now),
-                    toast.born,
-                );
+                let (tone, icon_age) = (toast.tone, toast.icon_age(now));
                 div()
                     .id(("toast", index))
                     .occlude()
@@ -566,15 +594,7 @@ impl VaultUi {
                         gpui::canvas(
                             |_, _, _| (),
                             move |bounds, _, window, _| {
-                                paint_icon(
-                                    bounds.center(),
-                                    scale,
-                                    tone,
-                                    was_loading,
-                                    icon_age,
-                                    seconds(born, now),
-                                    window,
-                                );
+                                paint_icon(bounds.center(), scale, tone, icon_age, window);
                             },
                         )
                         .absolute()
@@ -663,15 +683,7 @@ fn measure(text: &SharedString, window: &Window) -> (f32, f32) {
 }
 
 /// Draws one 24-unit icon at 22 px, `age` seconds after its strokes began.
-fn paint_icon(
-    center: Point<Pixels>,
-    scale: f32,
-    tone: Tone,
-    was_loading: bool,
-    age: f32,
-    life: f32,
-    window: &mut Window,
-) {
+fn paint_icon(center: Point<Pixels>, scale: f32, tone: Tone, age: f32, window: &mut Window) {
     let color = rgb(tone.color());
     let pulse = if tone == Tone::Success {
         1. + 0.14 * (((age - 0.25) / 0.45).clamp(0., 1.) * PI).sin()
@@ -734,30 +746,14 @@ fn paint_icon(
             window.paint_path(path, gpui::Rgba { a: alpha, ..color });
         }
     };
-    let spin = life / 0.8 * TAU;
-    if tone == Tone::Loading {
-        stroke(&ring(9., spin), 0.28, 2.2, 1.);
-        return;
-    }
-    if was_loading {
-        // The spinner's arc closes into the ring.
-        let closed = ease(age, -0.05, 0.65);
-        stroke(
-            &ring(9., spin * (1. - closed)),
-            0.28 + 0.72 * closed,
-            2.2,
-            1.,
-        );
-    } else {
-        stroke(&ring(9., 0.), ease(age, 0., 0.5), 2.2, 1.);
-    }
+    stroke(&ring(9.), ease(age, 0., 0.5), 2.2, 1.);
     match tone {
         Tone::Success => {
             stroke(&TICK, ease(age, 0.1, 0.35), 2.2, 1.);
             let ripple = ((age - 0.25) / 0.7).clamp(0., 1.);
             if ripple > 0. && ripple < 1. {
                 stroke(
-                    &ring(9. * (1. + 0.9 * ripple), 0.),
+                    &ring(9. * (1. + 0.9 * ripple)),
                     1.,
                     1.5,
                     0.55 * (1. - ripple),
@@ -779,19 +775,14 @@ fn paint_icon(
                 1.,
             );
         }
-        Tone::Info => {
-            stroke(&[(12., 7.8), (12., 7.85)], 1., 2.6 * ease(age, 0., 0.4), 1.);
-            stroke(&[(12., 11.4), (12., 16.4)], ease(age, 0.16, 0.4), 2.2, 1.);
-        }
-        Tone::Loading => {}
     }
 }
 
-/// A circle around the icon center, clockwise from the top turned by `turn`.
-fn ring(radius: f32, turn: f32) -> Vec<(f32, f32)> {
+/// A circle around the icon center, clockwise from the top.
+fn ring(radius: f32) -> Vec<(f32, f32)> {
     (0..=48)
         .map(|step| {
-            let angle = turn + step as f32 / 48. * TAU;
+            let angle = step as f32 / 48. * TAU;
             (12. + radius * angle.sin(), 12. - radius * angle.cos())
         })
         .collect()
