@@ -301,12 +301,19 @@ pub fn restore(base: &Path, window: &impl HasWindowHandle) -> Result<()> {
     };
     let monitors = monitors()?;
     let rect = default_monitor(&monitors)?.monitorInfo.rcWork;
-    let saved_monitor = saved.monitor.as_ref().and_then(|saved| {
+    // Windows can rename a display when it reconnects, so one in the same place counts first.
+    let moved_monitor = saved.monitor.as_ref().filter(|saved| {
+        !monitors.iter().any(|monitor| {
+            let area = monitor.monitorInfo.rcWork;
+            [area.left, area.top] == [saved.work_x, saved.work_y]
+        })
+    });
+    let current = moved_monitor.and_then(|saved| {
         monitors
             .iter()
             .find(|monitor| monitor_name(monitor).eq_ignore_ascii_case(&saved.name))
     });
-    let geometry = match (&saved.monitor, saved_monitor) {
+    let geometry = match (moved_monitor, current) {
         (Some(previous), Some(current)) => {
             let area = current.monitorInfo.rcWork;
             previous.relocate(saved.geometry, [area.left, area.top])?
@@ -320,12 +327,7 @@ pub fn restore(base: &Path, window: &impl HasWindowHandle) -> Result<()> {
             [area.left, area.top, area.right, area.bottom]
         })
         .collect();
-    let areas = if saved.monitor.is_some() && saved_monitor.is_none() {
-        &[][..]
-    } else {
-        &areas[..]
-    };
-    let saved = geometry.visible_on(areas, [rect.left, rect.top, rect.right, rect.bottom])?;
+    let saved = geometry.visible_on(&areas, [rect.left, rect.top, rect.right, rect.bottom])?;
     let handle = native_handle(window)?;
     // SAFETY: the borrowed handle is live; validated bounds fit native signed dimensions.
     if unsafe {
