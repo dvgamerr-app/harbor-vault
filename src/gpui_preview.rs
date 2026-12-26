@@ -9,7 +9,7 @@ use gpui_component::{
     Disableable, Root, WindowExt,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     checkbox::Checkbox,
-    input::{Input, InputEvent, InputState},
+    input::{CopyHook, Input, InputEvent, InputState},
     menu::ContextMenuExt,
     popover::Popover,
     radio::Radio,
@@ -32,6 +32,7 @@ use harbor_vault::{
 };
 use std::{
     path::PathBuf,
+    rc::Rc,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
 };
@@ -2619,10 +2620,14 @@ impl VaultUi {
         self.managed_folder_selection
             .retain(|id| roots.iter().any(|row| &row.id == id));
         let rows = self.search_rows(true);
-        if let Ok(rows) = &rows {
-            // A bulk action must not reach items that the search or the filter hides.
-            self.selected_items
-                .retain(|id| rows.iter().any(|index| &self.data.items[*index].id == id));
+        // A bulk action must not reach items that the search or the filter hides.
+        match &rows {
+            Ok(rows) => self
+                .selected_items
+                .retain(|id| rows.iter().any(|index| &self.data.items[*index].id == id)),
+            // A query that cannot be read shows no item. A busy backend only delays the search.
+            Err(_) if self.backend.is_some() => self.selected_items.clear(),
+            Err(_) => {}
         }
         let selected = rows.map(|rows| {
             let contains = |id: &Option<String>| {
@@ -4562,6 +4567,17 @@ impl VaultUi {
         window: &mut Window,
         cx: &App,
     ) -> bool {
+        if !self.keep_on_clipboard(value, cx) {
+            return false;
+        }
+        if self.minimize_on_copy {
+            window.minimize_window();
+        }
+        true
+    }
+
+    /// Puts a value on the clipboard as a secret and clears it in time.
+    fn keep_on_clipboard(&mut self, value: Zeroizing<String>, cx: &App) -> bool {
         self.error.clear();
         #[cfg(target_os = "windows")]
         {
@@ -4578,10 +4594,21 @@ impl VaultUi {
             self.clipboard_delay,
             Instant::now(),
         ));
-        if self.minimize_on_copy {
-            window.minimize_window();
-        }
         true
+    }
+
+    /// Text inputs copy and cut through the app, so that their text stays out of clipboard history.
+    /// The window stays open: the user is still editing.
+    fn own_input_copies(cx: &mut Context<Self>) {
+        let owner = cx.entity().downgrade();
+        cx.set_global(CopyHook(Rc::new(move |text, _, cx| {
+            owner
+                .update(cx, |this, cx| {
+                    cx.notify();
+                    this.keep_on_clipboard(Zeroizing::new(text), cx)
+                })
+                .unwrap_or(false)
+        })));
     }
 
     fn copy_username(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -11134,6 +11161,7 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                     let start_in_tray = initial_signup.is_none();
                     let view = cx.new(|cx| {
                         let mut view = VaultUi::new(backend, window, cx);
+                        VaultUi::own_input_copies(cx);
                         view.window_notice = placement_error.unwrap_or_default();
                         if let Some(handoff) = initial_signup {
                             view.open_signup_handoff(handoff, window, cx);

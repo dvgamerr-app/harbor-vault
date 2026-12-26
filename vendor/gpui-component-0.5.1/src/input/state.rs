@@ -257,6 +257,22 @@ impl LastLayout {
     }
 }
 
+/// Takes the text that any input copies or cuts, in place of the clipboard. Returns whether the
+/// text was stored.
+pub struct CopyHook(pub Rc<dyn Fn(String, &mut Window, &mut App) -> bool>);
+
+impl gpui::Global for CopyHook {}
+
+fn write_selection(text: String, window: &mut Window, cx: &mut App) -> bool {
+    match cx.try_global::<CopyHook>().map(|hook| hook.0.clone()) {
+        Some(hook) => hook(text, window, cx),
+        None => {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            true
+        }
+    }
+}
+
 /// InputState to keep editing state of the [`super::Input`].
 pub struct InputState {
     pub(super) focus_handle: FocusHandle,
@@ -1426,13 +1442,13 @@ impl InputState {
         window.show_character_palette();
     }
 
-    pub(super) fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn copy(&mut self, _: &Copy, window: &mut Window, cx: &mut Context<Self>) {
         if self.selected_range.is_empty() {
             return;
         }
 
         let selected_text = self.text.slice(self.selected_range).to_string();
-        cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
+        write_selection(selected_text, window, cx);
     }
 
     pub(super) fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
@@ -1441,7 +1457,10 @@ impl InputState {
         }
 
         let selected_text = self.text.slice(self.selected_range).to_string();
-        cx.write_to_clipboard(ClipboardItem::new_string(selected_text));
+        // A cut keeps the text when it did not reach the clipboard.
+        if !write_selection(selected_text, window, cx) {
+            return;
+        }
 
         self.replace_text_in_range_silent(None, "", window, cx);
     }
