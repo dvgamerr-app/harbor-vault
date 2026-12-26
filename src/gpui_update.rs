@@ -38,9 +38,10 @@ impl VaultUi {
         };
         self.update.step = Step::Checking;
         self.update.error.clear();
-        let work = cx
-            .background_executor()
-            .spawn(async move { updater::check(&source) });
+        let work = cx.background_executor().spawn(async move {
+            updater::clean();
+            updater::check(&source)
+        });
         cx.spawn_in(window, async move |weak, cx| {
             let result = work.await;
             // The window may have closed meanwhile; then nobody needs the answer.

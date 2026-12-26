@@ -57,10 +57,28 @@ impl State {
         passkey_provider::spawn(std::sync::Arc::clone(&unlocked), sender);
         let (publisher, lists) = mpsc::channel::<Vec<Passkey>>();
         std::thread::spawn(move || {
-            for list in lists {
-                if let Err(error) = passkey_provider::publish(&list) {
-                    eprintln!("Cannot update the passkeys that {SYSTEM} offers: {error:#}");
-                }
+            let mut waiting = lists.recv().ok();
+            let mut reported = String::new();
+            while let Some(list) = waiting {
+                let sent = passkey_provider::publish(&list).unwrap_or_else(|error| {
+                    let error = format!("{error:#}");
+                    if error != reported {
+                        eprintln!("Cannot update the passkeys that {SYSTEM} offers: {error}");
+                        reported = error;
+                    }
+                    false
+                });
+                waiting = if sent {
+                    reported.clear();
+                    lists.recv().ok()
+                } else {
+                    // The user may turn the provider on later, so an unsent list is tried again.
+                    match lists.recv_timeout(Duration::from_secs(60)) {
+                        Ok(list) => Some(list),
+                        Err(mpsc::RecvTimeoutError::Timeout) => Some(list),
+                        Err(mpsc::RecvTimeoutError::Disconnected) => None,
+                    }
+                };
             }
         });
         Self {

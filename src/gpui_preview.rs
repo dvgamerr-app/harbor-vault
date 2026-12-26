@@ -9,7 +9,7 @@ use gpui_component::{
     Disableable, Root, WindowExt,
     button::{Button, ButtonCustomVariant, ButtonVariants},
     checkbox::Checkbox,
-    input::{Input, InputEvent, InputState},
+    input::{CopyHook, Input, InputEvent, InputState},
     menu::ContextMenuExt,
     popover::Popover,
     radio::Radio,
@@ -32,6 +32,7 @@ use harbor_vault::{
 };
 use std::{
     path::PathBuf,
+    rc::Rc,
     sync::mpsc::{self, Receiver, TryRecvError},
     time::{Duration, Instant},
 };
@@ -1102,8 +1103,17 @@ impl Editor {
                     row
                 })
                 .collect::<Vec<_>>();
-            if rows != self.original.uri_rows() {
-                item.set_uris(rows);
+            let original = self.original.uri_rows();
+            if rows != original {
+                // Websites left blank are not saved.
+                let mut filled = rows.clone();
+                filled.retain(|row| !row.uri.trim().is_empty());
+                if filled.is_empty() {
+                    filled = rows.into_iter().take(1).collect();
+                }
+                if filled != original {
+                    item.set_uris(filled);
+                }
             }
         } else {
             item.uri = self.fields[3].read(cx).value().to_string();
@@ -1236,6 +1246,8 @@ struct VaultUi {
     remote: bool,
     server_mode: bool,
     saved_mode: bool,
+    /// The user asked to sign in online with an account that is already on this device.
+    sign_in_online: bool,
     auth_route: AuthRoute,
     signup_view: Option<harbor_vault::signup::View>,
     signup_name: Entity<InputState>,
@@ -1333,6 +1345,8 @@ struct VaultUi {
     search_query: String,
     search_debounce: Option<Task<()>>,
     parsed_search: harbor_vault::search::Query,
+    /// The last advanced search result, shown while a job holds the backend.
+    last_ranking: std::cell::RefCell<Vec<String>>,
     search: Entity<InputState>,
     email: Entity<InputState>,
     master: Entity<InputState>,
@@ -2175,6 +2189,14 @@ impl VaultUi {
             cx.subscribe(&folder_search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
                     this.last_input = Instant::now();
+                    // Folders the search hides must not be deleted with the rest.
+                    let shown = this
+                        .found_folders(cx)
+                        .into_iter()
+                        .map(|row| row.id)
+                        .collect::<Vec<_>>();
+                    this.managed_folder_selection
+                        .retain(|id| shown.contains(id));
                     cx.notify();
                 }
             });
@@ -2210,7 +2232,12 @@ impl VaultUi {
                 this.restore_pending = false;
                 this.last_input = Instant::now();
                 if lock_shortcut {
-                    this.lock(window, cx);
+                    // A half-finished sign-in has nothing to lock, only entries to lose.
+                    let signing_in =
+                        this.auth_route != AuthRoute::Credentials || this.login_step.is_some();
+                    if this.opened || this.job.is_some() || !signing_in {
+                        this.lock(window, cx);
+                    }
                     cx.stop_propagation();
                 }
             });
@@ -2340,6 +2367,7 @@ impl VaultUi {
             remote: false,
             server_mode: prefs.as_ref().is_some_and(|p| p.server_mode),
             saved_mode: false,
+            sign_in_online: false,
             auth_route: AuthRoute::Credentials,
             signup_view: None,
             signup_name: input(window, cx, "Name (optional)", false),
@@ -2376,7 +2404,7 @@ impl VaultUi {
             filter: Filter::All,
             page: "Vault",
             settings_tab: 0,
-            settings_focus: cx.focus_handle(),
+            settings_focus: cx.focus_handle().tab_stop(true),
             login_approval_review: None,
             login_approval_body: None,
             login_approval_focus: cx.focus_handle(),
@@ -2434,6 +2462,7 @@ impl VaultUi {
             search_query: String::new(),
             search_debounce: None,
             parsed_search: Default::default(),
+            last_ranking: Default::default(),
             search,
             email: {
                 let email = input(window, cx, "Email", false);
@@ -2590,7 +2619,17 @@ impl VaultUi {
             .unwrap_or_default();
         self.managed_folder_selection
             .retain(|id| roots.iter().any(|row| &row.id == id));
-        let selected = self.search_rows(true).map(|rows| {
+        let rows = self.search_rows(true);
+        // A bulk action must not reach items that the search or the filter hides.
+        match &rows {
+            Ok(rows) => self
+                .selected_items
+                .retain(|id| rows.iter().any(|index| &self.data.items[*index].id == id)),
+            // A query that cannot be read shows no item. A busy backend only delays the search.
+            Err(_) if self.backend.is_some() => self.selected_items.clear(),
+            Err(_) => {}
+        }
+        let selected = rows.map(|rows| {
             let contains = |id: &Option<String>| {
                 id.as_ref()
                     .is_some_and(|id| rows.iter().any(|index| &self.data.items[*index].id == id))
@@ -2653,11 +2692,23 @@ impl VaultUi {
                 .iter()
                 .map(|item| item.id.as_str())
                 .collect::<Vec<_>>();
-            backend.search(&self.search_query, &ids)?
+            let ranked = backend.search(&self.search_query, &ids)?;
+            *self.last_ranking.borrow_mut() = ranked
+                .iter()
+                .flatten()
+                .map(|index| ids[*index].to_owned())
+                .collect();
+            ranked
         } else {
-            harbor_vault::advanced_search::ranked(&self.search_query, &items, |_| {
+            harbor_vault::advanced_search::ranked(&self.search_query, &[], |_| {
                 anyhow::bail!("Search backend is busy")
             })?
+            .map(|_| {
+                let last = self.last_ranking.borrow();
+                last.iter()
+                    .filter_map(|id| items.iter().position(|item| &item.id == id))
+                    .collect()
+            })
         };
         if let Some(ranked) = ranked {
             return Ok(ranked.into_iter().map(|index| candidates[index]).collect());
@@ -2916,6 +2967,7 @@ impl VaultUi {
             self.sharing_selected = Some(account.clone());
         }
         self.restore_pending = false;
+        self.sign_in_online = false;
         self.clear_passwords(window, cx);
         self.server_mode = true;
         self.saved_mode = true;
@@ -3333,8 +3385,15 @@ impl VaultUi {
                     JobKind::SwitchAccount | JobKind::Sync | JobKind::BackgroundSync
                 ));
         if job.cancelled {
+            let account_created = backend
+                .signup_view()
+                .is_some_and(|view| view.step == harbor_vault::signup::Step::Created);
             backend.lock();
             self.status.clear();
+            if account_created {
+                self.status =
+                    "Your account was already created. Sign in with your new password.".into();
+            }
             if job.transfer.is_some() {
                 let password_update =
                     matches!(job.kind, JobKind::ChangeSubmit | JobKind::ChangeConfirm);
@@ -3473,6 +3532,7 @@ impl VaultUi {
                     if matches!(job.kind, JobKind::SignOut) {
                         self.restore_pending = true;
                         self.saved_mode = false;
+                        self.announce_sign_out();
                     }
                     if matches!(job.kind, JobKind::Save) {
                         self.editor = None;
@@ -3584,7 +3644,7 @@ impl VaultUi {
                         JobKind::UnlockSaved => {
                             "Saved server vault unlocked locally. Sync to check for changes."
                         }
-                        JobKind::SignOut => "Signed out. Saved account removed from this device.",
+                        JobKind::SignOut => "",
                         JobKind::QuickUnlockSetup => "Unlock settings saved.",
                         // The sign-in card itself names the account it asks for.
                         JobKind::SwitchAccount if !backend.is_open() => "",
@@ -3746,9 +3806,21 @@ impl VaultUi {
                 self.login_step == Some(harbor_vault::login_challenge::LoginStep::Yubikey),
             );
             self.bind_auth_inputs(window, cx);
-            if self.login_step.is_some() {
+            if self.login_step == Some(harbor_vault::login_challenge::LoginStep::WebAuthn) {
+                self.sso_focus.focus(window);
+            } else if self.login_step.is_some() {
                 self.otp.update(cx, |state, cx| state.focus(window, cx));
             }
+        }
+        if matches!(job.kind, JobKind::Open)
+            && !job.cancelled
+            && !self.opened
+            && self.login_step.is_none()
+            && self.auth_route == AuthRoute::Credentials
+            && !self.asks_to_unlock()
+        {
+            // The attempt cleared the password; it has to be typed again.
+            self.master.update(cx, |state, cx| state.focus(window, cx));
         }
         if self.login_step.is_none()
             && backend.sso_view().is_none()
@@ -3805,6 +3877,9 @@ impl VaultUi {
         {
             self.finish_row_copy(window, cx);
             self.finish_row_action(window, cx);
+        }
+        if job.cancel_verification {
+            self.close_unverified_item();
         }
         self.apply_signup_result(job.kind, job.cancelled, window, cx);
         self.apply_password_change_result(job.kind, job.cancelled, window, cx);
@@ -4039,7 +4114,12 @@ impl VaultUi {
     /// One Sign in button: an account already cached on this device unlocks locally
     /// (background sync refreshes it); any other account signs in online.
     fn unlock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.server_mode && !self.server_ready() {
+            self.connect_server(window, cx);
+            return;
+        }
         let cached = self.server_mode
+            && !self.sign_in_online
             && server::Endpoints::new(&self.server_address(cx))
                 .and_then(|endpoints| {
                     server::SavedAccount::from_endpoints(
@@ -4203,6 +4283,7 @@ impl VaultUi {
             }
         }
         self.opened = false;
+        self.sign_in_online = false;
         self.timeout.reset();
         self.push = PushUi::default();
         self.confirm_sign_out = false;
@@ -4245,7 +4326,7 @@ impl VaultUi {
         self.clear_passwords(window, cx);
         self.online_account = online_account;
         self.error.clear();
-        self.status = if self.job.is_some() {
+        self.status = if reset == SessionReset::Lock && self.job.is_some() {
             "Session hidden. Waiting for the current operation to finish; a request already sent cannot be undone."
         } else {
             // The unlock page says what it needs.
@@ -4486,6 +4567,17 @@ impl VaultUi {
         window: &mut Window,
         cx: &App,
     ) -> bool {
+        if !self.keep_on_clipboard(value, cx) {
+            return false;
+        }
+        if self.minimize_on_copy {
+            window.minimize_window();
+        }
+        true
+    }
+
+    /// Puts a value on the clipboard as a secret and clears it in time.
+    fn keep_on_clipboard(&mut self, value: Zeroizing<String>, cx: &App) -> bool {
         self.error.clear();
         #[cfg(target_os = "windows")]
         {
@@ -4502,10 +4594,21 @@ impl VaultUi {
             self.clipboard_delay,
             Instant::now(),
         ));
-        if self.minimize_on_copy {
-            window.minimize_window();
-        }
         true
+    }
+
+    /// Text inputs copy and cut through the app, so that their text stays out of clipboard history.
+    /// The window stays open: the user is still editing.
+    fn own_input_copies(cx: &mut Context<Self>) {
+        let owner = cx.entity().downgrade();
+        cx.set_global(CopyHook(Rc::new(move |text, _, cx| {
+            owner
+                .update(cx, |this, cx| {
+                    cx.notify();
+                    this.keep_on_clipboard(Zeroizing::new(text), cx)
+                })
+                .unwrap_or(false)
+        })));
     }
 
     fn copy_username(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -5330,6 +5433,7 @@ impl VaultUi {
             .items_center()
             .justify_center()
             .key_context("HarborLoginVerification")
+            .when(webauthn, |el| el.track_focus(&self.sso_focus))
             .on_action(cx.listener(|this, _: &CancelLogin, window, cx| {
                 this.cancel_pending_login(window, cx);
                 cx.stop_propagation();
@@ -6181,7 +6285,19 @@ impl VaultUi {
         }
     }
 
+    /// Another row's password check takes the place of the open item's own.
+    fn close_unverified_item(&mut self) {
+        if self.selected.as_deref().is_some_and(|id| {
+            self.backend.as_ref().is_some_and(|backend| {
+                backend.item_access(id) == server::ItemAccess::PasswordRequired
+            })
+        }) {
+            self.select_item(None);
+        }
+    }
+
     fn cancel_reprompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let other_row = self.editor.is_none() && self.reprompt_target() != self.selected.as_deref();
         self.invalidate_row_copy();
         window.blur();
         self.reset_reprompt_input(window, cx);
@@ -6197,6 +6313,10 @@ impl VaultUi {
         {
             editor.confirm_discard = Some(EditorExit::Details);
             self.reprompt_focus.focus(window);
+        } else if other_row {
+            // While the check still runs, the open item is looked at when it ends.
+            self.close_unverified_item();
+            self.close_reprompt(window, cx);
         } else {
             self.editor = None;
             self.select_item(None);
@@ -6986,7 +7106,9 @@ impl VaultUi {
             })
             .when(item.kind != Kind::Ssh
                 && (item.details.is_none() || !item.secret.is_empty())
-                && (item.kind != Kind::Note || !item.username.is_empty() || !item.secret.is_empty()),
+                && (!matches!(item.kind, Kind::Note | Kind::Login)
+                    || item.kind == Kind::Login && (!can_reveal || item.totp.as_ref().is_some_and(|seed| !seed.is_empty()))
+                    || !item.username.is_empty() || !item.secret.is_empty()),
                 |el| el.child(section("Credentials", self.credential_details(item,can_reveal,cx))))
             .when(!can_reveal, |el| {
                 el.child("Password access is restricted by the server.")
@@ -7054,7 +7176,6 @@ fn section(title: &'static str, content: impl IntoElement) -> gpui::Div {
 
 const COPY: &str = "icons/row-copy.svg";
 
-/// The header button that selects every visible row, or clears them.
 /// The checkbox of a header or row in a list that allows selecting several rows.
 fn select_box(id: impl Into<gpui::ElementId>, checked: bool, disabled: bool) -> Checkbox {
     Checkbox::new(id)
@@ -7643,6 +7764,12 @@ impl VaultUi {
             self.forwarder.generation = self.forwarder.generation.wrapping_add(1);
             self.generated = Zeroizing::new(String::new());
             self.generator_error.clear();
+            let mut settings = self.generator_options.clone();
+            if self.generator_draft.is_none() {
+                settings.selected = generator_preferences::GeneratorType::Username;
+            }
+            settings.username.kind = generator_preferences::UsernameType::Forwarder;
+            self.save_generator_options(settings);
             cx.notify();
             return;
         }
@@ -7762,7 +7889,10 @@ impl VaultUi {
             Ok(value) => {
                 self.generated = value;
                 self.generator_error.clear();
-                if self.opened && (self.page == "Generator" || self.generator_draft.is_some()) {
+                if self.opened
+                    && !self.generated.is_empty()
+                    && (self.page == "Generator" || self.generator_draft.is_some())
+                {
                     let algorithm = match self.generator.mode {
                         GeneratorMode::Password => generator_history::Algorithm::Password,
                         GeneratorMode::Passphrase => generator_history::Algorithm::Passphrase,
@@ -7800,29 +7930,7 @@ impl VaultUi {
                         ),
                     };
                 }
-                if self.opened && settings != self.generator_options {
-                    let result = self
-                        .backend
-                        .as_ref()
-                        .context("Vault is unavailable")
-                        .and_then(|backend| {
-                            generator_preferences::save(
-                                &self.path,
-                                &backend.active_account()?,
-                                &settings,
-                            )
-                        });
-                    match result {
-                        Ok(()) => {
-                            self.generator_options = settings;
-                            self.generator_settings_error.clear();
-                        }
-                        Err(error) => {
-                            self.generator_settings_error =
-                                format!("Generator settings were not saved: {error:#}")
-                        }
-                    }
-                }
+                self.save_generator_options(settings);
             }
             Err(error) => {
                 self.generated = Zeroizing::new(String::new());
@@ -7830,6 +7938,29 @@ impl VaultUi {
             }
         }
         cx.notify();
+    }
+
+    fn save_generator_options(&mut self, settings: generator_preferences::Options) {
+        if !self.opened || settings == self.generator_options {
+            return;
+        }
+        let result = self
+            .backend
+            .as_ref()
+            .context("Vault is unavailable")
+            .and_then(|backend| {
+                generator_preferences::save(&self.path, &backend.active_account()?, &settings)
+            });
+        match result {
+            Ok(()) => {
+                self.generator_options = settings;
+                self.generator_settings_error.clear();
+            }
+            Err(error) => {
+                self.generator_settings_error =
+                    format!("Generator settings were not saved: {error:#}")
+            }
+        }
     }
 
     fn toggle_generator(
@@ -9428,15 +9559,19 @@ impl VaultUi {
             .into_any_element()
     }
 
-    fn folders_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn found_folders(&self, cx: &App) -> Vec<harbor_vault::folders::FolderRow> {
         let query = self.folder_search.read(cx).value().trim().to_lowercase();
-        let rows: Vec<_> = self
-            .folders
+        self.folders
             .rows(None, &self.data.items)
             .unwrap_or_default()
             .into_iter()
             .filter(|row| row.name.to_lowercase().contains(&query))
-            .collect();
+            .collect()
+    }
+
+    fn folders_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let query = self.folder_search.read(cx).value().trim().to_owned();
+        let rows = self.found_folders(cx);
         let visible: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
         let all_visible = !visible.is_empty()
             && visible
@@ -11026,6 +11161,7 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                     let start_in_tray = initial_signup.is_none();
                     let view = cx.new(|cx| {
                         let mut view = VaultUi::new(backend, window, cx);
+                        VaultUi::own_input_copies(cx);
                         view.window_notice = placement_error.unwrap_or_default();
                         if let Some(handoff) = initial_signup {
                             view.open_signup_handoff(handoff, window, cx);
@@ -11076,11 +11212,6 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                                 }
                                 let closing = (|| {
                                     if this.block_send_close(cx) { cx.notify(); return false; }
-                                    if let Some(control)=this.job.as_ref().and_then(|job|job.transfer.as_ref())
-                                        && !control.cancel() {
-                                        this.error=match this.job.as_ref().map(|job|job.kind){Some(JobKind::ChangeSubmit|JobKind::ChangeConfirm)=>"Wait for the password update to finish before closing the window.",Some(JobKind::AnswerLoginApproval)=>"Wait for the login request response to finish before closing the window.",Some(JobKind::SsoUnlock|JobKind::SsoDeviceCheck|JobKind::SsoResume|JobKind::SsoWait|JobKind::SsoComplete)=>"Wait for the account encryption update to finish before closing the window.",Some(JobKind::TransferOwnership|JobKind::LeaveOwnership)=>"Wait for the organization operation to finish before closing the window.",Some(JobKind::UploadAttachment|JobKind::FixAttachment|JobKind::DeleteAttachment|JobKind::DownloadAttachment)=>"Wait for the attachment operation to finish before closing the window.",Some(JobKind::SaveSend|JobKind::FileSend|JobKind::DeleteSend|JobKind::RemoveSendAuth)=>"Wait for the Send operation to finish before closing the window.",_=>"Wait for import/export to finish before closing the window."}.into();
-                                        this.notify_folder_dialog(cx);cx.notify();return false;
-                                    }
                                     if this.editor.as_ref().is_some_and(|editor| editor.dirty(cx))
                                         || this.folder_dialog.is_some()
                                         || this.custom_field_dialog.is_some()
@@ -11089,15 +11220,19 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                                             "Save or cancel your changes before closing the window."
                                                 .into();
                                         cx.notify();
-                                        false
-                                    } else {
-                                        this.transfer_picker=None;
-                                        this.transfer_generation=this.transfer_generation.wrapping_add(1);
-                                        this.clear_attachment_picker();
-                                        this.shutdown_agent();
-                                        this.clear_clipboard(cx);
-                                        true
+                                        return false;
                                     }
+                                    if let Some(control)=this.job.as_ref().and_then(|job|job.transfer.as_ref())
+                                        && !control.cancel() {
+                                        this.error=match this.job.as_ref().map(|job|job.kind){Some(JobKind::ChangeSubmit|JobKind::ChangeConfirm)=>"Wait for the password update to finish before closing the window.",Some(JobKind::AnswerLoginApproval)=>"Wait for the login request response to finish before closing the window.",Some(JobKind::SsoUnlock|JobKind::SsoDeviceCheck|JobKind::SsoResume|JobKind::SsoWait|JobKind::SsoComplete)=>"Wait for the account encryption update to finish before closing the window.",Some(JobKind::TransferOwnership|JobKind::LeaveOwnership)=>"Wait for the organization operation to finish before closing the window.",Some(JobKind::UploadAttachment|JobKind::FixAttachment|JobKind::DeleteAttachment|JobKind::DownloadAttachment)=>"Wait for the attachment operation to finish before closing the window.",Some(JobKind::SaveSend|JobKind::FileSend|JobKind::DeleteSend|JobKind::RemoveSendAuth)=>"Wait for the Send operation to finish before closing the window.",_=>"Wait for import/export to finish before closing the window."}.into();
+                                        this.notify_folder_dialog(cx);cx.notify();return false;
+                                    }
+                                    this.transfer_picker=None;
+                                    this.transfer_generation=this.transfer_generation.wrapping_add(1);
+                                    this.clear_attachment_picker();
+                                    this.shutdown_agent();
+                                    this.clear_clipboard(cx);
+                                    true
                                 })();
                                 #[cfg(target_os = "windows")]
                                 this.tray.finish_close(closing);

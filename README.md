@@ -47,7 +47,7 @@ and a separate offline vault if you do not want an account at all.
 | ✉️  | **Send**               | Share text or a file by link from a server account.                                                                       |
 | 👥  | **Organizations**      | Collections, permissions and policies from your server.                                                                   |
 | 📴  | **Offline unlock**     | Open the last synced copy of a server vault without a connection. Changes need a connection.                              |
-| 🔒  | **Careful by default** | Locks after 5 minutes out of focus, clears copied secrets after 5 minutes and keeps them out of clipboard history.         |
+| 🔒  | **Careful by default** | Locks after 5 idle minutes, clears copied secrets after 5 minutes and keeps them out of clipboard history.         |
 
 <details>
 <summary><b>More screenshots</b></summary>
