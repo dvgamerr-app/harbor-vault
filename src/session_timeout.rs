@@ -470,20 +470,34 @@ fn read(base: &Path) -> Result<Preferences> {
     }
     Ok(preferences)
 }
-/// The saved choice, or the default for an account without one.
+/// The saved choice, or the default for an account without one. Under a maximum-timeout policy
+/// that default is the timer, because [`clamp`] would turn waiting for idle into a later lock.
 ///
 /// # Errors
 /// Rejects an invalid account identity or unreadable settings.
-pub fn load_preference(base: &Path, account: &ActiveAccount) -> Result<Preference> {
+pub fn load_preference(
+    base: &Path,
+    account: &ActiveAccount,
+    policy: Option<&Policy>,
+) -> Result<Preference> {
     let account = account_state::normalize(account)?;
     Ok(read(base)?
         .accounts
         .into_iter()
         .find(|entry| entry.account == account)
-        .map_or_else(Preference::default, |entry| Preference {
-            timeout: entry.timeout,
-            action: entry.action,
-        }))
+        .map_or_else(
+            || {
+                let mut preference = Preference::default();
+                if policy.is_some_and(|policy| policy.rule != Rule::Never) {
+                    preference.timeout = Timeout::default();
+                }
+                preference
+            },
+            |entry| Preference {
+                timeout: entry.timeout,
+                action: entry.action,
+            },
+        ))
 }
 /// Writes only when the account's saved choice changes.
 ///
@@ -526,14 +540,14 @@ pub fn save_preference(base: &Path, account: &ActiveAccount, choice: Preference)
 /// # Errors
 /// As [`load_preference`].
 pub fn load(base: &Path, account: &ActiveAccount) -> Result<Timeout> {
-    Ok(load_preference(base, account)?.timeout)
+    Ok(load_preference(base, account, None)?.timeout)
 }
 /// Changes only the timeout.
 ///
 /// # Errors
 /// As [`save_preference`].
 pub fn save(base: &Path, account: &ActiveAccount, timeout: Timeout) -> Result<()> {
-    let action = load_preference(base, account)
+    let action = load_preference(base, account, None)
         .context("Previous session settings retained")?
         .action;
     save_preference(base, account, Preference { timeout, action })

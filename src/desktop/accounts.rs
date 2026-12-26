@@ -118,7 +118,7 @@ impl AccountSessions {
     ) -> Result<()> {
         let identity = ActiveAccount::Saved(session.saved_account()?);
         let settings = session_timeout::effective(
-            session_timeout::load_preference(base, &identity)?,
+            session_timeout::load_preference(base, &identity, session.timeout_policy())?,
             session.timeout_policy(),
             true,
         );
@@ -244,7 +244,7 @@ impl DesktopVault {
             _ => (None, false),
         };
         Ok(session_timeout::effective(
-            session_timeout::load_preference(&self.path, &account)?,
+            session_timeout::load_preference(&self.path, &account, policy)?,
             policy,
             server,
         ))
