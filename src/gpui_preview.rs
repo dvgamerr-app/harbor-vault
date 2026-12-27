@@ -2172,7 +2172,7 @@ impl VaultUi {
                             this.search_query = std::mem::take(&mut *query);
                             this.parsed_search =
                                 harbor_vault::search::Query::new(&this.search_query);
-                            this.reconcile_selection();
+                            this.reconcile_selection(cx);
                             this.revealed = false;
                             this.revealed_fields.clear();
                             this.revealed_custom_fields.clear();
@@ -2236,7 +2236,7 @@ impl VaultUi {
                     let signing_in =
                         this.auth_route != AuthRoute::Credentials || this.login_step.is_some();
                     if this.opened || this.job.is_some() || !signing_in {
-                        this.lock(window, cx);
+                        this.lock_by_user(window, cx);
                     }
                     cx.stop_propagation();
                 }
@@ -2609,16 +2609,14 @@ impl VaultUi {
         .collect();
     }
 
-    fn reconcile_selection(&mut self) {
+    fn reconcile_selection(&mut self, cx: &App) {
         self.selected_items.retain(|id| {
             self.vault_directory.visible(id) && self.data.items.iter().any(|item| &item.id == id)
         });
-        let roots = self
-            .folders
-            .rows(None, &self.data.items)
-            .unwrap_or_default();
+        // A renamed folder can leave the folder search without the query changing.
+        let found = self.found_folders(cx);
         self.managed_folder_selection
-            .retain(|id| roots.iter().any(|row| &row.id == id));
+            .retain(|id| found.iter().any(|row| &row.id == id));
         let rows = self.search_rows(true);
         // A bulk action must not reach items that the search or the filter hides.
         match &rows {
@@ -3574,7 +3572,7 @@ impl VaultUi {
                         self.folder_dialog_body = None;
                         window.close_dialog(cx);
                     }
-                    self.reconcile_selection();
+                    self.reconcile_selection(cx);
                     self.status = match job.kind {
                         JobKind::Open | JobKind::CompleteLogin
                             if backend.login_step().is_some() =>
@@ -3835,7 +3833,7 @@ impl VaultUi {
         if matches!(self.filter, Filter::Kind(kind) if !self.vault_directory.shows_type(kind)) {
             self.filter = Filter::All;
         }
-        self.reconcile_selection();
+        self.reconcile_selection(cx);
         if matches!(
             job.kind,
             JobKind::Open
@@ -5733,7 +5731,7 @@ impl VaultUi {
                 .when(ready, |el| el.child(primary_action("unlock", if busy { "Working…" }
                     else if self.server_mode { "Sign in" } else { "Create vault" }).disabled(busy).on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx)))))
                 .when(busy, |el| el.child(div().flex().justify_center().child(text_link("cancel-job", "Cancel")
-                    .on_click(cx.listener(|this, _, window, cx| this.lock(window, cx))))))
+                    .on_click(cx.listener(|this, _, window, cx| this.lock_by_user(window, cx))))))
                 .when(options && !busy, |el| el.child(div().flex().justify_center().child(
                     text_link("auth-options", if self.auth_options_open { "Fewer options" } else { "More options" })
                         .on_click(cx.listener(|this, _, _, cx| { this.auth_options_open = !this.auth_options_open; cx.notify(); })))))
@@ -6137,7 +6135,7 @@ impl VaultUi {
             .as_ref()
             .is_some_and(|editor| editor.confirm_discard == Some(EditorExit::List));
         self.editor = None;
-        self.reconcile_selection();
+        self.reconcile_selection(cx);
         self.error.clear();
         if close {
             self.select_item(None);
@@ -7106,9 +7104,9 @@ impl VaultUi {
             })
             .when(item.kind != Kind::Ssh
                 && (item.details.is_none() || !item.secret.is_empty())
-                && (!matches!(item.kind, Kind::Note | Kind::Login)
-                    || item.kind == Kind::Login && (!can_reveal || item.totp.as_ref().is_some_and(|seed| !seed.is_empty()))
-                    || !item.username.is_empty() || !item.secret.is_empty()),
+                && (!item.username.is_empty() || !item.secret.is_empty()
+                    || item.kind != Kind::Note && !can_reveal
+                    || item.kind == Kind::Login && item.totp.as_ref().is_some_and(|seed| !seed.is_empty())),
                 |el| el.child(section("Credentials", self.credential_details(item,can_reveal,cx))))
             .when(!can_reveal, |el| {
                 el.child("Password access is restricted by the server.")
@@ -11026,7 +11024,7 @@ impl Render for VaultUi {
             .bg(rgb(design::BACKGROUND))
             .text_color(rgb(INK))
             .text_size(px(design::FONT_BODY))
-            .on_action(cx.listener(|this, _: &LockVault, window, cx| this.lock(window, cx)))
+            .on_action(cx.listener(|this, _: &LockVault, window, cx| this.lock_by_user(window, cx)))
             .on_any_mouse_down(cx.listener(|this, _, _, _| this.last_input = Instant::now()))
             .on_mouse_move(cx.listener(|this, _, _, _| this.last_input = Instant::now()))
             .on_scroll_wheel(cx.listener(|this, _, _, _| this.last_input = Instant::now()))

@@ -235,6 +235,12 @@ impl VaultUi {
         }
     }
 
+    /// A Lock the user asked for must not be undone by a Windows Hello prompt they did not ask for.
+    pub(super) fn lock_by_user(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.lock(window, cx);
+        self.quick.hello_asked = self.quick.account.clone();
+    }
+
     fn start_quick_unlock(
         &mut self,
         operation: impl FnOnce(&mut DesktopVault, &server::SavedAccount) -> Result<()> + Send + 'static,
@@ -418,7 +424,9 @@ impl VaultUi {
                         .when(busy && !self.lock_waits(), |el| {
                             el.child(div().flex().justify_center().child(
                                 text_link("cancel-job", "Cancel").on_click(
-                                    cx.listener(|this, _, window, cx| this.lock(window, cx)),
+                                    cx.listener(|this, _, window, cx| {
+                                        this.lock_by_user(window, cx)
+                                    }),
                                 ),
                             ))
                         })

@@ -164,7 +164,7 @@ impl VaultUi {
         self.folders
             .toggle_filter(id.as_deref(), &mut self.selected_folders);
         self.folders_open = true;
-        self.reconcile_selection();
+        self.reconcile_selection(cx);
         self.focus_folder_option(id, index, window, cx);
         cx.notify();
     }
@@ -192,7 +192,7 @@ impl VaultUi {
         }
         self.selected_folders.clear();
         self.folders_open = true;
-        self.reconcile_selection();
+        self.reconcile_selection(cx);
         let active = self.folder_keyboard.read(cx).active.clone();
         self.focus_folder_option(
             &active.as_ref().and_then(|row| row.id.clone()),
