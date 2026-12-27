@@ -310,10 +310,15 @@ impl VaultUi {
                             })),
                     )
                     .child(
-                        div().absolute().inset_0().child(
-                            Scrollbar::vertical(&self.navigation_scroll)
-                                .scrollbar_show(ScrollbarShow::Always),
-                        ),
+                        div()
+                            .absolute()
+                            .inset_0()
+                            // Over the sidebar's padding, at the edge of the panel.
+                            .right(px(-design::SPACE_3))
+                            .child(
+                                Scrollbar::vertical(&self.navigation_scroll)
+                                    .scrollbar_show(ScrollbarShow::Always),
+                            ),
                     ),
             )
             .child(self.account_footer(cx))
@@ -365,6 +370,7 @@ impl VaultUi {
                     })
                     .into_any_element()
             })
+            .children(self.activity())
             .when(vault && self.remote, |el| {
                 el.child(
                     toolbar_icon("sync", "icons/refresh.svg", "Sync")

@@ -631,18 +631,16 @@ impl Control {
         self.0.notice.send_replace(Some(message));
     }
     fn publish_config_errors(&self, binding: &Binding) {
-        let errors = binding
-            .accounts
-            .iter()
-            .filter_map(|entry| {
-                entry.config_error.as_ref().map(|error| {
-                    format!(
-                        "{} ({}): {error}",
-                        entry.account.email, entry.account.address
-                    )
-                })
-            })
-            .collect::<Vec<_>>();
+        // Accounts on one server fail together, so each server is named once.
+        let mut errors = Vec::new();
+        for entry in &binding.accounts {
+            if let Some(error) = &entry.config_error {
+                let text = format!("{}: {error}", entry.account.address);
+                if !errors.contains(&text) {
+                    errors.push(text);
+                }
+            }
+        }
         self.0
             .notice
             .send_replace((!errors.is_empty()).then(|| errors.join("\n")));
@@ -786,9 +784,14 @@ impl Control {
             }
             Err(error) => {
                 entry.feature = Some(false);
-                entry.config_error = Some(format!(
-                    "Shared unlock configuration is unavailable: {error:#}"
-                ));
+                let offline = error
+                    .downcast_ref::<reqwest::Error>()
+                    .is_some_and(|cause| cause.is_connect() || cause.is_timeout());
+                entry.config_error = Some(if offline {
+                    "No response from the server, so shared unlock is off.".into()
+                } else {
+                    format!("Shared unlock configuration is unavailable: {error:#}")
+                });
             }
         }
         self.publish_config_errors(&binding);

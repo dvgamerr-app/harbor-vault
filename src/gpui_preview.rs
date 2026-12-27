@@ -293,6 +293,24 @@ impl BatchAction {
             Self::Lifecycle(server::BatchLifecycle::Delete) => "Permanently delete",
         }
     }
+    /// Icon and name for the narrow bar under the item list.
+    fn short(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Move => ("icons/folder.svg", "Folder"),
+            Self::Assign => ("icons/row-menu-collection.svg", "Collections"),
+            Self::Archive => ("icons/row-menu-archive.svg", "Archive"),
+            Self::Unarchive => ("icons/row-menu-unarchive.svg", "Unarchive"),
+            Self::Lifecycle(server::BatchLifecycle::Trash) => {
+                ("icons/row-menu-delete.svg", "Trash")
+            }
+            Self::Lifecycle(server::BatchLifecycle::Restore) => {
+                ("icons/row-menu-undo.svg", "Restore")
+            }
+            Self::Lifecycle(server::BatchLifecycle::Delete) => {
+                ("icons/row-menu-delete.svg", "Delete")
+            }
+        }
+    }
     fn confirms(self) -> bool {
         !matches!(
             self,
@@ -2250,7 +2268,7 @@ impl VaultUi {
                         this.poll_timeout(window, cx);
                         this.poll_forwarder(cx);
                         this.poll_push(window, cx);
-                        this.poll_quick_unlock(cx);
+                        this.poll_quick_unlock(window, cx);
                         this.poll_background_sync(window, cx);
                         this.poll_ownership(window, cx);
                         this.poll_ownership_events(window, cx);
@@ -3316,7 +3334,7 @@ impl VaultUi {
                 ));
         if job.cancelled {
             backend.lock();
-            self.status = "Session cleared on this device.".into();
+            self.status.clear();
             if job.transfer.is_some() {
                 let password_update =
                     matches!(job.kind, JobKind::ChangeSubmit | JobKind::ChangeConfirm);
@@ -3568,6 +3586,8 @@ impl VaultUi {
                         }
                         JobKind::SignOut => "Signed out. Saved account removed from this device.",
                         JobKind::QuickUnlockSetup => "Unlock settings saved.",
+                        // The sign-in card itself names the account it asks for.
+                        JobKind::SwitchAccount if !backend.is_open() => "",
                         JobKind::SwitchAccount => "Switched account.",
                         JobKind::VerifyItem => "Item verified.",
                         JobKind::Sync => "Sync complete",
@@ -3640,10 +3660,11 @@ impl VaultUi {
                     } else if shared_apply {
                         self.sharing_notice = format!("Shared unlock: {error:#}");
                     } else if matches!(job.kind, JobKind::BackgroundSync) {
-                        self.error = format!("Background sync failed: {error:#}");
+                        self.error =
+                            format!("Background sync failed: {}", toast_ui::error_text(&error));
                     } else {
                         self.status.clear();
-                        self.error = format!("{error:#}");
+                        self.error = toast_ui::error_text(&error);
                     }
                     // A server import may have created items, so a retry must be deliberate.
                     if matches!(job.kind, JobKind::Import) && self.remote {
@@ -3687,6 +3708,9 @@ impl VaultUi {
                                 | JobKind::LeaveOwnership
                         )
                     {
+                        if !self.error.ends_with('.') {
+                            self.error.push('.');
+                        }
                         self.error
                             .push_str(" If the server result is uncertain, sync before retrying.");
                     }
@@ -4223,8 +4247,16 @@ impl VaultUi {
         self.error.clear();
         self.status = if self.job.is_some() {
             "Session hidden. Waiting for the current operation to finish; a request already sent cannot be undone."
-        } else if self.remote { "Server vault locked. Unlock the saved vault with your master password, or sign in online." }
-        else { "Vault locked. Enter your master password to reopen it." }.into();
+        } else {
+            // The unlock page says what it needs.
+            ""
+        }
+        .into();
+        if reset == SessionReset::Lock && self.remote {
+            // Locking keeps the account, so the next page only has to unlock it.
+            self.server_mode = true;
+            self.saved_mode = true;
+        }
         self.remote = false;
         self.refresh_accounts();
         self.refresh_agent();
@@ -4758,6 +4790,14 @@ impl VaultUi {
         let fields = std::array::from_fn(|index| {
             cx.new(|cx| {
                 let mut state = InputState::new(window, cx).masked(index == 2);
+                if item.kind == Kind::Note {
+                    // The sheet draws no field borders, so empty fields say what goes in them.
+                    state = match index {
+                        0 => state.placeholder("Untitled note"),
+                        4 => state.placeholder("Write your note…"),
+                        _ => state,
+                    };
+                }
                 if index == 4 || (index == 2 && item.kind == Kind::Ssh) {
                     state = if index == 4 && item.kind == Kind::Note {
                         state.multi_line(true)
@@ -5562,60 +5602,47 @@ impl VaultUi {
         {
             return self.online_lock_card(account.clone(), cx);
         }
+        if self.asks_to_unlock() {
+            return self.unlock_card(cx);
+        }
         let busy = self.job.is_some();
         let ready = !self.server_mode || self.server_ready();
-        // A remembered vault needs only its password; everything else is behind the account menu.
-        let known = if self.server_mode {
-            self.saved_mode
-        } else {
-            self.local_exists
-        };
         let agent_on = self.agent.lock().expect("Agent state poisoned").enabled;
         let options = (self.server_mode && ready) || agent_on;
-        let accounts = !self.saved_accounts.is_empty()
-            || !self.account_sessions.inactive_unlocked().is_empty()
-            || self.local_exists;
+        let accounts = self.sign_in_accounts(false, cx);
         div().size_full().bg(rgb(design::BACKGROUND)).flex().items_center().justify_center()
             .child(self.auth_card(div().id("sign-in").w(px(496.)).min_h_0().track_scroll(&self.auth_scroll).overflow_y_scroll().p(px(design::SPACE_8)).bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS))
                 .flex().flex_col().gap(px(design::SPACE_3))
                 .child(div().flex().flex_col().gap(px(design::SPACE_1))
-                    .child(div().flex().items_center().justify_between()
-                        .child(div().text_size(px(design::FONT_TITLE)).font_weight(gpui::FontWeight::SEMIBOLD).child("Harbor Vault"))
-                        .when(!known && accounts, |el| el.child(self.account_switcher(false, cx))))
-                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(if self.server_mode && self.saved_mode { "Unlock your saved account. Works offline." }
-                        else if self.server_mode { "Sign in to your server account" }
-                        else if self.local_exists { "Unlock your local vault" } else { "Create a local vault on this device" })))
-                .when(!known, |el| el.child(self.vault_mode_controls(cx)))
-                .when(known && accounts,|el|el.child(self.account_switcher(false,cx)))
-                .children(self.account_errors.iter().map(|error|div().text_size(px(design::FONT_BODY)).text_color(rgb(0xa13333)).child(error.clone())))
-                .when(self.server_mode && !self.saved_mode, |el| el.child(self.server_environment_controls(cx)))
+                    .child(div().text_size(px(design::FONT_TITLE)).font_weight(gpui::FontWeight::SEMIBOLD).child("Harbor Vault"))
+                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(if accounts.is_some() { "Choose an account, or add another one." }
+                        else if self.server_mode { "Sign in to your server account" } else { "Create a local vault on this device" })))
+                .children(accounts)
+                // An existing local vault is in the list above.
+                .when(!self.local_exists, |el| el.child(self.vault_mode_controls(cx)))
+                .when(self.server_mode, |el| el.child(self.server_environment_controls(cx)))
                 .when(self.server_mode && !ready, |el| el.child(primary_action("connect-server", if busy { "Connecting…" } else { "Connect" }).disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.connect_server(window, cx)))))
-                .when(self.server_mode && ready && !known, |el| el.child(field("Email", &self.email, busy)))
+                .when(self.server_mode && ready, |el| el.child(field("Email", &self.email, busy)))
                 .when(ready, |el| el.child(self.auth_password_field(false, cx)))
-                .when(!self.server_mode && !self.local_exists, |el| el.child(self.auth_password_field(true, cx)))
-                .when(ready, |el| el.child(primary_action("unlock", if busy { "Working…" } else if known { "Unlock" }
+                .when(!self.server_mode, |el| el.child(self.auth_password_field(true, cx)))
+                .when(ready, |el| el.child(primary_action("unlock", if busy { "Working…" }
                     else if self.server_mode { "Sign in" } else { "Create vault" }).disabled(busy).on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx)))))
-                .when(self.server_mode && ready, |el| el.children(self.quick_unlock_controls(cx)))
                 .when(busy, |el| el.child(div().flex().justify_center().child(text_link("cancel-job", "Cancel")
                     .on_click(cx.listener(|this, _, window, cx| this.lock(window, cx))))))
                 .when(options && !busy, |el| el.child(div().flex().justify_center().child(
                     text_link("auth-options", if self.auth_options_open { "Fewer options" } else { "More options" })
                         .on_click(cx.listener(|this, _, _, cx| { this.auth_options_open = !this.auth_options_open; cx.notify(); })))))
                 .when(options && !busy && self.auth_options_open, |el| el.child(div().flex().flex_wrap().justify_center().gap_x(px(design::SPACE_4))
-                    .when(self.server_mode && self.saved_mode, |el| el.child(text_link("online-account", "Sign in online instead").on_click(cx.listener(|this,_,window,cx| {
-                        if this.job.is_none(){this.restore_pending=false;this.saved_mode=false;this.clear_passwords(window,cx);this.error.clear();this.status.clear();}
-                        cx.notify();
-                    }))))
-                    .when(self.server_mode && ready && !self.saved_mode, |el| el
+                    .when(self.server_mode && ready, |el| el
                         .child(text_link("password-hint", "Forgot password?").on_click(cx.listener(|this,_,window,cx|this.show_password_hint(window,cx))))
                         .child(text_link("sso-login", "Single sign-on").on_click(cx.listener(|this,_,window,cx|this.start_sso_ui(window,cx)))))
                     .when(self.device_login_available(cx), |el| el.child(text_link("device-login", "Log in with device").on_click(cx.listener(|this,_,window,cx|this.start_device_login_ui(window,cx)))))
                     .when(agent_on, |el| el.child(text_link("disable-locked-ssh", "Turn off SSH agent").on_click(cx.listener(|this,_,window,cx|this.set_agent_enabled(false,window,cx)))))))
-                .when(self.server_mode && ready && !busy && !self.saved_mode, |el| el.child(div().flex().items_center().justify_center().gap(px(design::SPACE_1)).text_size(px(design::FONT_BODY))
+                .when(self.server_mode && ready && !busy, |el| el.child(div().flex().items_center().justify_center().gap(px(design::SPACE_1)).text_size(px(design::FONT_BODY))
                     .child(div().text_color(rgb(MUTED)).child("No account?"))
                     .child(text_link("create-account", "Create account").on_click(cx.listener(|this,_,window,cx|this.show_signup(window,cx))))))
-                .when(!self.server_mode && !self.local_exists, |el| el.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED))
+                .when(!self.server_mode, |el| el.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED))
                     .child("The master password cannot be recovered. Keep a backup of harbor.vault.")))
                 .child(self.messages()))).into_any_element()
     }
@@ -5689,28 +5716,16 @@ impl VaultUi {
             .when(!self.status.is_empty(), |el| {
                 el.child(div().text_color(rgb(MUTED)).child(self.status.clone()))
             })
-            .when(!self.error.is_empty(), |el| {
+            // Before the vault opens, the error is a toast.
+            .when(self.opened && !self.error.is_empty(), |el| {
                 el.child(div().text_color(rgb(0xa13333)).child(self.error.clone()))
             })
-            .child(self.notices())
-    }
-
-    fn notices(&self) -> gpui::Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(design::SPACE_2))
-            .text_size(px(design::FONT_BODY))
-            .children(
-                self.notice_texts()
-                    .into_iter()
-                    .map(|notice| div().text_color(rgb(0xa13333)).child(notice)),
-            )
     }
 
     /// Standing problems, each until its cause goes away.
     fn notice_texts(&self) -> Vec<String> {
         let mut texts = vec![self.preference_notice.clone(), self.sharing_notice.clone()];
+        texts.extend(self.account_errors.iter().cloned());
         texts.extend(self.timeout.notices().cloned());
         texts.push(self.session_notice.clone());
         texts.extend(self.push.notices());
@@ -7040,18 +7055,26 @@ fn section(title: &'static str, content: impl IntoElement) -> gpui::Div {
 const COPY: &str = "icons/row-copy.svg";
 
 /// The header button that selects every visible row, or clears them.
-fn select_all(id: &'static str, selected: usize, all: bool) -> AppButton {
-    let button = AppButton::new(id, Look::Plain)
-        .compact()
-        .px_0()
-        .justify_start();
-    if all {
-        button.icon("icons/check.svg").label("All")
-    } else if selected > 0 {
-        button.icon("icons/check.svg").label("Some")
-    } else {
-        button.label("Select all")
-    }
+/// The checkbox of a header or row in a list that allows selecting several rows.
+fn select_box(id: impl Into<gpui::ElementId>, checked: bool, disabled: bool) -> Checkbox {
+    Checkbox::new(id)
+        .size(px(design::ROW_CONTROL_HEIGHT))
+        .flex_none()
+        .justify_center()
+        .items_center()
+        .checked(checked)
+        .disabled(disabled)
+}
+
+fn selected_count(count: usize) -> gpui::Div {
+    div()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(rgb(design::HEADING))
+        .child(if count == 0 {
+            "Select all".into()
+        } else {
+            format!("{count} selected")
+        })
 }
 
 fn nav_style(cx: &App) -> ButtonCustomVariant {
@@ -7106,22 +7129,6 @@ fn search_input(state: &Entity<InputState>) -> Input {
 }
 fn field(label: &'static str, state: &Entity<InputState>, disabled: bool) -> impl IntoElement {
     field_with_input(label, state, text_input(state).disabled(disabled))
-}
-/// Secure-note Markdown source, filling the height left in the panel.
-fn note_editor(state: &Entity<InputState>, disabled: bool) -> impl IntoElement {
-    let target = state.clone();
-    div()
-        .flex_grow()
-        .flex()
-        .flex_col()
-        .gap(px(design::SPACE_2))
-        .child(
-            field_label("Notes (Markdown)")
-                .on_mouse_down(gpui::MouseButton::Left, move |_, window, cx| {
-                    target.update(cx, |state, cx| state.focus(window, cx))
-                }),
-        )
-        .child(note_area(text_input(state).h_full().disabled(disabled)))
 }
 /// Takes the height left in the panel; its content scrolls inside.
 fn note_area(content: impl IntoElement) -> impl IntoElement {
@@ -9431,11 +9438,12 @@ impl VaultUi {
             .filter(|row| row.name.to_lowercase().contains(&query))
             .collect();
         let visible: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
-        let selected_visible = visible
-            .iter()
-            .filter(|id| self.managed_folder_selection.contains(id))
-            .count();
-        let all_visible = !visible.is_empty() && selected_visible == visible.len();
+        let all_visible = !visible.is_empty()
+            && visible
+                .iter()
+                .all(|id| self.managed_folder_selection.contains(id));
+        let selected = self.managed_folder_selection.len();
+        let selecting = selected > 0;
         div()
             .flex_1()
             .min_w_0()
@@ -9470,42 +9478,65 @@ impl VaultUi {
             )
             .child(
                 div()
-                    .px(px(design::SPACE_4))
-                    .py(px(design::SPACE_3))
+                    .px(px(design::SPACE_2))
+                    .py(px(design::SPACE_1))
                     .flex()
+                    .items_center()
+                    .gap(px(design::SPACE_2))
                     .bg(rgb(design::BACKGROUND))
                     .border_y_1()
                     .border_color(rgb(LINE))
                     .child(
-                        div().w(px(90.)).flex_none().child(
-                            select_all("select-visible-folders", selected_visible, all_visible)
-                                .tooltip(if all_visible {
-                                    "Clear visible folder selection"
-                                } else {
-                                    "Select all visible folders"
-                                })
-                                .disabled(self.job.is_some() || visible.is_empty())
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if this.job.is_some() {
-                                        return;
+                        select_box(
+                            "select-visible-folders",
+                            all_visible,
+                            self.job.is_some() || visible.is_empty(),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.job.is_some() {
+                                return;
+                            }
+                            if all_visible {
+                                this.managed_folder_selection
+                                    .retain(|id| !visible.contains(id));
+                            } else {
+                                for id in &visible {
+                                    if !this.managed_folder_selection.contains(id) {
+                                        this.managed_folder_selection.push(id.clone());
                                     }
-                                    if all_visible {
-                                        this.managed_folder_selection
-                                            .retain(|id| !visible.contains(id));
-                                    } else {
-                                        for id in &visible {
-                                            if !this.managed_folder_selection.contains(id) {
-                                                this.managed_folder_selection.push(id.clone());
-                                            }
-                                        }
-                                    }
-                                    cx.notify();
-                                })),
-                        ),
+                                }
+                            }
+                            cx.notify();
+                        })),
                     )
-                    .child(div().flex_1().child("Name"))
-                    .child(div().w(px(90.)).child("Items"))
-                    .child(div().w(px(180.)).child("Options")),
+                    // The column names give way to what can be done with the selection.
+                    .map(|el| {
+                        if selecting {
+                            el.child(selected_count(selected).flex_1())
+                                .child(
+                                    danger_outline("delete-selected-folders", "Delete")
+                                        .icon("icons/row-menu-delete.svg")
+                                        .compact()
+                                        .disabled(self.job.is_some())
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.confirm_selected_folders(window, cx)
+                                        })),
+                                )
+                                .child(
+                                    text_link("stop-selecting-folders", "Done")
+                                        .px(px(design::SPACE_2))
+                                        .disabled(self.job.is_some())
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.managed_folder_selection.clear();
+                                            cx.notify();
+                                        })),
+                                )
+                        } else {
+                            el.child(div().flex_1().child("Name"))
+                                .child(div().w(px(78.)).child("Items"))
+                                .child(div().w(px(180.)).child("Options"))
+                        }
+                    }),
             )
             .child(
                 div()
@@ -9528,44 +9559,41 @@ impl VaultUi {
                                 count_label(option.nested_folders, "nested folder")
                             )
                         };
+                        let checked = self.managed_folder_selection.contains(&selection_id);
                         div()
-                            .px(px(design::SPACE_4))
-                            .py(px(design::SPACE_3))
+                            .px(px(design::SPACE_2))
+                            .py(px(design::SPACE_2))
                             .flex()
                             .items_center()
-                            .gap(px(design::SPACE_3))
+                            .gap(px(design::SPACE_2))
                             .border_b_1()
                             .border_color(rgb(LINE))
+                            .when(checked, |el| el.bg(rgb(design::BRAND_SOFT)))
                             .child(
-                                div().w(px(78.)).flex_none().child(
-                                    Checkbox::new(SharedString::from(format!(
-                                        "folder-select-{index}"
-                                    )))
-                                    .label("Select")
-                                    .checked(self.managed_folder_selection.contains(&selection_id))
-                                    .disabled(self.job.is_some())
-                                    .on_click(cx.listener(move |this, checked, _, cx| {
-                                        if this.job.is_some() {
-                                            return;
-                                        }
-                                        this.managed_folder_selection
-                                            .retain(|id| id != &selection_id);
-                                        if *checked {
-                                            this.managed_folder_selection
-                                                .push(selection_id.clone());
-                                        }
-                                        cx.notify();
-                                    })),
-                                ),
+                                select_box(
+                                    SharedString::from(format!("folder-select-{index}")),
+                                    checked,
+                                    self.job.is_some(),
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        this.toggle_managed_folder(&selection_id, cx);
+                                    },
+                                )),
                             )
                             .child(
                                 text_link(format!("folder-view-{index}"), label)
                                     .flex_1()
                                     .min_w_0()
                                     .justify_start()
+                                    .when(selecting, |link| link.tint(design::HEADING))
                                     .disabled(self.job.is_some())
                                     .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_folder(&id, window, cx);
+                                        if this.managed_folder_selection.is_empty() {
+                                            this.open_folder(&id, window, cx);
+                                        } else {
+                                            this.toggle_managed_folder(&id, cx);
+                                        }
                                     })),
                             )
                             .child(div().w(px(78.)).child(count.to_string()))
@@ -9574,6 +9602,8 @@ impl VaultUi {
                                     .w(px(180.))
                                     .flex()
                                     .gap(px(design::SPACE_2))
+                                    // Keeps the row height and columns.
+                                    .when(selecting, |el| el.invisible())
                                     .child(
                                         action(format!("folder-edit-{index}"), "Edit")
                                             .compact()
@@ -9624,38 +9654,18 @@ impl VaultUi {
                     .text_color(rgb(MUTED))
                     .child(count_label(rows.len(), "folder")),
             )
-            .when(!self.managed_folder_selection.is_empty(), |el| {
-                el.child(
-                    div()
-                        .p(px(design::SPACE_3))
-                        .flex()
-                        .items_center()
-                        .gap(px(design::SPACE_3))
-                        .border_t_1()
-                        .border_color(rgb(LINE))
-                        .bg(rgb(design::BRAND_SOFT))
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(format!("{} selected", self.managed_folder_selection.len())),
-                        )
-                        .child(
-                            action("clear-folder-selection", "Clear selection")
-                                .disabled(self.job.is_some())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.managed_folder_selection.clear();
-                                    cx.notify();
-                                })),
-                        )
-                        .child(
-                            danger_outline("delete-selected-folders", "Delete selected")
-                                .disabled(self.job.is_some())
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.confirm_selected_folders(window, cx)
-                                })),
-                        ),
-                )
-            })
+    }
+
+    fn toggle_managed_folder(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.job.is_some() {
+            return;
+        }
+        if self.managed_folder_selection.iter().any(|old| old == id) {
+            self.managed_folder_selection.retain(|old| old != id);
+        } else {
+            self.managed_folder_selection.push(id.to_owned());
+        }
+        cx.notify();
     }
 
     fn edit_folder(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -10193,7 +10203,10 @@ impl VaultUi {
         } else {
             String::new()
         };
-        let open = self.selected.as_ref() == Some(&id);
+        let selecting = self.selecting();
+        let checked = selecting && self.selected_items.contains(&id);
+        // While selecting, only the checked rows are highlighted.
+        let open = !selecting && self.selected.as_ref() == Some(&id);
         let group = SharedString::from(format!("item-row-group-{id}"));
         let actions_focus = window
             .use_keyed_state(
@@ -10238,21 +10251,23 @@ impl VaultUi {
             )
             .map(|el| {
                 if open {
-                    el.bg(rgb(design::BRAND))
+                    el.bg(rgb(design::ROW_OPEN))
+                } else if checked {
+                    el.bg(rgb(design::BRAND_SOFT))
                 } else {
-                    el.hover(|style| style.bg(rgb(design::BRAND_SOFT)))
+                    el.hover(|style| style.bg(rgb(design::ROW_HOVER)))
                 }
             })
             .when(!open && self.item_cursor.as_ref() == Some(&id), |el| {
                 el.border_color(rgb(design::BRAND))
             })
-            .when(self.selecting || !self.selected_items.is_empty(), |el| {
+            .when(selecting, |el| {
                 el.child(
                     Checkbox::new(SharedString::from(format!("item-select-{id}")))
                         .size(px(design::ROW_CONTROL_HEIGHT))
                         .justify_center()
                         .items_center()
-                        .checked(self.selected_items.contains(&id))
+                        .checked(checked)
                         .disabled(
                             self.job.is_some()
                                 || self.editor.is_some()
@@ -10261,7 +10276,7 @@ impl VaultUi {
                                     .as_ref()
                                     .is_some_and(|backend| backend.can_select_batch_item(&id))
                                 || (self.selected_items.len() >= server::MAX_BATCH_ITEMS
-                                    && !self.selected_items.contains(&id)),
+                                    && !checked),
                         )
                         .on_click(cx.listener(move |this, checked, _, cx| {
                             this.set_item_selection(&selection_id, *checked, cx);
@@ -10283,7 +10298,7 @@ impl VaultUi {
                             .w(px(design::LIST_WIDTH
                                 - 4. * design::SPACE_2
                                 - 5.
-                                - if self.selecting || !self.selected_items.is_empty() {
+                                - if selecting {
                                     design::ROW_CONTROL_HEIGHT + design::SPACE_2
                                 } else {
                                     0.
@@ -10292,7 +10307,10 @@ impl VaultUi {
                             .flex()
                             .items_center()
                             .gap(px(design::SPACE_3))
-                            .child(item_form_ui::icon_tile(item_form_ui::kind_icon(item.kind)))
+                            .child(
+                                item_form_ui::icon_tile(item_form_ui::kind_icon(item.kind))
+                                    .when(open || checked, |tile| tile.bg(rgb(0xffffff))),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -10305,11 +10323,7 @@ impl VaultUi {
                                             .w_full()
                                             .truncate()
                                             .font_weight(gpui::FontWeight::MEDIUM)
-                                            .text_color(rgb(if open {
-                                                0xffffff
-                                            } else {
-                                                design::HEADING
-                                            }))
+                                            .text_color(rgb(design::HEADING))
                                             .child(item.name.clone()),
                                     )
                                     .when(!subtitle.is_empty(), |el| {
@@ -10319,7 +10333,7 @@ impl VaultUi {
                                                 .truncate()
                                                 .text_size(px(design::FONT_CAPTION))
                                                 .text_color(rgb(if open {
-                                                    design::BRAND_SOFT
+                                                    design::BODY
                                                 } else {
                                                     MUTED
                                                 }))
@@ -10333,16 +10347,18 @@ impl VaultUi {
                                         .path("icons/row-menu-star.svg")
                                         .size(px(16.))
                                         .flex_none()
-                                        .text_color(rgb(if open {
-                                            0xffffff
-                                        } else {
-                                            design::BRAND
-                                        })),
+                                        .text_color(rgb(design::BRAND)),
                                 )
                             }),
                     )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        if this.navigate(cx) {
+                        if this.selecting() {
+                            // Unchecking the last row must not leave the mode.
+                            this.selecting = true;
+                            this.set_item_selection(&id, !this.selected_items.contains(&id), cx);
+                            this.item_cursor = Some(id.clone());
+                            this.item_list_focus.focus(window);
+                        } else if this.navigate(cx) {
                             this.select_item(Some(id.clone()));
                             // The arrow keys go on from the clicked row.
                             this.item_list_focus.focus(window);
@@ -10350,18 +10366,26 @@ impl VaultUi {
                         cx.notify();
                     })),
             )
-            .child(
-                // Opacity keeps an open row menu alive after the pointer leaves the row.
-                div()
-                    .track_focus(&actions_focus)
-                    .absolute()
-                    .right(px(design::SPACE_2))
-                    .rounded(px(design::CONTROL_RADIUS))
-                    .bg(rgb(design::BRAND_SOFT))
-                    .opacity(if actions_focused { 1. } else { 0. })
-                    .group_hover(group, |style| style.opacity(1.))
-                    .child(self.row_actions(item, cx)),
-            )
+            .when(!selecting, |el| {
+                el.child(
+                    // Opacity keeps an open row menu alive after the pointer leaves the row.
+                    div()
+                        .track_focus(&actions_focus)
+                        .absolute()
+                        .right(px(design::SPACE_2))
+                        .p(px(2.))
+                        .rounded(px(design::CONTROL_RADIUS))
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .bg(rgb(0xffffff))
+                        .shadow_sm()
+                        .opacity(if actions_focused { 1. } else { 0. })
+                        .group_hover(group, |style| style.opacity(1.))
+                        // The row's button lies below. Opening the row would expire the menu.
+                        .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .child(self.row_actions(item, cx)),
+                )
+            })
             .context_menu(move |menu, _, cx| {
                 row_menu_ui::context_popup(context_owner.clone(), context_id.clone(), menu, cx)
             });
@@ -10391,12 +10415,14 @@ impl VaultUi {
             })
             .map(|item| item.id.clone())
             .collect();
-        let selected_visible = visible
-            .iter()
-            .filter(|id| self.selected_items.contains(id))
-            .count();
-        let all_visible = !visible.is_empty() && selected_visible == visible.len();
-        let selecting = self.selecting || !self.selected_items.is_empty();
+        let all_visible =
+            !visible.is_empty() && visible.iter().all(|id| self.selected_items.contains(id));
+        let selecting = self.selecting();
+        // The marked row shows where the keyboard is; the frame stands in when there is none.
+        let row_marked = rows.iter().any(|index| {
+            let id = Some(&self.data.items[*index].id);
+            self.item_cursor.as_ref() == id || !selecting && self.selected.as_ref() == id
+        });
         div()
             .flex_1()
             .min_w_0()
@@ -10417,82 +10443,40 @@ impl VaultUi {
                         ),
                     )
                     .child(self.folder_filter(cx))
-                    .child(
-                        toolbar_icon(
-                            "select-items",
-                            "icons/check.svg",
-                            if selecting {
-                                "Stop selecting items"
-                            } else {
-                                "Select items"
-                            },
+                    // While selecting, the bar below has Done instead.
+                    .when(!selecting, |el| {
+                        el.child(
+                            toolbar_icon("select-items", "icons/check.svg", "Select items")
+                                .disabled(self.job.is_some() || self.editor.is_some())
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.selecting = true;
+                                    cx.notify();
+                                })),
                         )
-                        .when(selecting, |button| {
-                            button.tint(design::BRAND).bg(rgb(design::BRAND_SOFT))
-                        })
-                        .disabled(self.job.is_some() || self.editor.is_some())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.selecting = !selecting;
-                            this.selected_items.clear();
-                            cx.notify();
-                        })),
-                    ),
+                    }),
             )
-            .when(selecting || self.filter == Filter::Trash, |el| {
+            .when(selecting, |el| {
+                el.child(self.selection_header(visible, all_visible, cx))
+            })
+            .when(!selecting && self.filter == Filter::Trash, |el| {
                 el.child(
                     div()
                         .px(px(design::SPACE_4))
                         .pb(px(design::SPACE_2))
                         .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(div().when(selecting, |el| {
-                            el.child(
-                                select_all("select-visible-items", selected_visible, all_visible)
-                                    .tooltip("Select or clear visible items (maximum 500)")
-                                    .disabled(
-                                        self.job.is_some()
-                                            || self.editor.is_some()
-                                            || visible.is_empty(),
-                                    )
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        if this.job.is_some() || this.editor.is_some() {
-                                            return;
-                                        }
-                                        if this.selected_items.len() >= server::MAX_BATCH_ITEMS {
-                                            this.selected_items.clear();
-                                        } else if all_visible {
-                                            this.selected_items.retain(|id| !visible.contains(id));
-                                        } else {
-                                            for id in &visible {
-                                                if this.selected_items.len()
-                                                    == server::MAX_BATCH_ITEMS
-                                                {
-                                                    break;
-                                                }
-                                                if !this.selected_items.contains(id) {
-                                                    this.selected_items.push(id.clone());
-                                                }
-                                            }
-                                        }
-                                        cx.notify();
-                                    })),
-                            )
-                        }))
-                        .when(self.filter == Filter::Trash, |el| {
-                            el.child(
-                                danger_outline("empty-trash", "Empty trash")
-                                    .compact()
-                                    .disabled(
-                                        self.job.is_some()
-                                            || self.editor.is_some()
-                                            || !self.data.items.iter().any(|item| item.trash),
-                                    )
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.confirm_empty_trash(window, cx)
-                                    })),
-                            )
-                        }),
+                        .justify_end()
+                        .child(
+                            danger_outline("empty-trash", "Empty trash")
+                                .compact()
+                                .disabled(
+                                    self.job.is_some()
+                                        || self.editor.is_some()
+                                        || !self.data.items.iter().any(|item| item.trash),
+                                )
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.confirm_empty_trash(window, cx)
+                                })),
+                        ),
                 )
             })
             .child(
@@ -10502,7 +10486,9 @@ impl VaultUi {
                     .track_focus(&self.item_list_focus)
                     .border_1()
                     .border_color(gpui::rgba(0))
-                    .focus(|style| style.border_color(rgb(design::BRAND)))
+                    .when(!row_marked, |el| {
+                        el.focus(|style| style.border_color(rgb(design::BRAND)))
+                    })
                     .on_action(cx.listener(|this, _: &PreviousVaultRow, window, cx| {
                         this.move_item_cursor(ItemMove::Previous, window, cx);
                     }))
@@ -10597,127 +10583,138 @@ impl VaultUi {
                     }),
             )
             .when(!self.selected_items.is_empty(), |el| {
+                el.child(self.selection_actions(cx))
+            })
+    }
+
+    fn selecting(&self) -> bool {
+        self.selecting || !self.selected_items.is_empty()
+    }
+
+    fn stop_selecting(&mut self, cx: &mut Context<Self>) {
+        self.selecting = false;
+        self.selected_items.clear();
+        cx.notify();
+    }
+
+    /// Its checkbox lines up with those of the rows.
+    fn selection_header(
+        &self,
+        visible: Vec<String>,
+        all_visible: bool,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let busy = self.job.is_some() || self.editor.is_some();
+        let count = self.selected_items.len();
+        div()
+            .pl(px(2. * design::SPACE_2 + 1.))
+            .pr(px(design::SPACE_4))
+            .py(px(design::SPACE_1))
+            .flex()
+            .items_center()
+            .justify_between()
+            .border_y_1()
+            .border_color(rgb(LINE))
+            .bg(rgb(design::BACKGROUND))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(design::SPACE_2))
+                    .child(
+                        select_box(
+                            "select-visible-items",
+                            all_visible,
+                            busy || visible.is_empty(),
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.job.is_some() || this.editor.is_some() {
+                                return;
+                            }
+                            this.selecting = true;
+                            if this.selected_items.len() >= server::MAX_BATCH_ITEMS {
+                                this.selected_items.clear();
+                            } else if all_visible {
+                                this.selected_items.retain(|id| !visible.contains(id));
+                            } else {
+                                for id in &visible {
+                                    if this.selected_items.len() == server::MAX_BATCH_ITEMS {
+                                        break;
+                                    }
+                                    if !this.selected_items.contains(id) {
+                                        this.selected_items.push(id.clone());
+                                    }
+                                }
+                            }
+                            cx.notify();
+                        })),
+                    )
+                    .child(selected_count(count)),
+            )
+            .child(
+                text_link("stop-selecting", "Done")
+                    .disabled(busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.stop_selecting(cx))),
+            )
+    }
+
+    /// One row of equal buttons for what every selected item allows.
+    fn selection_actions(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let actions: Vec<_> = [
+            BatchAction::Move,
+            BatchAction::Assign,
+            BatchAction::Archive,
+            BatchAction::Unarchive,
+            BatchAction::Lifecycle(server::BatchLifecycle::Restore),
+            BatchAction::Lifecycle(if self.filter == Filter::Trash {
+                server::BatchLifecycle::Delete
+            } else {
+                server::BatchLifecycle::Trash
+            }),
+        ]
+        .into_iter()
+        .filter(|action| {
+            self.backend
+                .as_ref()
+                .is_some_and(|backend| action.available(backend, &self.selected_items))
+        })
+        .collect();
+        div()
+            .p(px(design::SPACE_2))
+            .flex()
+            .gap(px(design::SPACE_1))
+            .border_t_1()
+            .border_color(rgb(LINE))
+            .when(actions.is_empty(), |el| {
                 el.child(
                     div()
-                        .p(px(design::SPACE_3))
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(design::SPACE_2))
-                        .border_t_1()
-                        .border_color(rgb(LINE))
-                        .bg(rgb(design::BRAND_SOFT))
-                        .child(
-                            div()
-                                .flex_1()
-                                .child(format!("{} selected", self.selected_items.len())),
-                        )
-                        .child(
-                            action("clear-item-selection", "Clear selection")
-                                .disabled(self.job.is_some() || self.editor.is_some())
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.selected_items.clear();
-                                    cx.notify();
-                                })),
-                        )
-                        .when(
-                            self.backend.as_ref().is_some_and(|backend| {
-                                backend.can_move_batch(&self.selected_items)
-                            }),
-                            |el| {
-                                el.child(
-                                    action("move-selected-items", "Add to folder")
-                                        .disabled(self.job.is_some() || self.editor.is_some())
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.begin_item_batch(BatchAction::Move, window, cx)
-                                        })),
-                                )
-                            },
-                        )
-                        .when(
-                            self.backend.as_ref().is_some_and(|backend| {
-                                BatchAction::Assign.available(backend, &self.selected_items)
-                            }),
-                            |el| {
-                                el.child(
-                                    action("assign-selected-collections", "Assign to collections")
-                                        .disabled(self.job.is_some() || self.editor.is_some())
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.begin_item_batch(BatchAction::Assign, window, cx)
-                                        })),
-                                )
-                            },
-                        )
-                        .children(
-                            [
-                                server::BatchLifecycle::Restore,
-                                if self.filter == Filter::Trash {
-                                    server::BatchLifecycle::Delete
-                                } else {
-                                    server::BatchLifecycle::Trash
-                                },
-                            ]
-                            .into_iter()
-                            .filter_map(|operation| {
-                                let action = BatchAction::Lifecycle(operation);
-                                self.backend
-                                    .as_ref()
-                                    .filter(|backend| {
-                                        action.available(backend, &self.selected_items)
-                                    })
-                                    .map(|_| {
-                                        AppButton::new(
-                                            SharedString::from(format!("batch-{operation:?}")),
-                                            if action.dangerous() {
-                                                Look::DangerOutline
-                                            } else {
-                                                Look::Secondary
-                                            },
-                                        )
-                                        .label(action.label())
-                                        .disabled(self.job.is_some() || self.editor.is_some())
-                                        .on_click(
-                                            cx.listener(move |this, _, window, cx| {
-                                                this.begin_item_batch(action, window, cx)
-                                            }),
-                                        )
-                                    })
-                            }),
-                        )
-                        .when(
-                            self.backend.as_ref().is_some_and(|backend| {
-                                backend.can_archive_batch(&self.selected_items, true)
-                            }),
-                            |el| {
-                                el.child(
-                                    action("archive-selected-items", "Archive")
-                                        .disabled(self.job.is_some() || self.editor.is_some())
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.begin_item_batch(BatchAction::Archive, window, cx)
-                                        })),
-                                )
-                            },
-                        )
-                        .when(
-                            self.backend.as_ref().is_some_and(|backend| {
-                                backend.can_archive_batch(&self.selected_items, false)
-                            }),
-                            |el| {
-                                el.child(
-                                    action("unarchive-selected-items", "Unarchive")
-                                        .disabled(self.job.is_some() || self.editor.is_some())
-                                        .on_click(cx.listener(|this, _, window, cx| {
-                                            this.begin_item_batch(
-                                                BatchAction::Unarchive,
-                                                window,
-                                                cx,
-                                            )
-                                        })),
-                                )
-                            },
-                        ),
+                        .p(px(design::SPACE_2))
+                        .text_color(rgb(MUTED))
+                        .child("These items have no action in common."),
                 )
             })
+            .children(actions.into_iter().map(|action| {
+                let (icon, name) = action.short();
+                AppButton::new(SharedString::from(format!("batch-{name}")), Look::Plain)
+                    .flex_1()
+                    .h(px(52.))
+                    .px_0()
+                    .tooltip(action.label())
+                    .when(action.dangerous(), |button| button.tint(design::DANGER))
+                    .disabled(self.job.is_some() || self.editor.is_some())
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .gap(px(design::SPACE_1))
+                            .child(gpui_component::Icon::default().path(icon).size(px(18.)))
+                            .child(div().text_size(px(design::FONT_CAPTION)).child(name)),
+                    )
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.begin_item_batch(action, window, cx)
+                    }))
+            }))
     }
 }
 
@@ -10796,7 +10793,7 @@ impl Render for VaultUi {
         let body = if let Some(approval) = approval {
             approval
         } else if !self.opened {
-            self.auth(cx).into_any_element()
+            self.auth(cx)
         } else {
             let rows = (self.page == "Vault").then(|| self.search_rows(true));
             let count = rows
@@ -10862,6 +10859,22 @@ impl Render for VaultUi {
             .on_action(cx.listener(|this, _: &CloseDetails, window, cx| {
                 if !window.has_active_dialog(cx)
                     && this.page == "Vault"
+                    && this.editor.is_none()
+                    && this.job.is_none()
+                    && this.selecting()
+                {
+                    this.stop_selecting(cx);
+                    cx.stop_propagation();
+                } else if !window.has_active_dialog(cx)
+                    && this.page == "My folders"
+                    && this.job.is_none()
+                    && !this.managed_folder_selection.is_empty()
+                {
+                    this.managed_folder_selection.clear();
+                    cx.notify();
+                    cx.stop_propagation();
+                } else if !window.has_active_dialog(cx)
+                    && this.page == "Vault"
                     && (this.editor.is_some() || this.selected.is_some())
                 {
                     if this.editor.is_some() {
@@ -10893,9 +10906,7 @@ impl Render for VaultUi {
                             if self.opened
                                 && (self.editor.is_some()
                                     || self.page == "Send" && self.send.is_open()
-                                    || self.page == "Vault" && !self.selected_items.is_empty()
-                                    || self.page == "My folders"
-                                        && !self.managed_folder_selection.is_empty())
+                                    || self.page == "Vault" && !self.selected_items.is_empty())
                             {
                                 72.
                             } else {

@@ -9,6 +9,13 @@ pub const BRAND: u32 = 0x175ddc;
 pub const DISABLED: u32 = 0x8a99ae;
 pub const DANGER: u32 = 0xc62828;
 pub const BRAND_SOFT: u32 = 0xeef6ff;
+/// Hover and pressed fill of quiet controls, visible on white and on [`BACKGROUND`].
+pub const HOVER: u32 = 0xe8eef6;
+pub const PRESSED: u32 = 0xd9e3ef;
+/// List rows: under the pointer, and the open one.
+pub const ROW_HOVER: u32 = 0xf1f5f9;
+pub const ROW_OPEN: u32 = 0xdbeafe;
+pub const SUCCESS: u32 = 0x15803d;
 pub const NAV: u32 = 0x162455;
 pub const NAV_SELECTED: u32 = 0x0d43af;
 /// Counts and headings on the dark navigation.
@@ -102,6 +109,7 @@ impl gpui::AssetSource for NativeAssets {
             "icons/nav-import.svg"=>include_bytes!("../assets/icons/nav-import.svg"),
             "icons/nav-export.svg"=>include_bytes!("../assets/icons/nav-export.svg"),
             "icons/nav-settings.svg"=>include_bytes!("../assets/icons/nav-settings.svg"),
+            "icons/nav-sign-out.svg"=>include_bytes!("../assets/icons/nav-sign-out.svg"),
             _=>return Ok(None),
         };
         Ok(Some(std::borrow::Cow::Borrowed(svg)))
@@ -160,6 +168,7 @@ impl gpui::AssetSource for NativeAssets {
             "icons/nav-import.svg",
             "icons/nav-export.svg",
             "icons/nav-settings.svg",
+            "icons/nav-sign-out.svg",
         ]
         .into_iter()
         .filter(|name| name.starts_with(path))
@@ -253,10 +262,14 @@ pub fn configure_gpui(cx: &mut gpui::App) -> anyhow::Result<()> {
     theme.colors.danger_active = rgb(0x8c1919).into();
     theme.colors.danger_foreground = rgb(0xffffff).into();
     theme.colors.secondary_hover = rgb(BRAND_SOFT).into();
+    theme.colors.secondary_active = rgb(ROW_OPEN).into();
     theme.colors.secondary_foreground = rgb(BODY).into();
     theme.colors.ring = rgb(BRAND).into();
     theme.colors.accent = rgb(BRAND_SOFT).into();
     theme.colors.muted = rgb(BACKGROUND).into();
     theme.colors.muted_foreground = rgb(MUTED).into();
+    // One translucent slate reads as quiet on the dark navigation and on white.
+    theme.colors.scrollbar_thumb = gpui::rgba((DISABLED << 8) | 0x73).into();
+    theme.colors.scrollbar_thumb_hover = gpui::rgba((DISABLED << 8) | 0xcc).into();
     Ok(())
 }

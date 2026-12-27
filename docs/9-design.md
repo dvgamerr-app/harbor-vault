@@ -117,6 +117,8 @@ Native driver ตรวจจริง 27 frames พร้อม HTTPS Save/Sync
 | Sidebar 260px | All items/Favorites → Categories → Folders (จัดการ/เพิ่ม, No folder) → Vaults เมื่อมีองค์กร → Stored (Archive/Trash) → Tools; ตัวนับชิดขวา |
 | แถบบน | ชื่อหน้าและจำนวนรายการ, Sync (บัญชี server), Lock, Add; หน้าโฟลเดอร์แสดง breadcrumb กับปุ่มจัดการแทนชื่อ |
 | รายการ 380px (`LIST_WIDTH`) | ค้นหา, กรองโฟลเดอร์, เปิดโหมดเลือกหลายรายการ; แถวมีไอคอน ชื่อ ชื่อผู้ใช้ และดาว; ปุ่มลัดของแถวแสดงเมื่อชี้เมาส์ และคลิกขวาได้เหมือนเดิม |
+| หน้า Lock | `src/gpui_quick_unlock.rs` `unlock_card`: ถามเฉพาะบัญชีที่ใช้อยู่ ด้วยช่อง PIN, Windows Hello หรือ master password; Windows Hello เปิดเองหนึ่งครั้งต่อการล็อกเมื่อหน้าต่าง active และเพิ่งมี input; ไม่มีฟอร์มเพิ่มบัญชี (อยู่ใน More options → Use another account); บัญชีอื่นในเครื่องอยู่ใต้ "or switch to" |
+| โหมดเลือกหลายรายการ | แถบใต้ช่องค้นหามี checkbox เลือกทั้งหมด จำนวนที่เลือก และ Done (หรือ Escape) เพื่อออก; คลิกที่ใดก็ได้ในแถวเพื่อเลือก แถวที่เลือกเป็นพื้นฟ้าอ่อน และปุ่มลัดของแถวซ่อน; แถบล่างเป็นปุ่มไอคอนพร้อมชื่อแถวเดียว กว้างเท่ากัน แสดงเฉพาะคำสั่งที่ทำได้กับทุกรายการที่เลือก; หน้า My folders ใช้ checkbox จำนวน และ Done แบบเดียวกัน แต่วาง Delete ไว้ในแถบหัวตาราง |
 | รายละเอียด | แสดงข้างรายการตลอด ไม่ใช่ overlay; ยังไม่เลือกแสดงคำแนะนำ; เนื้อหากว้างไม่เกิน 900px (`DETAILS_MAX_WIDTH`) ยกเว้น Secure note ที่เต็มพื้นที่; ฟอร์มสร้าง/แก้ใช้พื้นที่เดียวกัน |
 
 Escape ยกเลิกการเลือกเมื่อไม่มี dialog ซ้อน; dirty draft ยังคงปิดไม่ได้ และ Lock ล้างพื้นที่นี้
@@ -168,8 +170,12 @@ Feature: หน้าจอ native · MVP: หน้าที่มีอยู�
 | Shape | card 12–16px; control ≥36px | ฟอร์ม ปุ่ม และตาราง |
 | Sidebar | 260px สำหรับ native | ลดจากต้นแบบ 296px เพื่อให้ drawer ใช้ได้ในหน้าต่างขั้นต่ำ |
 
-Item row hover: พื้นหลัง #eef6ff ติดทั้งแถว 56px ตั้งแต่ Select ถึง My folder
-ปุ่มชื่อโปร่งใสใน hover/pressed; tooltip/focus และการเปิดรายการใช้ปุ่มเดิม
+Item row hover: พื้นหลัง #f1f5f9; รายการที่เปิดอยู่ใช้ #dbeafe กับตัวอักษรสีเข้ม
+Copy และ More options ลอยบนแผ่นขาวทางขวา คลิกตรงนั้นไม่เปิดรายการ; ปุ่มเรียบ hover #e8eef6
+
+Scrollbar: #8a99ae โปร่งแสง 45% (hover 80%) ใช้ได้ทั้งบนเมนูสีเข้มและพื้นขาว
+
+Toast: แสดงเฉพาะสำเร็จ ไม่สำเร็จ และคำเตือน; งานที่กำลังทำแสดงที่หัวหน้า Vault; คำแนะนำหรือการยกเลิกเองไม่ขึ้น toast; หน้า sign-in ใช้ toast เดียวกันทั้ง error และคำเตือน
 
 ## หน้าที่ต้องใช้ชุดเดียวกัน
 
@@ -206,9 +212,9 @@ query ที่ขยายเกิน 1,000,000 work steps คืน error; eg
 | Windows window | จำ monitor/ตำแหน่ง/ขนาดหลังหยุดย้าย/resize 400 ms และ accepted close; LOCALAPPDATA/Harbor Vault ร่วมทุก build | เอา forced monitor 2 ออก | รับ legacy ข้าง exe เมื่อ shared ยังไม่มี; normal bounds ขณะ minimized/maximized; relative position เมื่อ work area ย้าย; disconnected/offscreen คืน primary; first launch OS default; metadata/path error เปิด UI พร้อม persistent notice แยกจาก auth และเก็บไฟล์เดิม |
 | Server US / EU / self-hosted / TOTP / cached unlock | มี พร้อม new-device OTP/Resend/Authenticator continuation | direct/TOTP/cached เดิม | environment selector, native verification card, inline error และ Cancel/timeout |
 | Saved account picker / Switch accounts | native popover แสดง email/server/Locked/Unlocked, MRU และ max-five | กรอก identity เดิม | Switch/Add เก็บ session/idle เดิมโดยไม่ Lock; confirmation/dirty/Settings/password hint guards คงบัญชีเดิม และ cancel navigation ล็อก target จริง |
-| เปิดบัญชีล่าสุด / next account | กลับหน้า Unlock ของ identity ที่จำไว้; Sign out ไปบัญชีที่เหลือหรือ local | reference เดิม | password ว่างเสมอ; ไม่ auto-auth; settings failure เป็นข้อความแยกจาก auth failure |
+| เปิดบัญชีล่าสุด / next account | กลับหน้า Unlock ของ identity ที่จำไว้; Sign out ไปบัญชีที่เหลือหรือ local | reference เดิม | password ว่างเสมอ; ไม่ auto-auth ยกเว้น Windows Hello ที่เปิดไว้; settings failure เป็นข้อความแยกจาก auth failure |
 | All items / favorites / item types / trash | มี | มี | navy sidebar, search, ตาราง, empty และ no results |
-| Item selection / batch bar | 56px virtual rows, native checkboxes, All/Some, 500 cap, count/Clear/Add to folder/Archive/Unarchive/Trash/Restore/Delete footer | ไม่มี batch UI ใหม่ | list focus มี Arrow/Home/End cursor และ scroll ตามผลค้นหา, Enter ใช้ drawer/reprompt เดิม, Space ใช้ live permission/500 cap; Tab/Enter/Space ของ row controls คงเดิม ส่วน full tree/platform a11y ยังขาด |
+| Item selection / batch bar | 56px virtual rows, native checkboxes, select all, 500 cap, count/Done, Add to folder/Archive/Unarchive/Trash/Restore/Delete footer | ไม่มี batch UI ใหม่ | list focus มี Arrow/Home/End cursor และ scroll ตามผลค้นหา, Enter ใช้ drawer/reprompt เดิม, Space ใช้ live permission/500 cap; Tab/Enter/Space ของ row controls คงเดิม ส่วน full tree/platform a11y ยังขาด |
 | Item batch dialog | shared verify→named confirmation สำหรับ Archive/Trash/Delete; Add to folder ใช้ searchable selector/No folder/Save; Restore/Unarchive direct หลัง optional verify | flow เดิม | 520px, danger สำหรับ Trash/Delete, focus context คืนหลังเปลี่ยน password input; Enter/Escape ผ่าน native regression |
 | Archive | sidebar/count, Archived badge, named confirm/Cancel, Unarchive และ empty state | filter/read และ archived form save; ไม่มี action Archive ใหม่ | active scopes ซ่อน archived; Trash แสดง archived ที่ถูกลบ; expired account แสดง Unarchive and save |
 | My folders | chip ข้าง Search, option-search, nested rows/chevrons/partial, subtree counts, No folder ก่อน | ไม่มี chip ใหม่ | parent เลือกทั้ง subtree; roving Tab เดียว, Arrow/Home/End + Left/Right/Enter/Space/*, focus ring และ scroll ตามแถว; Clear footer คืน row/search focus; ปิดเมนูล้าง option-search, Escape คืน Search; OS ARIA/a11y ยังไม่รับรอง |
