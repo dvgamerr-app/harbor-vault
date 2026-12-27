@@ -16,6 +16,18 @@ jobs:
       install_command: "true" # Qlty needs no project dependencies
       sarif_upload: false
 
+  rust:
+    # The app is built for Windows.
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
   report:
     needs: [quality]
     if: always() # the comment matters most when a check fails
