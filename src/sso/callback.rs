@@ -119,6 +119,8 @@ impl Callback {
             return Ok(None);
         };
         ensure!(peer.ip().is_loopback(), "SSO callback must use localhost");
+        // Windows hands the listener's non-blocking mode on, which would drop a slow request.
+        stream.set_nonblocking(false)?;
         stream.set_read_timeout(Some(Duration::from_secs(2)))?;
         stream.set_write_timeout(Some(Duration::from_secs(2)))?;
         let parsed = self.read_callback(&mut stream);

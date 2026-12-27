@@ -41,7 +41,12 @@ pub fn generate(seed: &str, unix_seconds: u64) -> Result<Code> {
                         _ => hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY,
                     };
                 }
-                "digits" => digits = value.parse::<u32>().unwrap_or(6).min(10),
+                "digits" => {
+                    digits = match value.parse::<u32>() {
+                        Ok(0) | Err(_) => 6,
+                        Ok(count) => count.min(10),
+                    }
+                }
                 "period" => period = value.parse::<u32>().unwrap_or(30).max(1),
                 _ => {}
             }

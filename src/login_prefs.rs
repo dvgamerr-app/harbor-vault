@@ -23,7 +23,8 @@ fn file(base: &Path) -> std::path::PathBuf {
 
 /// Returns absent settings only when no file exists; damaged settings remain on disk.
 pub fn load(base: &Path) -> Result<Option<LoginPrefs>> {
-    let file = match fs::File::open(file(base)) {
+    let path = file(base);
+    let file = match fs::File::open(&path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error).context("Cannot open sign-in settings"),
@@ -35,7 +36,7 @@ pub fn load(base: &Path) -> Result<Option<LoginPrefs>> {
     ensure!(bytes.len() <= MAX_BYTES, "Sign-in settings are too large");
     serde_json::from_slice(&bytes)
         .map(Some)
-        .context("Invalid sign-in settings")
+        .with_context(|| format!("Invalid sign-in settings in {}", path.display()))
 }
 
 /// Replaces valid settings only after the complete new contents have been flushed.

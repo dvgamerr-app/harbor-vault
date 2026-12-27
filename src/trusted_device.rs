@@ -91,30 +91,38 @@ impl Store {
         };
         let mut bytes = Vec::new();
         file.take(MAX_FILE as u64 + 1).read_to_end(&mut bytes)?;
+        // A damaged proof can never open again; without it the account asks for approval.
+        match store.read_secret(&bytes) {
+            Ok(secret) => store.secret = secret,
+            Err(error) => eprintln!("Ignoring an unusable trusted-device proof: {error:#}"),
+        }
+        Ok(store)
+    }
+    fn read_secret(&self, bytes: &[u8]) -> Result<Secret> {
         ensure!(
             bytes.len() <= MAX_FILE,
             "Trusted-device proof exceeds its size limit"
         );
         let envelope: Envelope =
-            serde_json::from_slice(&bytes).context("Invalid trusted-device proof")?;
+            serde_json::from_slice(bytes).context("Invalid trusted-device proof")?;
         ensure!(
-            envelope.version == 1 && envelope.binding == store.binding,
+            envelope.version == 1 && envelope.binding == self.binding,
             "Trusted-device identity does not match"
         );
         let sealed = STANDARD
             .decode(envelope.sealed)
             .context("Invalid trusted-device encoding")?;
-        let plaintext = device_seal::open(&sealed, &store.entropy()?)?;
+        let plaintext = device_seal::open(&sealed, &self.entropy()?)?;
         ensure!(
             plaintext.len() <= 16 * 1024,
             "Trusted-device secret exceeds its size limit"
         );
-        store.secret = serde_json::from_slice(&plaintext)
+        let secret: Secret = serde_json::from_slice(&plaintext)
             .context("Invalid protected trusted-device secret")?;
-        if let Some(key) = &store.secret.key {
+        if let Some(key) = &secret.key {
             validate_key(key)?;
         }
-        Ok(store)
+        Ok(secret)
     }
     fn entropy(&self) -> Result<Vec<u8>> {
         let mut value = b"harbor-vault-trusted-device-v1\0".to_vec();

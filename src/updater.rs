@@ -16,6 +16,7 @@ use std::{
 
 const SETUP_LIMIT: u64 = 200 * 1024 * 1024;
 const SMALL_LIMIT: u64 = 1024 * 1024;
+const SETUP_FILE: &str = "harbor-vault-setup.exe";
 
 /// Where updates come from and the key that must have signed them.
 #[derive(Clone)]
@@ -144,9 +145,21 @@ pub fn download(source: &Source, release: &Release, folder: &Path) -> Result<Pat
         .ok()
         .context("The update is not signed by the publisher and was not installed")?;
     fs::create_dir_all(folder)?;
-    let path = folder.join("harbor-vault-setup.exe");
+    let path = folder.join(SETUP_FILE);
     fs::write(&path, setup).context("Cannot save the update")?;
     Ok(path)
+}
+
+/// Removes the installer of an earlier update.
+pub fn clean() {
+    let removed = folder().and_then(|folder| Ok(fs::remove_file(folder.join(SETUP_FILE))?));
+    if let Err(error) = removed
+        && error
+            .downcast_ref::<std::io::Error>()
+            .is_none_or(|error| error.kind() != std::io::ErrorKind::NotFound)
+    {
+        eprintln!("Cannot remove the used update installer: {error:#}");
+    }
 }
 
 /// Folder for the downloaded installer.

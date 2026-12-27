@@ -1,6 +1,7 @@
 //! Unauthenticated password-hint requests and the source two-step recovery handoff.
 use crate::server::{Endpoints, Session};
 use anyhow::{Context, Result, ensure};
+use std::io::Read;
 
 /// Validates the source hint form without changing the entered email's case or content.
 pub fn validate_hint_email(email: &str) -> Result<()> {
@@ -21,12 +22,20 @@ pub fn request_password_hint(address: &str, email: &str) -> Result<()> {
         .json(&serde_json::json!({"email":email}))
         .send()
         .context("Cannot reach server for password hint")?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    // A server without email answers with the hint itself in this message.
+    let mut bytes = zeroize::Zeroizing::new(Vec::new());
+    response.take(64 * 1024).read_to_end(&mut bytes)?;
+    let reply: serde_json::Value = serde_json::from_slice(&bytes).unwrap_or_default();
+    let reason = crate::server::failure_reason(&reply);
     ensure!(
-        response.status().is_success(),
-        "Password hint request failed (HTTP {}). Try again.",
-        response.status()
+        !reason.is_empty(),
+        "Password hint request failed (HTTP {status}). Try again."
     );
-    Ok(())
+    anyhow::bail!("Server answered the hint request: {reason}")
 }
 
 /// Checks that a server answers its public config endpoint; sends no credentials.

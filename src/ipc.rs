@@ -303,12 +303,14 @@ impl fmt::Debug for Host {
     }
 }
 impl Host {
-    /// Starts a scoped native host on the current Tokio runtime; clients start separately.
+    /// Starts a scoped native host on the current Tokio runtime; clients start separately. Only the
+    /// proxy installed beside this program may connect.
     /// # Errors
     /// Reports pipe/security creation failure without registering any browser host.
     pub fn start(scope: &Path) -> Result<Self> {
         let (events, received) = mpsc::channel(native_messaging::CHANNEL_CAPACITY);
-        let server = Server::start(scope, events)?;
+        let proxy = crate::browser_host::proxy()?;
+        let server = Server::start(scope, Some(proxy), events)?;
         let (commands, input) = mpsc::channel(native_messaging::CHANNEL_CAPACITY);
         let (main, _) = broadcast::channel(native_messaging::CHANNEL_CAPACITY);
         let (renderer, _) = broadcast::channel(native_messaging::CHANNEL_CAPACITY);

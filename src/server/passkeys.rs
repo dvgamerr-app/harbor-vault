@@ -19,6 +19,7 @@ impl Session {
             .filter(|item| {
                 item.kind == Kind::Login
                     && !item.trash
+                    && !item.archived
                     && self.item_access(&item.id) != ItemAccess::Denied
             })
             .filter_map(|item| {

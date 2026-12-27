@@ -222,8 +222,9 @@ impl Session {
         self.refresh_access()?;
         control.check()?;
         let sent = (|| {
-            let reply = self.client.post(format!("{}/sends/file/v2", self.endpoints.api))
-                .bearer_auth(self.access.as_str()).json(prepared.request()).send()
+            let reply = self.authorized(|session| session.client
+                .post(format!("{}/sends/file/v2", session.endpoints.api))
+                .json(prepared.request()))
                 .map_err(|error| anyhow::anyhow!(error.without_url()))
                 .context("File Send slot request failed; the server may have accepted it. Sync before retrying")?;
             if !reply.status().is_success() {

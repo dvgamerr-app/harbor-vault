@@ -362,13 +362,12 @@ impl Session {
     fn attachment_url(&mut self, id: &str, attachment_id: &str, cached: &Value) -> Result<Url> {
         self.refresh_access()?;
         let metadata = self
-            .client
-            .get(format!(
-                "{}/ciphers/{id}/attachment/{attachment_id}",
-                self.endpoints.api
-            ))
-            .bearer_auth(self.access.as_str())
-            .send()
+            .authorized(|session| {
+                session.client.get(format!(
+                    "{}/ciphers/{id}/attachment/{attachment_id}",
+                    session.endpoints.api
+                ))
+            })
             .context("Cannot get attachment download information")?;
         if metadata.status() == reqwest::StatusCode::NOT_FOUND {
             file_url(cached)

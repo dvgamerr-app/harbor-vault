@@ -1,5 +1,5 @@
 #![allow(non_snake_case, reason = "names from the Windows headers")]
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use ciborium::value::Value;
 use harbor_vault::{
@@ -31,9 +31,9 @@ use windows::{
         },
         System::Com::{
             CLSCTX_LOCAL_SERVER, COINIT_MULTITHREADED, CoInitializeEx, CoInitializeSecurity,
-            CoRegisterClassObject, CoSuspendClassObjects, CoTaskMemAlloc, EOAC_NONE, IClassFactory,
-            IClassFactory_Impl, REGCLS_MULTIPLEUSE, RPC_C_AUTHN_LEVEL_DEFAULT,
-            RPC_C_IMP_LEVEL_IDENTIFY,
+            CoRegisterClassObject, CoResumeClassObjects, CoSuspendClassObjects, CoTaskMemAlloc,
+            EOAC_NONE, IClassFactory, IClassFactory_Impl, REGCLS_MULTIPLEUSE,
+            RPC_C_AUTHN_LEVEL_DEFAULT, RPC_C_IMP_LEVEL_IDENTIFY,
         },
     },
     core::{BOOL, GUID, HRESULT, IUnknown, Interface, Ref, implement, interface},
@@ -427,7 +427,9 @@ fn serve() -> Result<()> {
                 log("Idle, exiting");
                 return Ok(());
             }
-            bail!("Windows connected while the provider was exiting");
+            // Windows connected meanwhile, so this process keeps serving.
+            // SAFETY: COM is initialized.
+            unsafe { CoResumeClassObjects() }?;
         }
     }
 }

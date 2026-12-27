@@ -1,4 +1,5 @@
 //! Local Windows pipe listener and native-host proxy; neither registers a browser host.
+mod client;
 mod security;
 use super::{Announcement, CHANNEL_CAPACITY, MAX_FRAME_BYTES, read_frame, write_frame};
 use anyhow::{Context, Result, ensure};
@@ -74,6 +75,7 @@ impl fmt::Debug for Event {
 type Clients = Arc<Mutex<HashMap<ClientId, mpsc::Sender<String>>>>;
 struct Listener {
     name: String,
+    program: Option<PathBuf>,
     security: Security,
     clients: Clients,
     broadcasts: broadcast::Sender<String>,
@@ -103,10 +105,15 @@ pub struct Server {
     task: Option<JoinHandle<Result<()>>>,
 }
 impl Server {
-    /// Starts on the current Tokio runtime, rejecting a pre-existing pipe instance.
+    /// Starts on the current Tokio runtime, rejecting a pre-existing pipe instance. Only processes
+    /// of `program` may connect when it is given.
     /// # Errors
     /// Reports invalid scope, security descriptor and pipe creation failures before returning.
-    pub fn start(scope: &Path, events: mpsc::Sender<Event>) -> Result<Self> {
+    pub fn start(
+        scope: &Path,
+        program: Option<PathBuf>,
+        events: mpsc::Sender<Event>,
+    ) -> Result<Self> {
         let name = pipe_name(scope)?;
         let security = Security::current_user()?;
         let first = security.create(&name, true)?;
@@ -115,6 +122,7 @@ impl Server {
         let (stop, stopped) = watch::channel(false);
         let listener = Listener {
             name: name.clone(),
+            program,
             security,
             clients: clients.clone(),
             broadcasts: broadcast.clone(),
@@ -225,6 +233,7 @@ async fn event(
 async fn listen(mut pending: NamedPipeServer, listener: Listener) -> Result<()> {
     let Listener {
         name,
+        program,
         security,
         clients,
         broadcasts,
@@ -240,8 +249,22 @@ async fn listen(mut pending: NamedPipeServer, listener: Listener) -> Result<()> 
                 _=canceled(stopped.clone())=>break,
                 result=pending.connect()=>{
                     result.context("Cannot accept native client")?;
-                    let replacement=security.create(&name,false)?;
+                    // Too many open connections must not end the listener; one closes sooner or later.
+                    let replacement=loop {
+                        match security.create(&name,false) {
+                            Ok(replacement)=>break replacement,
+                            Err(error)=>eprintln!("Cannot accept another native client yet: {error:#}"),
+                        }
+                        tokio::select! {
+                            _=canceled(stopped.clone())=>return Ok(()),
+                            ()=tokio::time::sleep(Duration::from_secs(1))=>{}
+                        }
+                    };
                     let stream=std::mem::replace(&mut pending,replacement);
+                    if let Some(program)=&program && let Err(error)=client::ensure_program(&stream,program) {
+                        eprintln!("Refused a native client: {error:#}");
+                        continue;
+                    }
                     let value=next.context("Native client IDs exhausted")?;
                     next=value.checked_add(1);
                     let id=ClientId(value);
@@ -282,7 +305,7 @@ async fn connection(
     events: mpsc::Sender<Event>,
     stop: watch::Receiver<bool>,
 ) -> Result<()> {
-    let first = tokio::select! {_=canceled(stop.clone())=>return Ok(()),frame=read_frame(&mut pipe)=>frame?};
+    let first = tokio::select! {_=canceled(stop.clone())=>return Ok(()),frame=tokio::time::timeout(Duration::from_secs(10),read_frame(&mut pipe))=>frame.context("Native client did not announce itself")??};
     let Some(first) = first else { return Ok(()) };
     let announcement: Announcement = serde_json::from_slice(&first)
         .map_err(|_| anyhow::anyhow!("Invalid native client announcement"))?;

@@ -92,7 +92,9 @@ impl Store {
         let sealed = STANDARD
             .decode(envelope.sealed)
             .context("Invalid admin approval encoding")?;
-        let plaintext = device_seal::open(&sealed, &self.entropy()?)?;
+        // Only an unreadable file stays an I/O error: a secret Windows cannot open is lost for good.
+        let plaintext = device_seal::open(&sealed, &self.entropy()?)
+            .map_err(|error| anyhow::anyhow!("{error:#}"))?;
         ensure!(
             plaintext.len() <= 16 * 1024,
             "Admin approval secret exceeds its size limit"

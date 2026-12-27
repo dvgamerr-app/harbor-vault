@@ -153,15 +153,21 @@ impl Plan {
     }
 }
 
+/// The native messaging proxy installed beside this program.
+/// # Errors
+/// Reports an unknown location of the running program.
+pub(crate) fn proxy() -> Result<PathBuf> {
+    Ok(std::env::current_exe()?
+        .parent()
+        .context("No application directory")?
+        .join(PROXY))
+}
+
 /// Registers the source host name without taking over another desktop installation.
 /// # Errors
 /// Reports missing proxy, invalid files, unavailable registry and partial-write failures.
 pub fn register_current() -> Result<Outcome> {
-    let executable = std::env::current_exe()?;
-    let proxy = executable
-        .parent()
-        .context("No application directory")?
-        .join(PROXY);
+    let proxy = proxy()?;
     let scope = crate::native_messaging::default_scope()?;
     let directory = scope
         .parent()

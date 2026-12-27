@@ -128,16 +128,19 @@ impl Session {
         self.refresh_access()?;
         control.begin_commit()?;
         let attempted = (|| {
-            let mut request = self
-                .client
-                .request(method, format!("{}{path}", self.endpoints.api))
-                .bearer_auth(self.access.as_str());
-            if let Some(body) = body {
-                request = request.json(body);
-            }
-            let reply = request.send().context(
-                "Send request failed; the server may have accepted it. Sync before retrying",
-            )?;
+            let reply = self
+                .authorized(|session| {
+                    let request = session
+                        .client
+                        .request(method.clone(), format!("{}{path}", session.endpoints.api));
+                    match body {
+                        Some(body) => request.json(body),
+                        None => request,
+                    }
+                })
+                .context(
+                    "Send request failed; the server may have accepted it. Sync before retrying",
+                )?;
             if !reply.status().is_success() {
                 return super::response(reply)
                     .and_then(|_| anyhow::bail!("Send request was not accepted"));

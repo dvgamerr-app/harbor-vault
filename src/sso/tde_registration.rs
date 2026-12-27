@@ -250,6 +250,17 @@ impl Pending {
                 );
             }
         }
+        // The server accepted these keys, so the device key is saved before anything else can fail.
+        let Phase::Grant(grant) = &mut self.phase else {
+            unreachable!()
+        };
+        let store = &mut grant
+            .trust
+            .as_mut()
+            .context("Missing protected device store")?
+            .store;
+        store.accept(&Zeroizing::new(device.device_key.to_string()))?;
+        store.set_choice(remember)?;
         self.control.check()?;
         let profile = Json(server::response(self.setup_request(
             reqwest::Method::GET,
@@ -258,8 +269,19 @@ impl Pending {
         )?)?);
         self.setup_profile(&profile.0)?;
         ensure!(
-            property(&profile.0, "AccountKeys") == &account.0
-                && property(&profile.0, "PrivateKey") == &keys.0["encryptedPrivateKey"]
+            // The reply has another shape than the request; the wrapped key identifies the account.
+            property(
+                property(
+                    property(&profile.0, "AccountKeys"),
+                    "PublicKeyEncryptionKeyPair"
+                ),
+                "WrappedPrivateKey"
+            )
+            .as_str()
+            .is_some_and(|wrapped| {
+                account.0["publicKeyEncryptionKeyPair"]["wrappedPrivateKey"].as_str()
+                    == Some(wrapped)
+            }) && property(&profile.0, "PrivateKey") == &keys.0["encryptedPrivateKey"]
                 && property(&profile.0, "HasMasterPassword").as_bool() != Some(true)
                 && property(&profile.0, "Key").is_null(),
             "Registered account crypto changed. Sign in again"
@@ -267,8 +289,9 @@ impl Pending {
         let Phase::Grant(grant) = &mut self.phase else {
             unreachable!()
         };
-        grant.token.0["AccountKeys"] = account.0.clone();
-        grant.token.0["PrivateKey"] = keys.0["encryptedPrivateKey"].clone();
+        for name in ["PrivateKey", "AccountKeys"] {
+            grant.token.0[name] = property(&profile.0, name).clone();
+        }
         let mut options = property(&grant.token.0, "UserDecryptionOptions").clone();
         let mut trusted = property(&options, "TrustedDeviceOption").clone();
         trusted["HasAdminApproval"] = true.into();
@@ -278,13 +301,6 @@ impl Pending {
         }
         options["TrustedDeviceOption"] = trusted;
         grant.token.0["UserDecryptionOptions"] = options;
-        let store = &mut grant
-            .trust
-            .as_mut()
-            .context("Missing protected device store")?
-            .store;
-        store.accept(&Zeroizing::new(device.device_key.to_string()))?;
-        store.set_choice(remember)?;
         grant.device_attempted = true;
         grant.needs_profile_check = true;
         self.refresh_for_unlock(base)?;

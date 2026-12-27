@@ -153,9 +153,9 @@ impl Pending {
             })();
             let existing = match existing {
                 Ok(()) => true,
-                Err(_) => {
+                Err(error) => {
                     eprintln!(
-                        "Cannot read existing Key Connector key; using source migration POST"
+                        "Cannot read existing Key Connector key; using source migration POST: {error:#}"
                     );
                     false
                 }
@@ -219,6 +219,11 @@ impl Pending {
             self.store = migration.session.take_remembered_device();
             self.finish_connector_key(migration.session.copy_account_key(), base, commit)
         })();
+        if result.is_err() && !commit.is_committed() {
+            // Nothing was sent, so the account keeps its local data and can try again.
+            self.migration = Some(migration);
+            return result;
+        }
         if result.is_err() {
             self.control.cancel();
             let cache = crate::server_cache::forget_account(

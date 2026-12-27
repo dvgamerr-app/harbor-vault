@@ -2,8 +2,7 @@
 use crate::{
     ipc::{Host, LocalEndpoint},
     server::{self, SavedAccount},
-    shared_unlock_account,
-    shared_unlock_driver::{AccountDriver, Driver, Failure, FeatureGate, Request},
+    shared_unlock_driver::{AccountDriver, Driver, Failure, FeatureGate, REPAIR, Request},
 };
 use anyhow::{Context, Result, ensure};
 use bitwarden_core::UserId;
@@ -68,6 +67,8 @@ struct AccountBinding {
     paused: bool,
     feature: Option<bool>,
     config_error: Option<String>,
+    /// Why this account's saved data keeps it from sharing.
+    record_error: Option<String>,
     peer: Arc<AccountPeer>,
 }
 struct AccountPeer {
@@ -406,6 +407,7 @@ impl Control {
                             paused: false,
                             feature: None,
                             config_error: None,
+                            record_error: None,
                         });
                     }
                 }
@@ -527,6 +529,7 @@ impl Control {
             paused: false,
             feature: None,
             config_error: None,
+            record_error: None,
         };
         match index {
             Some(index) => binding.accounts[index] = entry,
@@ -634,11 +637,18 @@ impl Control {
         // Accounts on one server fail together, so each server is named once.
         let mut errors = Vec::new();
         for entry in &binding.accounts {
-            if let Some(error) = &entry.config_error {
-                let text = format!("{}: {error}", entry.account.address);
-                if !errors.contains(&text) {
-                    errors.push(text);
-                }
+            let text = if let Some(error) = &entry.record_error {
+                format!(
+                    "{}: Shared unlock is off for this account. {error}.",
+                    entry.account.email
+                )
+            } else if let Some(error) = &entry.config_error {
+                format!("{}: {error}", entry.account.address)
+            } else {
+                continue;
+            };
+            if !errors.contains(&text) {
+                errors.push(text);
             }
         }
         self.0
@@ -660,11 +670,14 @@ impl Control {
             .accounts()
             .into_iter()
             .map(|entry| {
-                let lock = self.0.driver.persisted_lock(&entry.account);
+                let driver = &self.0.driver;
+                let lock = driver
+                    .user(&entry.account)
+                    .and_then(|_| driver.persisted_lock(&entry.account).context(REPAIR));
                 (entry.account, lock)
             })
             .collect::<Vec<_>>();
-        let binding = self
+        let mut binding = self
             .0
             .binding
             .lock()
@@ -673,28 +686,64 @@ impl Control {
             return Ok(());
         }
         let destinations = destinations?;
+        let mut changed = false;
         for (account, lock) in locks {
-            let lock = lock?;
-            let Some(entry) = binding
+            let Some(index) = binding
                 .accounts
                 .iter()
-                .find(|entry| entry.account == account)
+                .position(|entry| entry.account == account)
             else {
                 continue;
             };
-            if let Some(user) = entry.user {
+            let user = binding.accounts[index].user;
+            let allowed = lock.and_then(|lock| {
                 // Share nothing while a persisted Lock may not have reached the session.
-                let allowed = destinations
-                    .iter()
-                    .find(|(id, _)| {
-                        *id == user && lock.is_none_or(|at| binding.is_settled(&account, at))
-                    })
-                    .map(|(_, allowed)| allowed.clone())
-                    .unwrap_or_default();
+                if lock.is_some_and(|at| !binding.is_settled(&account, at)) {
+                    return Ok(Vec::new());
+                }
+                match destinations.iter().find(|(id, _)| Some(*id) == user) {
+                    Some((_, Ok(allowed))) => Ok(allowed.clone()),
+                    Some((_, Err(error))) => Err(anyhow::anyhow!("{REPAIR}: {error:#}")),
+                    None => Ok(Vec::new()),
+                }
+            });
+            // Damaged data stops this account only.
+            let (allowed, error) = match allowed {
+                Ok(allowed) => (allowed, None),
+                Err(error) => (Vec::new(), Some(format!("{error:#}"))),
+            };
+            let entry = &mut binding.accounts[index];
+            if let Some(user) = user {
                 entry.peer.set_destinations(user, allowed);
             }
+            if entry.record_error != error {
+                entry.record_error = error;
+                changed = true;
+            }
+        }
+        if changed {
+            self.publish_config_errors(&binding);
         }
         Ok(())
+    }
+    /// Announces a Lock, or only persists it while the account's saved data is damaged.
+    async fn announce_lock(
+        &self,
+        revision: u64,
+        identity: Identity,
+        allow_paused: bool,
+    ) -> Result<()> {
+        if self.0.driver.user(&identity.account).is_err() {
+            let at = server::now_millis();
+            self.0
+                .driver
+                .save_lock(&identity.account, identity.user, at)?;
+            return self.reconcile();
+        }
+        let event = DeviceEvent::ManualLock {
+            user_id: identity.user,
+        };
+        self.announce(revision, identity, event, allow_paused).await
     }
     async fn announce(
         &self,
@@ -828,7 +877,7 @@ impl Runtime {
             Host::start(scope)?
         };
         let device = server::device_id()?;
-        let (driver, requests) = Driver::new(base.clone(), device.clone(), host.stop_signal())?;
+        let (driver, requests) = Driver::new(base, device, host.stop_signal())?;
         let (commands, receiver) = mpsc::channel(crate::native_messaging::CHANNEL_CAPACITY);
         let (notice, notices) = watch::channel(None);
         let control = Control(Arc::new(Shared {
@@ -861,7 +910,7 @@ impl Runtime {
         let worker = control.clone();
         let stop = host.stop_signal();
         runtime.spawn(async move {
-            if let Err(error) = run(worker.clone(), receiver, base, device, stop).await {
+            if let Err(error) = run(worker.clone(), receiver, stop).await {
                 worker.notify(format!("Shared unlock stopped: {error:#}"));
                 worker.0.driver.close();
             }
@@ -950,8 +999,6 @@ fn feature(account: &SavedAccount) -> Result<bool> {
 async fn run(
     control: Control,
     mut commands: mpsc::Receiver<Command>,
-    base: PathBuf,
-    device: String,
     stop: crate::ipc::Stop,
 ) -> Result<()> {
     let mut stopped = stop.subscribe();
@@ -972,10 +1019,11 @@ async fn run(
                 Some(Command::Unlocked{revision,snapshot})=>match control.0.driver.persisted_lock(&snapshot.identity.account){
                     Ok(lock) if lock.is_some_and(|at|at>snapshot.opened_at)=>control.reconcile(),
                     Ok(_)=>{let event=DeviceEvent::ManualUnlock{user_id:snapshot.identity.user,user_key:snapshot.key};control.announce(revision,snapshot.identity,event,false).await}
-                    Err(error)=>Err(error),
+                    // Reports the damaged data and shares nothing of this account.
+                    Err(_)=>control.reconcile(),
                 },
-                Some(Command::Locked{revision,identity})=>{let event=DeviceEvent::ManualLock{user_id:identity.user};control.announce(revision,identity,event,false).await},
-                Some(Command::Expired{revision,identity})=>{let event=DeviceEvent::ManualLock{user_id:identity.user};control.announce(revision,identity,event,true).await},
+                Some(Command::Locked{revision,identity})=>control.announce_lock(revision,identity,false).await,
+                Some(Command::Expired{revision,identity})=>control.announce_lock(revision,identity,true).await,
             },
             _=config.tick()=>{control.invalidate_config()?;control.reconcile()},
             _=settings.tick()=>control.reconcile(),
@@ -999,13 +1047,8 @@ async fn run(
             break;
         }
         for entry in control.accounts() {
-            let user =
-                shared_unlock_account::load(&base, &entry.account, &device).and_then(|account| {
-                    account
-                        .map(|account| account.subject().parse::<UserId>())
-                        .transpose()
-                        .map_err(Into::into)
-                });
+            // An account whose data is damaged has no user to share; `reconcile` reports it.
+            let user = control.0.driver.user(&entry.account).unwrap_or(None);
             {
                 let mut binding = control
                     .0
@@ -1014,26 +1057,24 @@ async fn run(
                     .expect("sharing controller lock poisoned");
                 if let Some(index) = binding.accounts.iter().position(|current| {
                     current.account == entry.account && current.revision == entry.revision
-                }) {
-                    let user = user?;
-                    if binding.accounts[index].user != user {
-                        let revision = binding.next_revision()?;
-                        control.0.driver.invalidate_account(&entry.account)?;
-                        let current = &mut binding.accounts[index];
-                        control.retire_peer(&entry.account);
-                        current.peer = control.new_peer(entry.account.clone());
-                        current.user = user;
-                        current.revision = revision;
-                        current.config_revision = revision;
-                        current.feature = None;
-                        control.configure_driver(&binding.accounts)?;
-                    }
+                }) && binding.accounts[index].user != user
+                {
+                    let revision = binding.next_revision()?;
+                    control.0.driver.invalidate_account(&entry.account)?;
+                    let current = &mut binding.accounts[index];
+                    control.retire_peer(&entry.account);
+                    current.peer = control.new_peer(entry.account.clone());
+                    current.user = user;
+                    current.revision = revision;
+                    current.config_revision = revision;
+                    current.feature = None;
+                    control.configure_driver(&binding.accounts)?;
                 }
             }
             entry.peer.start().await?;
             if let Some(user) = entry.user
                 && !relocking_accounts.contains(&entry.account)
-                && let Some(at) = control.unsettled_lock(&entry.account)?
+                && let Ok(Some(at)) = control.unsettled_lock(&entry.account)
             {
                 relocking_accounts.push(entry.account.clone());
                 let (driver, account) = (control.0.driver.clone(), entry.account.clone());

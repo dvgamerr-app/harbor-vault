@@ -45,7 +45,10 @@ impl TransferFormat {
     }
 
     pub fn includes(self, item: &Item) -> bool {
-        !item.trash && (self != Self::Csv || matches!(item.kind, Kind::Login | Kind::Note))
+        // Bitwarden files have no place for this app's own passkeys.
+        !item.trash
+            && item.kind != Kind::Passkey
+            && (self != Self::Csv || matches!(item.kind, Kind::Login | Kind::Note))
     }
 }
 
@@ -112,12 +115,12 @@ impl Archive {
             let (id, file) = name
                 .strip_prefix("attachments/")
                 .and_then(|rest| rest.split_once('/'))
-                .filter(|(id, file)| safe_entry_name(id) == *id && safe_entry_name(file) == *file)
+                .filter(|(id, file)| safe_entry_name(id) == *id && !file.contains(['/', '\\']))
                 .context("Unexpected or unsafe ZIP entry name; nothing was imported")?;
             files
                 .entry(id.to_owned())
                 .or_default()
-                .push((index, file.to_owned()));
+                .push((index, safe_entry_name(file)));
         }
         let mut archive = Self { zip, files };
         let data = archive.read(data.context("ZIP archive has no data.json")?, MAX_BYTES)?;
@@ -1029,7 +1032,11 @@ pub fn export(contents: &Contents) -> Result<Zeroizing<Vec<u8>>> {
             .push(json!({"id":id,"name":name}));
     }
     let mut ids = HashSet::new();
-    for item in contents.items.iter().filter(|item| !item.trash) {
+    for item in contents
+        .items
+        .iter()
+        .filter(|item| TransferFormat::Json.includes(item))
+    {
         ensure!(
             !item.id.is_empty() && ids.insert(&item.id),
             "Missing or duplicate native item ID"

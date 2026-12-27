@@ -32,9 +32,13 @@ impl Session {
             return false;
         };
         match action {
-            Field::Password => permission(&raw["viewPassword"]),
-            Field::Totp => self.premium || raw["organizationUseTotp"].as_bool() == Some(true),
-            _ => true,
+            Field::Username | Field::SecureNote => true,
+            Field::Totp => {
+                permission(&raw["viewPassword"])
+                    && (self.premium || raw["organizationUseTotp"].as_bool() == Some(true))
+            }
+            // The same values the item page hides without this permission.
+            _ => permission(&raw["viewPassword"]),
         }
     }
 

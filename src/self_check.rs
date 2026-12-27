@@ -24,8 +24,8 @@ pub fn run(pipe: PipeCheck) -> Result<()> {
     login.name = "Example".into();
     login.secret = "private sentinel value".into();
     v.data.items.push(login);
-    let check_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("checks")
+    let check_dir = std::env::temp_dir()
+        .join("harbor-vault-checks")
         .join(format!("vault-{}", std::process::id()));
     std::fs::create_dir_all(check_dir.parent().expect("Check parent"))
         .context("Create check parent")?;

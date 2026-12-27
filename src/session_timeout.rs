@@ -306,8 +306,9 @@ pub fn clamp(timeout: Timeout, policy: Option<&Policy>) -> Timeout {
             Minutes(_) => timeout,
             _ => OnLocked,
         },
+        // Every other choice ends the session sooner than a restart does.
         Some(Rule::OnAppRestart) => match timeout {
-            Never | OnLocked | OnIdle | OnSleep => OnRestart,
+            Never => OnRestart,
             _ => timeout,
         },
     };
@@ -355,8 +356,8 @@ pub fn effective(saved: Preference, policy: Option<&Policy>, can_log_out: bool) 
                     Some(Rule::Custom { minutes }) => {
                         matches!(choice, Timeout::Minutes(own) if own <= minutes)
                     }
-                    Some(Rule::OnSystemLock) => numeric || event,
-                    Some(Rule::OnAppRestart) => numeric || choice == Timeout::OnRestart,
+                    Some(Rule::OnSystemLock) => numeric || choice == Timeout::OnLocked,
+                    Some(Rule::OnAppRestart) => choice != Timeout::Never,
                 }
         })
         .collect();
