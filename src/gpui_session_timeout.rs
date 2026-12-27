@@ -93,12 +93,16 @@ impl TimeoutUi {
     }
 
     fn applied(&self) -> Preference {
-        self.effective
-            .as_ref()
-            .map_or_else(Preference::default, |effective| Preference {
+        self.effective.as_ref().map_or_else(
+            || Preference {
+                timeout: Timeout::default(),
+                action: TimeoutAction::default(),
+            },
+            |effective| Preference {
                 timeout: effective.timeout,
                 action: effective.action,
-            })
+            },
+        )
     }
 }
 

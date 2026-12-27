@@ -187,10 +187,13 @@ pub(crate) fn response(response: reqwest::blocking::Response) -> Result<Value> {
             failure_text(&bytes)
         );
         let reason = failure_reason(&v);
-        if path.ends_with("/connect/token") || reason.is_empty() {
+        if path.ends_with("/connect/token") {
             bail!(
                 "Server returned {status}. Check your credentials, verification code and server address"
             );
+        }
+        if reason.is_empty() {
+            bail!("Server returned {status} at {path}");
         }
         bail!("Server returned {status}: {reason}");
     }
@@ -900,8 +903,25 @@ impl Session {
         if folders.len() == 1 {
             self.request(Method::DELETE, &format!("/folders/{}", folders[0].0), None)?;
         } else {
-            let ids: Vec<_> = folders.iter().map(|(id, _)| id).collect();
-            self.request(Method::DELETE, "/folders", Some(&json!({"ids":ids})))?;
+            let body = json!({"ids":folders.iter().map(|(id, _)| id).collect::<Vec<_>>()});
+            let reply = self.send(Method::DELETE, "/folders", Some(&body))?;
+            if reply.status() == reqwest::StatusCode::NOT_FOUND {
+                // Vaultwarden has no request for several folders.
+                for (deleted, (id, _)) in folders.iter().enumerate() {
+                    if let Err(error) =
+                        self.request(Method::DELETE, &format!("/folders/{id}"), None)
+                    {
+                        let error = error
+                            .context(format!("Deleted {deleted} of {} folders", folders.len()));
+                        return Err(match self.sync() {
+                            Ok(()) => error,
+                            Err(sync) => anyhow::anyhow!("{error:#}; Sync failed: {sync:#}"),
+                        });
+                    }
+                }
+            } else {
+                response(reply)?;
+            }
         }
         self.sync()?;
         ensure!(
@@ -2455,6 +2475,20 @@ impl Session {
     }
 
     fn request(&mut self, method: Method, path: &str, body: Option<&Value>) -> Result<Value> {
+        let res = self.send(method, path, body)?;
+        if res.status().is_success()
+            && (res.status() == reqwest::StatusCode::NO_CONTENT || res.content_length() == Some(0))
+        {
+            return Ok(Value::Null);
+        }
+        response(res)
+    }
+    fn send(
+        &mut self,
+        method: Method,
+        path: &str,
+        body: Option<&Value>,
+    ) -> Result<reqwest::blocking::Response> {
         self.search_cache.get_mut().clear();
         self.refresh_access()?;
         let send = |session: &Self| {
@@ -2475,12 +2509,7 @@ impl Session {
             self.refresh_access()?;
             res = send(self)?;
         }
-        if res.status().is_success()
-            && (res.status() == reqwest::StatusCode::NO_CONTENT || res.content_length() == Some(0))
-        {
-            return Ok(Value::Null);
-        }
-        response(res)
+        Ok(res)
     }
     fn item_key(&self, v: &Value) -> Result<Zeroizing<Vec<u8>>> {
         if !v["organizationId"].is_null() {

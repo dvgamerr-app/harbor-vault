@@ -192,7 +192,7 @@ flowchart LR
 | S-note-view | libs/vault/src/cipher-view/cipher-view.component.html และ additional-options/additional-options.component.html | ไม่มี Login credentials บน Secure note; Notes readonly และ Copy notes |
 | S-ssh-approval | apps/desktop/src/autofill/components/approve-ssh-request.ts และ .html | ชื่อ key, process, Authorize/Deny และ focusWindow; native ยังระบุ process ไม่ได้ |
 | N-check | ../src/self_check.rs | diagnostics ที่มีอยู่ |
-| N-window | ../src/window_placement.rs | Windows restore monitor/relative geometry; missing/disconnected monitor หรือ unreachable titlebar ใช้จอหลัก; ไม่มี forced monitor 2 |
+| N-window | ../src/window_placement.rs | Windows restore monitor/relative geometry; จับคู่จอจากตำแหน่งก่อนชื่อ เพราะ Windows เปลี่ยนชื่อจอได้; unreachable titlebar ใช้จอหลัก; ไม่มี forced monitor 2 |
 | N-gpui | ../src/gpui_preview.rs | native GPUI startup, ฟอร์มจริง, worker, draft guard และ SSH approval modal |
 | N-send-ui | ../src/gpui_send.rs; ../src/gpui_send_form.rs | native Send list/filter/search และ drawer พร้อม Text/File workers, confirmation, draft/account/generation/Lock guards และ account-scoped link |
 | S-item-share | apps/desktop/src/app/tools/share-item/desktop-share-item.presenter.ts; share-item-desktop.component.ts และ .html; libs/tools/share/src/services/share-link.service.ts; components/share-item-form/share-item-form.component.ts และ .html | entry/proof/Premium/Send Controls, email verification, 1h–30d, one-time, active links และลบลิงก์โดยตรง |
