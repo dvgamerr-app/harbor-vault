@@ -117,7 +117,7 @@ Native driver ตรวจจริง 27 frames พร้อม HTTPS Save/Sync
 | Sidebar 260px | All items/Favorites → Categories → Folders (จัดการ/เพิ่ม, No folder) → Vaults เมื่อมีองค์กร → Stored (Archive/Trash) → Tools; ตัวนับชิดขวา |
 | แถบบน | ชื่อหน้าและจำนวนรายการ, Sync (บัญชี server), Lock, Add; หน้าโฟลเดอร์แสดง breadcrumb กับปุ่มจัดการแทนชื่อ |
 | รายการ 380px (`LIST_WIDTH`) | ค้นหา, กรองโฟลเดอร์, เปิดโหมดเลือกหลายรายการ; แถวมีไอคอน ชื่อ ชื่อผู้ใช้ และดาว; ปุ่มลัดของแถวแสดงเมื่อชี้เมาส์ และคลิกขวาได้เหมือนเดิม |
-| หน้า Lock | `src/gpui_quick_unlock.rs` `unlock_card`: ถามเฉพาะบัญชีที่ใช้อยู่ ด้วยช่อง PIN, Windows Hello หรือ master password; Windows Hello เปิดเองหนึ่งครั้งต่อการล็อกเมื่อหน้าต่าง active และเพิ่งมี input; ไม่มีฟอร์มเพิ่มบัญชี (อยู่ใน More options → Use another account); บัญชีอื่นในเครื่องอยู่ใต้ "or switch to" |
+| หน้า Lock | `src/gpui_quick_unlock.rs` `unlock_card`: ถามเฉพาะบัญชีที่ใช้อยู่ ด้วยช่อง PIN, Windows Hello หรือ master password; Windows Hello เปิดเองหนึ่งครั้งต่อการล็อกเมื่อหน้าต่าง active และเพิ่งมี input ยกเว้นเมื่อผู้ใช้สั่ง Lock เอง; ไม่มีฟอร์มเพิ่มบัญชี (อยู่ใน More options → Use another account); บัญชีอื่นในเครื่องอยู่ใต้ "or switch to" |
 | โหมดเลือกหลายรายการ | แถบใต้ช่องค้นหามี checkbox เลือกทั้งหมด จำนวนที่เลือก และ Done (หรือ Escape) เพื่อออก; คลิกที่ใดก็ได้ในแถวเพื่อเลือก แถวที่เลือกเป็นพื้นฟ้าอ่อน และปุ่มลัดของแถวซ่อน; แถบล่างเป็นปุ่มไอคอนพร้อมชื่อแถวเดียว กว้างเท่ากัน แสดงเฉพาะคำสั่งที่ทำได้กับทุกรายการที่เลือก; หน้า My folders ใช้ checkbox จำนวน และ Done แบบเดียวกัน แต่วาง Delete ไว้ในแถบหัวตาราง |
 | รายละเอียด | แสดงข้างรายการตลอด ไม่ใช่ overlay; ยังไม่เลือกแสดงคำแนะนำ; เนื้อหากว้างไม่เกิน 900px (`DETAILS_MAX_WIDTH`) ยกเว้น Secure note ที่เต็มพื้นที่; ฟอร์มสร้าง/แก้ใช้พื้นที่เดียวกัน |
 

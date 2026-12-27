@@ -110,6 +110,7 @@ opt-level = 1
 opt-level = 3
 
 [patch.crates-io]
+gpui-component = { path = "vendor/gpui-component-0.5.1" }
 proc-macro-error2 = { path = "vendor/proc-macro-error2-2.0.1" }
 zxcvbn = { path = "vendor/zxcvbn-3.1.1" }
 aes = { path = "vendor/aes-0.8.4" }

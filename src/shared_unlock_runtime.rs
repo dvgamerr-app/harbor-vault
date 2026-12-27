@@ -666,13 +666,14 @@ impl Control {
             binding.revision
         };
         let destinations = self.0.driver.destinations();
+        let mut known = None;
         let locks = self
             .accounts()
             .into_iter()
             .map(|entry| {
                 let driver = &self.0.driver;
                 let lock = driver
-                    .user(&entry.account)
+                    .user_in(&mut known, &entry.account)
                     .and_then(|_| driver.persisted_lock(&entry.account).context(REPAIR));
                 (entry.account, lock)
             })
@@ -1046,9 +1047,14 @@ async fn run(
             control.0.driver.close();
             break;
         }
+        let mut known = None;
         for entry in control.accounts() {
             // An account whose data is damaged has no user to share; `reconcile` reports it.
-            let user = control.0.driver.user(&entry.account).unwrap_or(None);
+            let user = control
+                .0
+                .driver
+                .user_in(&mut known, &entry.account)
+                .unwrap_or(None);
             {
                 let mut binding = control
                     .0

@@ -79,7 +79,7 @@ pub(super) fn summary_text(import: bool, summary: TransferSummary) -> String {
     }
     if summary.excluded > 0 {
         text.push_str(&format!(
-            " Excluded {} restricted or limited-access items.",
+            " Excluded {} items that are restricted or cannot be exported.",
             summary.excluded
         ));
     }

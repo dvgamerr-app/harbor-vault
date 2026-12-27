@@ -429,14 +429,27 @@ impl Driver {
     /// # Errors
     /// Reports a damaged record and a UUID that belongs to several servers.
     pub(crate) fn user(&self, account: &SavedAccount) -> Result<Option<UserId>> {
+        self.user_in(&mut None, account)
+    }
+    /// [`Self::user`] for a pass over several accounts. The first account that needs the catalog
+    /// reads it into `known`, because every record in it costs a DPAPI call.
+    pub(crate) fn user_in(
+        &self,
+        known: &mut Option<HashSet<UserId>>,
+        account: &SavedAccount,
+    ) -> Result<Option<UserId>> {
         let Some(context) =
             shared_unlock_account::load(&self.0.base, account, &self.0.device).context(REPAIR)?
         else {
             return Ok(None);
         };
         let id = context.subject().parse()?;
+        let known = match known {
+            Some(known) => known,
+            None => known.insert(self.catalog()?.into_iter().map(|(id, _)| id).collect()),
+        };
         ensure!(
-            self.catalog()?.iter().any(|(known, _)| *known == id),
+            known.contains(&id),
             "Another server has an account with the same ID. Sign out of one of them"
         );
         Ok(Some(id))

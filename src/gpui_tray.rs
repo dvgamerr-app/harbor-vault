@@ -156,7 +156,7 @@ impl VaultUi {
             }
         }
         if lock && self.opened {
-            self.lock(window, cx);
+            self.lock_by_user(window, cx);
         }
     }
 

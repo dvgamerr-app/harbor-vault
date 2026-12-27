@@ -384,7 +384,7 @@ impl VaultUi {
             })
             .child(
                 toolbar_icon("lock", "icons/lock.svg", "Lock vault · Ctrl / Cmd + L")
-                    .on_click(cx.listener(|this, _, window, cx| this.lock(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.lock_by_user(window, cx))),
             )
             .when(vault, |el| el.child(self.creation_controls(cx)))
     }

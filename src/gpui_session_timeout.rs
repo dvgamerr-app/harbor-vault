@@ -18,6 +18,8 @@ pub(super) struct TimeoutUi {
     custom_open: bool,
     /// A choice of Never or Log out awaiting confirmation.
     pending: Option<Preference>,
+    /// A system event ended the session, but the lock has to wait.
+    event_due: bool,
     monitor: Option<system_events::Monitor>,
     monitor_notice: String,
     settings_notice: String,
@@ -69,6 +71,7 @@ impl TimeoutUi {
             minutes,
             custom_open: false,
             pending: None,
+            event_due: false,
             monitor,
             monitor_notice,
             settings_notice: String::new(),
@@ -89,6 +92,7 @@ impl TimeoutUi {
         self.account = None;
         self.custom_open = false;
         self.pending = None;
+        self.event_due = false;
         self.settings_notice.clear();
     }
 
@@ -218,7 +222,18 @@ impl VaultUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let (hours, minutes) = timeout.parts();
+        // Zero is not a valid entry, so a choice without minutes starts from the usual five.
+        let (hours, minutes) = match timeout {
+            Timeout::Minutes(_) => timeout,
+            _ => Timeout::Minutes(
+                self.timeout
+                    .effective
+                    .as_ref()
+                    .and_then(|effective| effective.custom_max_minutes)
+                    .map_or(5, |max| max.clamp(1, 5)),
+            ),
+        }
+        .parts();
         self.timeout.hours.update(cx, |state, cx| {
             state.set_value(hours.to_string(), window, cx)
         });
@@ -390,12 +405,12 @@ impl VaultUi {
                     div()
                         .flex()
                         .gap(px(design::SPACE_4))
-                        .child(div().flex_1().min_w_0().child(field(
+                        .child(div().flex_1().min_w_0().flex().flex_col().child(field(
                             "Hours",
                             &self.timeout.hours,
                             busy,
                         )))
-                        .child(div().flex_1().min_w_0().child(field(
+                        .child(div().flex_1().min_w_0().flex().flex_col().child(field(
                             "Minutes",
                             &self.timeout.minutes,
                             busy,
@@ -466,7 +481,7 @@ impl VaultUi {
                 div()
                     .text_size(px(design::FONT_BODY))
                     .text_color(rgb(MUTED))
-                    .child("Ctrl / Cmd + L locks immediately. A timeout in minutes waits until the application is no longer focused."),
+                    .child("Ctrl / Cmd + L locks immediately. A timeout in minutes waits until the application is no longer focused. On system idle locks after 5 minutes without keyboard or mouse input on this computer."),
             )
     }
 
@@ -496,13 +511,31 @@ impl VaultUi {
                 }
             }
         }
-        let applied = self.timeout.applied();
+        let mut applied = self.timeout.applied();
+        if self.timeout.monitor.is_none()
+            && matches!(
+                applied.timeout,
+                Timeout::OnIdle | Timeout::OnSleep | Timeout::OnLocked
+            )
+        {
+            // Without system events these would never lock.
+            applied.timeout = Timeout::default();
+        }
+        if events
+            .iter()
+            .any(|&event| applied.timeout.triggered_by(event))
+        {
+            self.timeout.event_due = true;
+        }
+        let returned = applied.timeout == Timeout::OnIdle
+            && system_events::idle_duration().is_ok_and(|idle| idle < system_events::IDLE_AFTER);
+        if returned || !self.opened && self.job.is_none() {
+            self.timeout.event_due = false;
+        }
         let due = applied
             .timeout
             .expired(self.last_input.elapsed(), window.is_window_active())
-            || events
-                .iter()
-                .any(|&event| applied.timeout.triggered_by(event));
+            || self.timeout.event_due;
         if due
             && !shared_waiting
             && self
@@ -510,6 +543,7 @@ impl VaultUi {
                 .is_none_or(|until| until <= Instant::now())
             && (self.opened || self.job.as_ref().is_some_and(|job| !job.cancelled))
         {
+            self.timeout.event_due = false;
             match (applied.action, self.timeout.account.clone()) {
                 (TimeoutAction::LogOut, Some(ActiveAccount::Saved(account))) => self.end_session(
                     account,

@@ -102,6 +102,8 @@ impl VaultUi {
         };
         let id = item.id.clone();
         self.item_cursor = Some(id.clone());
+        // As with a click, unticking the last row stays in select mode.
+        self.selecting = true;
         self.set_item_selection(&id, !self.selected_items.contains(&id), cx);
         cx.notify();
     }

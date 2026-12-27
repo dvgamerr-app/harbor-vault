@@ -215,7 +215,6 @@ impl VaultUi {
                 backend.item_access(id) == server::ItemAccess::PasswordRequired
             })
         {
-            self.select_item(None);
             self.pending_row_copy = Some(PendingCopy {
                 id: id.to_owned(),
                 field,
@@ -285,10 +284,12 @@ impl VaultUi {
         {
             self.copy_row_value(&pending.id, pending.field, window, cx);
         }
+        // The check covered this copy only.
         if let Some(backend) = self.backend.as_mut() {
             backend.select_item(None);
             self.data = backend.contents();
         }
+        self.close_unverified_item();
     }
 
     pub(super) fn row_copy_control(&self, item: &Item, cx: &mut Context<Self>) -> gpui::AnyElement {

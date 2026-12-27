@@ -301,7 +301,10 @@ impl VaultUi {
             Step::Confirm(risk) if risk != Risk::None && self.error.is_empty() => {
                 self.signup_warning(risk, window, cx)
             }
-            Step::Expired | Step::Created => self.clear_signup_inputs(window, cx),
+            Step::Expired | Step::Created => {
+                self.clear_signup_inputs(window, cx);
+                self.sso_focus.focus(window);
+            }
             Step::Confirm(_) => {}
         }
     }
@@ -324,6 +327,7 @@ impl VaultUi {
         };
         let mut card = div()
             .id("signup")
+            .track_focus(&self.sso_focus)
             .w(px(496.))
             .min_h_0()
             .track_scroll(&self.auth_scroll)

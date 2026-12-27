@@ -61,13 +61,13 @@ fn menu_line(width: f32) -> gpui::Div {
         .gap(px(design::SPACE_3))
 }
 
-fn menu_action(id: &'static str, icon: &'static str, label: &'static str, width: f32) -> AppButton {
+fn menu_action(id: &'static str, icon: &'static str, label: &'static str) -> AppButton {
     AppButton::new(id, Look::Plain)
         .w_full()
         .justify_start()
         .px(px(design::SPACE_2))
         .child(
-            menu_line(width)
+            menu_line(MENU_LINE_WIDTH)
                 // As wide as an avatar, so every label starts at the same edge.
                 .child(
                     div()
@@ -90,7 +90,7 @@ fn menu_divider() -> gpui::Div {
 }
 
 /// An account to switch to: who, where, and whether it needs its password.
-fn account_row(id: String, entry: AccountEntry, width: f32, current: bool) -> AppButton {
+fn account_row(id: String, entry: AccountEntry, width: f32) -> AppButton {
     let color = if entry.status == "Unlocked" {
         design::SUCCESS
     } else {
@@ -105,11 +105,11 @@ fn account_row(id: String, entry: AccountEntry, width: f32, current: bool) -> Ap
         .h(px(ACCOUNT_ROW_HEIGHT))
         .child(
             menu_line(width)
-                .child(avatar(&entry.title, 32.).when(!current, |avatar| {
-                    avatar
+                .child(
+                    avatar(&entry.title, 32.)
                         .bg(rgb(design::ROW_OPEN))
-                        .text_color(rgb(design::NAV_SELECTED))
-                }))
+                        .text_color(rgb(design::NAV_SELECTED)),
+                )
                 .child(account_name(entry.title, entry.host))
                 .child(
                     div()
@@ -271,6 +271,7 @@ impl VaultUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.sign_in_online = false;
         self.clear_passwords(window, cx);
         #[cfg(target_os = "windows")]
         {
@@ -429,15 +430,12 @@ impl VaultUi {
         if !self.server_mode {
             return ActiveAccount::Local {};
         }
-        let address = if self.server_choice == "Self-hosted" {
-            self.address.read(cx).value().to_string()
-        } else {
-            self.server_choice.to_owned()
-        };
-        ActiveAccount::Saved(server::SavedAccount {
-            email: self.email.read(cx).value().to_string(),
-            address,
-        })
+        let email = self.email.read(cx).value().to_string();
+        let address = self.server_address(cx);
+        // As it is saved, so that differences in what was typed do not make it another account.
+        let saved = server::Endpoints::new(&address)
+            .and_then(|endpoints| server::SavedAccount::from_endpoints(&endpoints, &email));
+        ActiveAccount::Saved(saved.unwrap_or(server::SavedAccount { email, address }))
     }
 
     /// Who the lock page is for.
@@ -528,7 +526,7 @@ impl VaultUi {
                         .rounded(px(design::CONTROL_RADIUS))
                         .children(entries.into_iter().enumerate().map(|(index, entry)| {
                             let target = entry.identity.clone();
-                            account_row(format!("sign-in-account-{index}"), entry, width, false)
+                            account_row(format!("sign-in-account-{index}"), entry, width)
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.switch_to_account(Some(target.clone()), window, cx)
@@ -611,125 +609,114 @@ impl VaultUi {
                 let Some(view) = view.upgrade() else {
                     return div().into_any_element();
                 };
-                let this = view.read(cx);
-                let selected = this
-                    .backend
-                    .as_ref()
-                    .and_then(|backend| backend.selected_account());
-                let others = this
-                    .account_entries()
-                    .into_iter()
-                    .filter(|entry| Some(&entry.identity) != selected.as_ref())
-                    .collect::<Vec<_>>();
-                let mut menu = div()
-                    .id("account-menu")
-                    .w(px(ACCOUNT_MENU_WIDTH - 2. * design::SPACE_2 - 2.))
-                    .max_h(px(420.))
-                    .overflow_y_scroll()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.));
-                let (title, host) = this.current_account_label(cx);
-                menu = menu
-                    .child(
-                        menu_line(MENU_LINE_WIDTH)
-                            .w_full()
-                            .flex_none()
-                            .p(px(design::SPACE_2))
-                            .rounded(px(design::CONTROL_RADIUS))
-                            .bg(rgb(design::BRAND_SOFT))
-                            .child(avatar(&title, 32.))
-                            .child(account_name(title, host))
-                            .child(
-                                gpui_component::Icon::default()
-                                    .path("icons/check.svg")
-                                    .size(px(18.))
-                                    .flex_none()
-                                    .text_color(rgb(design::BRAND)),
-                            ),
-                    )
-                    .when(!others.is_empty(), |menu| {
-                        menu.child(
-                            div()
-                                .flex_none()
-                                .px(px(design::SPACE_2))
-                                .pt(px(design::SPACE_3))
-                                .pb(px(design::SPACE_1))
-                                .text_size(px(design::FONT_CAPTION))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(rgb(MUTED))
-                                .child("Switch account"),
-                        )
-                    });
-                for (index, entry) in others.into_iter().enumerate() {
-                    let target = entry.identity.clone();
-                    let handle = view.downgrade();
-                    menu = menu.child(
-                        account_row(
-                            format!("account-option-{index}"),
-                            entry,
-                            MENU_LINE_WIDTH,
-                            false,
-                        )
-                        .on_click(move |_, window, cx| {
-                            let _ = handle.update(cx, |this, cx| {
-                                this.switch_to_account(Some(target.clone()), window, cx)
-                            });
-                        }),
-                    );
-                }
-                let handle = view.downgrade();
-                let problem = this.add_account_problem();
-                menu = menu.child(menu_divider()).child(
-                    menu_action(
-                        "add-account",
-                        "icons/plus.svg",
-                        "Add account",
-                        MENU_LINE_WIDTH,
-                    )
-                    .flex_none()
-                    .disabled(problem.is_some())
-                    .on_click(move |_, window, cx| {
-                        let _ =
-                            handle.update(cx, |this, cx| this.switch_to_account(None, window, cx));
-                    }),
-                );
-                if let Some(problem) = problem {
-                    menu = menu.child(
-                        div()
-                            .flex_none()
-                            // Below the label of the button it explains.
-                            .pl(px(design::SPACE_2 + 32. + design::SPACE_3))
-                            .pb(px(design::SPACE_1))
-                            .text_size(px(design::FONT_CAPTION))
-                            .text_color(rgb(MUTED))
-                            .child(problem),
-                    );
-                }
-                if this.remote {
-                    let owner = view.downgrade();
-                    menu = menu.child(
-                        menu_action(
-                            "sign-out",
-                            "icons/nav-sign-out.svg",
-                            "Sign out…",
-                            MENU_LINE_WIDTH,
-                        )
-                        .flex_none()
-                        .tint(design::DANGER)
-                        .on_click(move |_, _, cx| {
-                            let _ = owner.update(cx, |this, cx| {
-                                this.account_menu_open = false;
-                                if this.remote && this.job.is_none() && this.navigate(cx) {
-                                    this.confirm_sign_out = true;
-                                }
-                                cx.notify();
-                            });
-                        }),
-                    );
-                }
-                menu.into_any_element()
+                view.read(cx).account_menu(&view, cx)
             })
+    }
+
+    /// The account in use, the others on this device, and adding or signing out of one.
+    fn account_menu(&self, view: &Entity<Self>, cx: &App) -> gpui::AnyElement {
+        let selected = self
+            .backend
+            .as_ref()
+            .and_then(|backend| backend.selected_account());
+        let others = self
+            .account_entries()
+            .into_iter()
+            .filter(|entry| Some(&entry.identity) != selected.as_ref())
+            .collect::<Vec<_>>();
+        let mut menu = div()
+            .id("account-menu")
+            .w(px(ACCOUNT_MENU_WIDTH - 2. * design::SPACE_2 - 2.))
+            .max_h(px(420.))
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(2.));
+        let (title, host) = self.current_account_label(cx);
+        menu = menu
+            .child(
+                menu_line(MENU_LINE_WIDTH)
+                    .w_full()
+                    .flex_none()
+                    .p(px(design::SPACE_2))
+                    .rounded(px(design::CONTROL_RADIUS))
+                    .bg(rgb(design::BRAND_SOFT))
+                    .child(avatar(&title, 32.))
+                    .child(account_name(title, host))
+                    .child(
+                        gpui_component::Icon::default()
+                            .path("icons/check.svg")
+                            .size(px(18.))
+                            .flex_none()
+                            .text_color(rgb(design::BRAND)),
+                    ),
+            )
+            .when(!others.is_empty(), |menu| {
+                menu.child(
+                    div()
+                        .flex_none()
+                        .px(px(design::SPACE_2))
+                        .pt(px(design::SPACE_3))
+                        .pb(px(design::SPACE_1))
+                        .text_size(px(design::FONT_CAPTION))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_color(rgb(MUTED))
+                        .child("Switch account"),
+                )
+            });
+        for (index, entry) in others.into_iter().enumerate() {
+            let target = entry.identity.clone();
+            let handle = view.downgrade();
+            menu = menu.child(
+                account_row(format!("account-option-{index}"), entry, MENU_LINE_WIDTH).on_click(
+                    move |_, window, cx| {
+                        let _ = handle.update(cx, |this, cx| {
+                            this.switch_to_account(Some(target.clone()), window, cx)
+                        });
+                    },
+                ),
+            );
+        }
+        let handle = view.downgrade();
+        let problem = self.add_account_problem();
+        menu = menu.child(menu_divider()).child(
+            menu_action("add-account", "icons/plus.svg", "Add account")
+                .flex_none()
+                .disabled(problem.is_some())
+                .on_click(move |_, window, cx| {
+                    let _ = handle.update(cx, |this, cx| this.switch_to_account(None, window, cx));
+                }),
+        );
+        if let Some(problem) = problem {
+            menu = menu.child(
+                div()
+                    .flex_none()
+                    // Below the label of the button it explains.
+                    .pl(px(design::SPACE_2 + 32. + design::SPACE_3))
+                    .pb(px(design::SPACE_1))
+                    .text_size(px(design::FONT_CAPTION))
+                    .text_color(rgb(MUTED))
+                    .child(problem),
+            );
+        }
+        if self.remote {
+            let owner = view.downgrade();
+            menu = menu.child(
+                menu_action("sign-out", "icons/nav-sign-out.svg", "Sign out…")
+                    .flex_none()
+                    .tint(design::DANGER)
+                    .on_click(move |_, _, cx| {
+                        let _ = owner.update(cx, |this, cx| {
+                            this.account_menu_open = false;
+                            if this.remote && this.job.is_none() && this.navigate(cx) {
+                                this.confirm_sign_out = true;
+                            }
+                            cx.notify();
+                        });
+                    }),
+            );
+        }
+        menu.into_any_element()
     }
 }
 fn account_host(account: &server::SavedAccount) -> String {
