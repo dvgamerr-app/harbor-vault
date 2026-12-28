@@ -24,7 +24,7 @@
 - Windows และ macOS เวอร์ชันต่ำสุดที่ใช้งานจริงคืออะไร?
 - installer แบบ NSIS ต่อผู้ใช้ใช้ได้หรือต้องการแบบอื่น และอนุญาตให้ลงทะเบียน `bitwarden://` หรือไม่? (Duo ต้องใช้)
 
-คำตอบ:
+คำตอบ: ใช้ `bitwarden://` เท่านั้น และต้องเข้ากันได้กับ Bitwarden 100% (2026-12-28) ข้ออื่นยังไม่ตอบ
 
 ## 4. SSH agent
 
@@ -54,10 +54,11 @@
 ยังต้องทำ:
 - **Passkey ของเว็บไซต์ยังไม่อยู่ในตัวติดตั้ง**: บน Windows สร้างและใช้ passkey ได้ผ่านแพ็กเกจทดสอบเท่านั้น ([installer/passkey-dev.ps1](installer/passkey-dev.ps1)) การแจกจริงต้องมีแพ็กเกจที่ลงนาม ส่วน macOS ยังไม่มี signed extension/IPC
 - passkey ถือว่าการปลดล็อกคลังคือการยืนยันตัวผู้ใช้ จึงขอแค่กด Approve; ถาม Windows Hello เฉพาะรายการที่เปิด master password reprompt ทดสอบแล้วกับ local vault, Vaultwarden 1.38.0 และสร้าง/เข้าเว็บจริงผ่าน Windows ใน local vault
-- Duo, legacy PEM SSH key, SSH agent forwarding, peer-process identity และการจำอนุมัติ SSH
+- legacy PEM SSH key และ peer-process identity; ทดสอบ Duo, login ด้วย passkey และ import ตรงจาก 1Password/LastPass/Keeper กับของจริง
 - ใบรับรอง code signing ของ Windows; มี updater ผ่าน GitHub Releases และ installer แบบไม่ลงนามแล้ว ([installer/build.ps1](installer/build.ps1)) (tray บน Windows มีแล้ว; autotype และ global shortcut ของมันอยู่หลัง flag ที่ต้นแบบปิดไว้ จึงเลื่อน)
 - OS secure memory และ security review
 - ตรวจกับ Bitwarden cloud, SSO จริง และ official clients; ทดสอบ macOS จริงและเทียบ runtime ต้นทาง
+- import ตรงจากเบราว์เซอร์ในเครื่องแบบต้นแบบ: ต้องใช้ helper สิทธิ์สูง รอเจ้าของตัดสินใจ
 
 ยังไม่ควรย้ายข้อมูลจริงทั้งหมดเข้ารุ่นนี้ เก็บสำรองข้อมูลเดิมไว้ก่อน
 

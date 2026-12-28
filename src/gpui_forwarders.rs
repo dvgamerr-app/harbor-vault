@@ -1,6 +1,8 @@
 //! Email forwarding aliases and the organization generator policy, for both generators.
 use super::*;
 use harbor_vault::forwarders::{self, Service, Settings};
+use harbor_vault::locale::tr;
+use harbor_vault::trf;
 
 /// One request to a forwarding service. Every request creates a real alias there.
 struct Request {
@@ -56,9 +58,9 @@ impl ForwarderUi {
         Self {
             saved: Default::default(),
             service,
-            token: input(window, cx, "API token", true),
-            domain: input(window, cx, "Domain name", false),
-            base_url: input(window, cx, "Self-hosted server URL (optional)", false),
+            token: input(window, cx, tr("API token"), true),
+            domain: input(window, cx, tr("Domain name"), false),
+            base_url: input(window, cx, tr("Self-hosted server URL (optional)"), false),
             website_prefix: false,
             trusted_url: String::new(),
             request: None,
@@ -277,15 +279,15 @@ impl VaultUi {
             .flex()
             .flex_col()
             .gap(px(design::SPACE_2))
-            .child(field_label("Service"))
+            .child(field_label(tr("Service")))
             .child(select_input(&forwarder.service).w_full().disabled(busy))
-            .child(field("API token", &forwarder.token, busy))
+            .child(field(tr("API token"), &forwarder.token, busy))
             .when(service.needs_domain(), |el| {
-                el.child(field("Domain name", &forwarder.domain, busy))
+                el.child(field(tr("Domain name"), &forwarder.domain, busy))
             })
             .when(service.self_hosted(), |el| {
                 el.child(field(
-                    "Self-hosted server URL (optional)",
+                    tr("Self-hosted server URL (optional)"),
                     &forwarder.base_url,
                     busy,
                 ))
@@ -294,7 +296,7 @@ impl VaultUi {
                         Checkbox::new("trust-forwarder-url")
                             .min_h(px(32.))
                             .items_center()
-                            .label("Allow this URL even if it is local or private; my API token will be sent there")
+                            .label(tr("Allow this URL even if it is local or private; my API token will be sent there"))
                             .checked(trusted)
                             .disabled(busy)
                             .on_click(cx.listener(|this, checked, _, cx| {
@@ -313,7 +315,7 @@ impl VaultUi {
                     Checkbox::new("forwarder-website-prefix")
                         .min_h(px(32.))
                         .items_center()
-                        .label("Start the address with the website name")
+                        .label(tr("Start the address with the website name"))
                         .checked(forwarder.website_prefix)
                         .disabled(busy)
                         .on_click(cx.listener(|this, checked, _, cx| {
@@ -327,9 +329,9 @@ impl VaultUi {
                     .text_size(px(design::FONT_BODY))
                     .text_color(rgb(MUTED))
                     .child(if busy {
-                        "Asking the service for a new alias…"
+                        tr("Asking the service for a new alias…")
                     } else {
-                        "Each Generate creates a new alias at the service."
+                        tr("Each Generate creates a new alias at the service.")
                     }),
             )
             .when(!forwarder.load_error.is_empty(), |el| {
@@ -350,7 +352,7 @@ impl VaultUi {
             Ok(policy) => (policy, String::new()),
             Err(error) => (
                 Default::default(),
-                format!("Organization generator requirements are unreadable: {error:#}"),
+                trf!("Organization generator requirements are unreadable: {error:#}"),
             ),
         };
         if policy == self.generator_policy && error == self.generator_policy_error {

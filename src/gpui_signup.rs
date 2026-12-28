@@ -3,8 +3,10 @@ use super::{
     Ask, AuthRoute, CancelSignup, INK, JobKind, LINE, MUTED, VaultUi, action, field, input,
     primary_action, text_link,
 };
-use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
+use gpui::{Context, IntoElement, Window, div, prelude::*};
 use gpui_component::{Disableable, WindowExt, checkbox::Checkbox};
+use harbor_vault::locale::tr;
+use harbor_vault::look::{px, rgb, surface};
 use harbor_vault::{
     design,
     login_challenge::LoginControl,
@@ -213,7 +215,7 @@ impl VaultUi {
                 .title(title)
                 .w(px(520.))
                 .child(div().child(message))
-                .ask("Yes", "No", false)
+                .ask(tr("Yes"), tr("No"), false)
                 .on_ok(move |_, _, cx| {
                     if let Err(error) = accept.update(cx, |this, cx| this.confirm_signup(cx)) {
                         eprintln!("Signup view closed: {error}");
@@ -233,10 +235,10 @@ impl VaultUi {
     pub(super) fn clear_signup_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.master_visible = false;
         self.confirm_visible = false;
-        self.master = input(window, cx, "Master password", true);
-        self.confirm = input(window, cx, "Confirm master password", true);
-        self.signup_hint = input(window, cx, "Master password hint (optional)", false);
-        self.signup_link = input(window, cx, "Paste your email verification link", true);
+        self.master = input(window, cx, tr("Master password"), true);
+        self.confirm = input(window, cx, tr("Confirm master password"), true);
+        self.signup_hint = input(window, cx, tr("Master password hint (optional)"), false);
+        self.signup_link = input(window, cx, tr("Paste your email verification link"), true);
         self.signup_score = None;
         self.bind_auth_inputs(window, cx);
     }
@@ -293,7 +295,8 @@ impl VaultUi {
                     .update(cx, |state, cx| state.focus(window, cx));
             }
             Step::Password => {
-                self.signup_link = input(window, cx, "Paste your email verification link", true);
+                self.signup_link =
+                    input(window, cx, tr("Paste your email verification link"), true);
                 self.bind_auth_inputs(window, cx);
                 self.refresh_signup_score(cx);
                 self.master.update(cx, |state, cx| state.focus(window, cx));
@@ -319,11 +322,11 @@ impl VaultUi {
         let step = view.map_or(Step::Start, |view| view.step);
         let disabled = view.is_some_and(|view| view.settings.disabled);
         let title = match step {
-            Step::Start => "Create account",
-            Step::CheckEmail => "Check your email",
-            Step::Expired => "Link expired",
-            Step::Created => "Account created",
-            _ => "Set your master password",
+            Step::Start => tr("Create account"),
+            Step::CheckEmail => tr("Check your email"),
+            Step::Expired => tr("Link expired"),
+            Step::Created => tr("Account created"),
+            _ => tr("Set your master password"),
         };
         let mut card = div()
             .id("signup")
@@ -333,7 +336,7 @@ impl VaultUi {
             .track_scroll(&self.auth_scroll)
             .overflow_y_scroll()
             .p(px(design::SPACE_8))
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .border_1()
             .border_color(rgb(LINE))
             .rounded(px(design::PANEL_RADIUS))
@@ -344,7 +347,7 @@ impl VaultUi {
                 div()
                     .text_size(px(design::FONT_TITLE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Harbor Vault"),
+                    .child(tr("Harbor Vault")),
             )
             .child(
                 div()
@@ -357,18 +360,16 @@ impl VaultUi {
             Step::Start => {
                 card = card.child(self.server_environment_controls(cx));
                 if disabled {
-                    card = card.child("Account registration is disabled on this server.");
+                    card = card.child(tr("Account registration is disabled on this server."));
                 } else {
-                    card = card.child(field("Email", &self.email, busy)).child(field(
-                        "Name (optional)",
-                        &self.signup_name,
-                        busy,
-                    ));
+                    card = card
+                        .child(field(tr("Email"), &self.email, busy))
+                        .child(field(tr("Name (optional)"), &self.signup_name, busy));
                     if self.server_choice != "Self-hosted" {
                         card = card.child(
                             Checkbox::new("signup-marketing")
                                 .min_h(px(32.))
-                                .label("Receive product updates, tips, and special offers")
+                                .label(tr("Receive product updates, tips, and special offers"))
                                 .checked(self.signup_marketing)
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, checked, _, cx| {
@@ -379,23 +380,23 @@ impl VaultUi {
                     }
                     card = card
                         .child(
-                            primary_action("signup-continue", "Continue")
+                            primary_action("signup-continue", tr("Continue"))
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.submit_signup(window, cx)
                                 })),
                         )
                         .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(
-                            "By continuing, you agree to the Terms of Service and Privacy Policy.",
+                            tr("By continuing, you agree to the Terms of Service and Privacy Policy."),
                         ))
                         .child(
                             div()
                                 .flex()
                                 .gap(px(design::SPACE_2))
-                                .child(text_link("signup-terms", "Terms of Service").on_click(
+                                .child(text_link("signup-terms", tr("Terms of Service")).on_click(
                                     |_, _, cx| cx.open_url("https://bitwarden.com/terms/"),
                                 ))
-                                .child(text_link("signup-privacy", "Privacy Policy").on_click(
+                                .child(text_link("signup-privacy", tr("Privacy Policy")).on_click(
                                     |_, _, cx| cx.open_url("https://bitwarden.com/privacy/"),
                                 )),
                         );
@@ -403,18 +404,22 @@ impl VaultUi {
             }
             Step::CheckEmail => {
                 card = card
-                    .child("Follow the link in the email sent to")
+                    .child(tr("Follow the link in the email sent to"))
                     .child(view.map_or(String::new(), |view| view.email.clone()))
-                    .child(field("Email verification link", &self.signup_link, busy))
+                    .child(field(
+                        tr("Email verification link"),
+                        &self.signup_link,
+                        busy,
+                    ))
                     .child(
-                        primary_action("signup-verify", "Verify link")
+                        primary_action("signup-verify", tr("Verify link"))
                             .disabled(busy)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.submit_signup(window, cx)),
                             ),
                     )
                     .child(
-                        action("signup-edit-email", "Go back")
+                        action("signup-edit-email", tr("Go back"))
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| this.back_signup(cx))),
                     );
@@ -422,23 +427,23 @@ impl VaultUi {
             Step::Password => {
                 let score = self.signup_score;
                 let strength = match score {
-                    Some(0 | 1) => "Weak",
-                    Some(2) => "Good",
-                    Some(3) => "Strong",
-                    Some(_) => "Very strong",
+                    Some(0 | 1) => tr("Weak"),
+                    Some(2) => tr("Good"),
+                    Some(3) => tr("Strong"),
+                    Some(_) => tr("Very strong"),
                     None => "",
                 };
                 card = card.child(view.map_or(String::new(), |view| view.email.clone()))
                     .child(self.auth_password_field(false, cx))
-                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Use at least 12 characters. Your master password cannot be recovered if you forget it!"))
+                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(tr("Use at least 12 characters. Your master password cannot be recovered if you forget it!")))
                     .child(div().flex().gap(px(design::SPACE_1)).children((0..4).map(|index| div().flex_1().h(px(4.)).rounded(px(design::SPACE_1)).bg(rgb(if score.is_some_and(|score| index < score.max(1)) { if score.unwrap_or(0) < 3 { 0xb45309 } else { 0x16803c } } else { LINE })))))
                     .child(div().text_size(px(design::FONT_BODY)).child(strength))
                     .child(self.auth_password_field(true, cx))
-                    .child(field("Master password hint (optional)", &self.signup_hint, busy))
+                    .child(field(tr("Master password hint (optional)"), &self.signup_hint, busy))
                     .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(format!("{}/50", self.signup_hint.read(cx).value().encode_utf16().count())))
-                    .child(Checkbox::new("signup-breaches").min_h(px(32.)).label("Check known data breaches for this password").checked(self.signup_breaches).disabled(busy)
+                    .child(Checkbox::new("signup-breaches").min_h(px(32.)).label(tr("Check known data breaches for this password")).checked(self.signup_breaches).disabled(busy)
                         .on_click(cx.listener(|this, checked, _, cx| { this.signup_breaches = *checked; cx.notify(); })))
-                    .child(primary_action("signup-create", "Create account").loading(busy)
+                    .child(primary_action("signup-create", tr("Create account")).loading(busy)
                         .disabled(busy).on_click(cx.listener(|this, _, window, cx| this.submit_signup(window, cx))));
             }
             Step::Confirm(risk) => {
@@ -448,9 +453,9 @@ impl VaultUi {
                         primary_action(
                             "signup-review",
                             if risk == Risk::None {
-                                "Retry create account"
+                                tr("Retry create account")
                             } else {
-                                "Review password warning"
+                                tr("Review password warning")
                             },
                         )
                         .disabled(busy)
@@ -459,22 +464,24 @@ impl VaultUi {
                         ),
                     )
                     .child(
-                        action("signup-change-password", "Choose a different password")
+                        action("signup-change-password", tr("Choose a different password"))
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| this.back_signup(cx))),
                     );
             }
             Step::Expired => {
                 card = card
-                    .child("This verification link has expired. Request a new email.")
+                    .child(tr(
+                        "This verification link has expired. Request a new email.",
+                    ))
                     .child(
-                        primary_action("signup-restart", "Request a new email")
+                        primary_action("signup-restart", tr("Request a new email"))
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| this.back_signup(cx))),
                     );
             }
             Step::Created => {
-                card = card.child("Your account was created. Sign in to continue.");
+                card = card.child(tr("Your account was created. Sign in to continue."));
             }
         }
         card = card
@@ -482,11 +489,11 @@ impl VaultUi {
                 action(
                     "signup-cancel",
                     if step == Step::Created {
-                        "Go to login"
+                        tr("Go to login")
                     } else if busy {
-                        "Cancel"
+                        tr("Cancel")
                     } else {
-                        "Back to login"
+                        tr("Back to login")
                     },
                 )
                 .on_click(cx.listener(|this, _, window, cx| this.cancel_signup_ui(window, cx))),
@@ -510,20 +517,26 @@ impl VaultUi {
 pub(super) fn warning(risk: Risk) -> (&'static str, &'static str) {
     match risk {
         Risk::Weak => (
-            "Weak Master Password",
-            "The master password you have chosen is weak. You should use a strong master password (or a passphrase) to properly protect your Bitwarden account. Are you sure you want to use this master password?",
+            tr("Weak Master Password"),
+            tr(
+                "The master password you have chosen is weak. You should use a strong master password (or a passphrase) to properly protect your Bitwarden account. Are you sure you want to use this master password?",
+            ),
         ),
         Risk::Exposed => (
-            "Exposed Master Password",
-            "Password found in a data breach. Use a unique password to protect your account. Are you sure you want to use an exposed password?",
+            tr("Exposed Master Password"),
+            tr(
+                "Password found in a data breach. Use a unique password to protect your account. Are you sure you want to use an exposed password?",
+            ),
         ),
         Risk::WeakAndExposed => (
-            "Weak and Exposed Master Password",
-            "Weak password identified and found in a data breach. Use a strong and unique password to protect your account. Are you sure you want to use this password?",
+            tr("Weak and Exposed Master Password"),
+            tr(
+                "Weak password identified and found in a data breach. Use a strong and unique password to protect your account. Are you sure you want to use this password?",
+            ),
         ),
         Risk::None => (
-            "Create account",
-            "Your password is ready. Retry creating your account.",
+            tr("Create account"),
+            tr("Your password is ready. Retry creating your account."),
         ),
     }
 }

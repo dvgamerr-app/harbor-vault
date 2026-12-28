@@ -1,5 +1,15 @@
 # Native desktop parity — in progress
 
+## ข้อกำหนดจากเจ้าของ 2026-12-28
+
+- ใช้ลิงก์ `bitwarden://` เท่านั้น ไม่ใช้ชื่ออื่นเช่น `harborvault://`
+- ต้องเข้ากันได้กับ Bitwarden 100%
+- เหตุผลทางเทคนิค: หน้า `duo-redirect-connector.html` ของ server กำหนด
+  `bitwarden://duo-callback` ตายตัวสำหรับ client `desktop` แอปส่งชื่ออื่นไปแทนไม่ได้
+- สถานะ: `src/duo.rs` ลงทะเบียนลิงก์เฉพาะตอนรอ Duo และคืนค่าเดิมหลังจบ
+  ยังไม่ได้ลองกับ Duo จริง และล็อกอินด้วย Duo ไม่ได้ขณะแอปอื่น เช่น Bitwarden จาก Store
+  ถือลิงก์นี้อยู่
+
 ## สถานะ 2026-12-23
 
 แทนข้อความ "ยังขาด/ยังไม่แก้" ในบันทึกเก่าด้านล่างเฉพาะรายการนี้; รายละเอียดและ
@@ -12,9 +22,10 @@
 - แก้แล้ว: held Lock หลัง restart/rebind ถูก relock
 - นอก scope/เลื่อน: PAM/access request, manual key rotation, V1 → V2 auto-upgrade,
   autotype และ global shortcut ของ autotype
+- เพิ่ม 2026-12-29: import ตรงจาก 1Password/LastPass/Keeper, KeePass แบบ Twofish, รายงานวินิจฉัย
+- ยังไม่ทำ: import ตรงจากเบราว์เซอร์ที่ติดตั้งในเครื่อง (ต้นแบบใช้ helper สิทธิ์สูงถอดรหัสของ Chromium), DuckDuckGo (macOS)
 - installer: NSIS แบบไม่ลงนาม ต่อผู้ใช้ (`installer/`)
-- รอเจ้าของ: signing certificate, ชื่อแอป, `bitwarden://`
-  registration (รวม Duo), website passkey provider, ทดสอบ macOS, บัญชีทดสอบ
+- รอเจ้าของ: signing certificate, ชื่อแอป, website passkey provider, ทดสอบ macOS, บัญชีทดสอบ
   Bitwarden cloud และ SSO
 
 Current follow-up: preserve the newly added Add account/region preference restore,

@@ -1,5 +1,7 @@
 use super::*;
 use harbor_vault::assignment::{Options, Origin, Target};
+use harbor_vault::locale::tr;
+use harbor_vault::trf;
 
 pub(super) struct AssignmentUi {
     options: Options,
@@ -76,9 +78,9 @@ impl AssignmentUi {
     }
     pub(super) fn submit_label(&self) -> &'static str {
         if self.options.personal_count > 0 {
-            "Transfer and add"
+            tr("Transfer and add")
         } else {
-            "Add"
+            tr("Add")
         }
     }
     pub(super) fn render(&self, view: gpui::WeakEntity<VaultUi>, busy: bool) -> gpui::AnyElement {
@@ -95,12 +97,12 @@ impl AssignmentUi {
             .flex_col()
             .gap(px(design::SPACE_3))
             .when(self.options.personal_count > 0, |el| {
-                el.child(format!(
+                el.child(trf!(
                     "Transfer {} personal item(s) to {}. The organization will own these items.",
                     self.options.personal_count,
                     owner
                         .map(|owner| owner.name.as_str())
-                        .unwrap_or("the selected organization")
+                        .unwrap_or(tr("the selected organization"))
                 ))
             })
             .when(self.options.owner.is_none(), |el| {
@@ -109,7 +111,7 @@ impl AssignmentUi {
                         .flex()
                         .flex_col()
                         .gap(px(design::SPACE_2))
-                        .child(field_label("Organization"))
+                        .child(field_label(tr("Organization")))
                         .child(
                             select_input(&self.owner)
                                 .disabled(busy || self.options.organizations.len() == 1),
@@ -117,7 +119,7 @@ impl AssignmentUi {
                 )
             })
             .child(
-                div().child("Collections").child(
+                div().child(tr("Collections")).child(
                     div()
                         .id("assignment-collections")
                         .max_h(px(240.))
@@ -126,7 +128,7 @@ impl AssignmentUi {
                         .flex_col()
                         .gap(px(design::SPACE_2))
                         .when(collections.is_empty(), |el| {
-                            el.child("No editable collections are available.")
+                            el.child(tr("No editable collections are available."))
                         })
                         .children(collections.into_iter().map(|collection| {
                             let weak = view.clone();
@@ -151,7 +153,7 @@ impl AssignmentUi {
                 ),
             )
             .when(!self.options.locked_collections.is_empty(), |el| {
-                el.child("View-only collections remain assigned.")
+                el.child(tr("View-only collections remain assigned."))
             })
             .into_any_element()
     }

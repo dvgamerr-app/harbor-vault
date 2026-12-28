@@ -1,6 +1,8 @@
 //! The form that adds or edits an item, laid out as one card per group of fields.
 use super::*;
 use gpui_component::Selectable as _;
+use harbor_vault::locale::tr;
+use harbor_vault::trf;
 
 /// Neighbouring structured fields short enough to share a row.
 const PAIRS: [(&str, &str); 7] = [
@@ -26,8 +28,8 @@ pub(super) fn kind_icon(kind: Kind) -> &'static str {
 /// The kind's name inside a sentence, keeping abbreviations in capitals.
 pub(super) fn kind_noun(kind: Kind) -> String {
     match kind {
-        Kind::Ssh => kind.label().into(),
-        _ => kind.label().to_lowercase(),
+        Kind::Ssh => tr(kind.label()).into(),
+        _ => tr(kind.label()).to_lowercase(),
     }
 }
 
@@ -53,7 +55,7 @@ fn card(title: impl Into<SharedString>) -> gpui::Div {
         .rounded(px(design::PANEL_RADIUS))
         .border_1()
         .border_color(rgb(LINE))
-        .bg(rgb(0xffffff))
+        .bg(surface())
         .child(
             div()
                 .text_size(px(design::FONT_BODY))
@@ -95,7 +97,7 @@ fn note_sheet(editor: &Editor, folder: gpui::Div, busy: bool) -> gpui::Div {
         .rounded(px(design::PANEL_RADIUS))
         .border_1()
         .border_color(rgb(LINE))
-        .bg(rgb(0xffffff))
+        .bg(surface())
         .child(
             div()
                 .flex()
@@ -105,7 +107,7 @@ fn note_sheet(editor: &Editor, folder: gpui::Div, busy: bool) -> gpui::Div {
                 .border_color(rgb(LINE))
                 .child(
                     labelled(
-                        label("Title (required)", title),
+                        label(tr("Title (required)"), title),
                         text_input(title)
                             .appearance(false)
                             .px_0()
@@ -129,8 +131,8 @@ fn note_sheet(editor: &Editor, folder: gpui::Div, busy: bool) -> gpui::Div {
                     div()
                         .flex()
                         .justify_between()
-                        .child(label("Note", note))
-                        .child(hint("Markdown supported")),
+                        .child(label(tr("Note"), note))
+                        .child(hint(tr("Markdown supported"))),
                 )
                 .child(note_area(
                     text_input(note)
@@ -183,7 +185,9 @@ impl VaultUi {
                 .as_ref()
                 .is_some_and(|backend| backend.can_reveal(&editor.original.id));
         let secret_notice = hidden_secret.then(|| {
-            hint("The server hides this item's private value. Saving keeps it unchanged.")
+            hint(tr(
+                "The server hides this item's private value. Saving keeps it unchanged.",
+            ))
         });
         let owner = editor
             .creation
@@ -191,7 +195,7 @@ impl VaultUi {
             .filter(|creation| creation.has_choices())
             .map(|creation| self.creation_fields(creation, cx));
         let folder = labelled(
-            field_label("Folder").on_mouse_down(gpui::MouseButton::Left, {
+            field_label(tr("Folder")).on_mouse_down(gpui::MouseButton::Left, {
                 let folder = editor.folder.clone();
                 move |_, window, cx| folder.update(cx, |state, cx| state.focus(window, cx))
             }),
@@ -207,12 +211,12 @@ impl VaultUi {
                 .gap(px(design::SPACE_4))
                 .children(secret_notice)
                 .child(note_sheet(editor, folder, busy))
-                .children(owner.map(|owner| card("Save to").child(owner)))
+                .children(owner.map(|owner| card(tr("Save to")).child(owner)))
                 .children(older)
                 .child(custom)
                 .into_any_element();
         }
-        let name = field("Name (required)", &editor.fields[0], busy);
+        let name = field(tr("Name (required)"), &editor.fields[0], busy);
         let place = div()
             .flex()
             .flex_col()
@@ -224,7 +228,7 @@ impl VaultUi {
             .flex_col()
             .gap(px(design::SPACE_4))
             .children(secret_notice)
-            .child(card("Item details").child(name).child(place))
+            .child(card(tr("Item details")).child(name).child(place))
             .when(kind == Kind::Login, |el| {
                 el.child(self.login_credentials(editor, cx))
                     .child(self.login_uri_editor(editor, cx))
@@ -234,7 +238,11 @@ impl VaultUi {
             })
             .children(self.structured_cards(editor, busy || hidden_secret, cx))
             .children(older)
-            .child(card("Additional options").child(field("Notes", &editor.fields[4], busy)))
+            .child(card(tr("Additional options")).child(field(
+                tr("Notes"),
+                &editor.fields[4],
+                busy,
+            )))
             .child(custom)
             .into_any_element()
     }
@@ -251,20 +259,22 @@ impl VaultUi {
         let secret = item.kind != Kind::Ssh && !item.secret.is_empty();
         let uri = !item.uri.is_empty();
         (username || secret || uri).then(|| {
-            card("Older fields")
+            card(tr("Older fields"))
                 .when(username, |el| {
-                    el.child(field("Username / label", &editor.fields[1], busy))
+                    el.child(field(tr("Username / label"), &editor.fields[1], busy))
                 })
                 .when(secret, |el| {
                     el.child(self.editor_secret_field(
                         editor,
                         EditorSecret::Password,
-                        "Private value",
+                        tr("Private value"),
                         None,
                         cx,
                     ))
                 })
-                .when(uri, |el| el.child(field("URL", &editor.fields[3], busy)))
+                .when(uri, |el| {
+                    el.child(field(tr("URL"), &editor.fields[3], busy))
+                })
         })
     }
 
@@ -280,9 +290,9 @@ impl VaultUi {
                     .backend
                     .as_ref()
                     .is_some_and(|backend| backend.can_reveal(source)));
-        card("Login credentials")
+        card(tr("Login credentials"))
             .child(field_with_input(
-                "Username",
+                tr("Username"),
                 &editor.fields[1],
                 text_input(&editor.fields[1])
                     .disabled(self.job.is_some())
@@ -291,29 +301,29 @@ impl VaultUi {
             .child(self.editor_secret_field(
                 editor,
                 EditorSecret::Password,
-                "Password",
+                tr("Password"),
                 Some(self.generate_button(GeneratorTarget::Password, cx)),
                 cx,
             ))
             .child(self.editor_secret_field(
                 editor,
                 EditorSecret::Totp,
-                "Authenticator key (TOTP)",
+                tr("Authenticator key (TOTP)"),
                 None,
                 cx,
             ))
             .when(totp_unavailable, |el| {
-                el.child(hint(
+                el.child(hint(tr(
                     "Sync to load older authenticator fields. Restricted keys stay unchanged.",
-                ))
+                )))
             })
     }
 
     fn generate_button(&self, target: GeneratorTarget, cx: &mut Context<Self>) -> AppButton {
         let (id, tooltip) = if target == GeneratorTarget::Username {
-            ("generate-login-username", "Generate username")
+            ("generate-login-username", tr("Generate username"))
         } else {
-            ("generate-login-password", "Generate password")
+            ("generate-login-password", tr("Generate password"))
         };
         icon_button(id, "icons/nav-generator.svg", tooltip)
             .disabled(!self.login_generator_allowed(target))
@@ -350,13 +360,13 @@ impl VaultUi {
     fn login_uri_editor(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
         let allowed = self.login_generator_allowed(GeneratorTarget::Username);
         let count = editor.uris.len();
-        card("Websites")
+        card(tr("Websites"))
             .children(editor.uris.iter().enumerate().map(|(index, row)| {
                 let target = row.state.clone();
                 let label = if count > 1 {
-                    format!("Website (URI) {}", index + 1)
+                    trf!("Website (URI) {}", index + 1)
                 } else {
-                    "Website (URI)".into()
+                    tr("Website (URI)").into()
                 };
                 let change = |id: &str, icon, tooltip, blocked, action: UriAction| {
                     icon_button(format!("uri-{id}-{index}"), icon, tooltip)
@@ -383,9 +393,9 @@ impl VaultUi {
                                         format!("uri-match-toggle-{index}"),
                                         "icons/nav-settings.svg",
                                         if row.match_open {
-                                            "Hide match detection"
+                                            tr("Hide match detection")
                                         } else {
-                                            "Show match detection"
+                                            tr("Show match detection")
                                         },
                                     )
                                     .selected(row.match_open)
@@ -402,7 +412,7 @@ impl VaultUi {
                             el.child(change(
                                 "up",
                                 "icons/chevron-up.svg",
-                                "Move up",
+                                tr("Move up"),
                                 index == 0,
                                 UriAction::Move {
                                     from: index,
@@ -412,7 +422,7 @@ impl VaultUi {
                             .child(change(
                                 "down",
                                 "icons/chevron-down.svg",
-                                "Move down",
+                                tr("Move down"),
                                 index + 1 == count,
                                 UriAction::Move {
                                     from: index,
@@ -422,29 +432,29 @@ impl VaultUi {
                             .child(change(
                                 "remove",
                                 "icons/row-menu-delete.svg",
-                                "Remove website",
+                                tr("Remove website"),
                                 false,
                                 UriAction::Remove(index),
                             ))
                         }),
                 )
                 .when(row.match_open, |el| {
-                    el.child(field_label("Match detection"))
+                    el.child(field_label(tr("Match detection")))
                         .child(select_input(&row.match_state).w_full().disabled(!allowed))
                         .child(hint(
-                            "Decides which pages suggest this login. Default uses your account setting.",
+                            tr("Decides which pages suggest this login. Default uses your account setting."),
                         ))
                         .when(
                             matches!(row.original.match_detection, Some(2 | 4)),
                             |el| {
-                                el.child(hint("Warning: this advanced option increases the risk of exposing credentials."))
+                                el.child(hint(tr("Warning: this advanced option increases the risk of exposing credentials.")))
                             },
                         )
                 })
             }))
             .child(
                 div().flex().child(
-                    add_row("add-login-uri", "Add website")
+                    add_row("add-login-uri", tr("Add website"))
                         .disabled(!allowed)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.change_uri(UriAction::Add, window, cx)
@@ -477,9 +487,9 @@ impl VaultUi {
         let shown = allowed && editor.revealed_fields.contains("ssh-private");
         let metadata = allowed
             .then(|| agent::public_metadata(&secret, editor.fields[0].read(cx).value().as_ref()));
-        card("SSH key")
+        card(tr("SSH key"))
             .child(key_value(
-                "Private key",
+                tr("Private key"),
                 if shown {
                     secret.to_string()
                 } else {
@@ -490,7 +500,7 @@ impl VaultUi {
                         "edit-show-ssh-private".into(),
                         shown,
                         !allowed,
-                        "Toggle private key visibility".into(),
+                        tr("Toggle private key visibility").into(),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.ssh_editable()
@@ -505,12 +515,12 @@ impl VaultUi {
             ))
             .when_some(metadata, |el, metadata| match metadata {
                 Ok(metadata) => el
-                    .child(key_value("Public key", metadata.public_key, None))
-                    .child(key_value("Fingerprint", metadata.fingerprint, None)),
+                    .child(key_value(tr("Public key"), metadata.public_key, None))
+                    .child(key_value(tr("Fingerprint"), metadata.fingerprint, None)),
                 Err(error) => el.child(
                     div()
                         .text_color(rgb(0xa13333))
-                        .child(format!("Key metadata unavailable: {error}")),
+                        .child(trf!("Key metadata unavailable: {error}")),
                 ),
             })
             .child(
@@ -519,14 +529,14 @@ impl VaultUi {
                     .flex_wrap()
                     .gap(px(design::SPACE_2))
                     .child(
-                        action("import-ssh-key", "Import from clipboard")
+                        action("import-ssh-key", tr("Import from clipboard"))
                             .disabled(!allowed)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.import_ssh_from_clipboard(window, cx)
                             })),
                     )
                     .child(
-                        action("generate-ssh-key", "Generate Ed25519 key")
+                        action("generate-ssh-key", tr("Generate Ed25519 key"))
                             .disabled(!allowed)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if this.ssh_editable()
@@ -606,7 +616,7 @@ impl VaultUi {
         match &input.control {
             StructuredControl::Text(state) if input.field.sensitive => {
                 field_with_input(
-                    input.field.label,
+                    tr(input.field.label),
                     state,
                     text_input(state)
                         .when(
@@ -620,17 +630,17 @@ impl VaultUi {
                         .suffix(self.editor_secret_toggle(
                             editor,
                             EditorSecret::Structured(input.field.key),
-                            input.field.label,
+                            tr(input.field.label),
                             cx,
                         )),
                 )
                 .into_any_element()
             }
             StructuredControl::Text(state) => {
-                field(input.field.label, state, disabled).into_any_element()
+                field(tr(input.field.label), state, disabled).into_any_element()
             }
             StructuredControl::Choice(state) => labelled(
-                field_label(input.field.label).on_mouse_down(gpui::MouseButton::Left, {
+                field_label(tr(input.field.label)).on_mouse_down(gpui::MouseButton::Left, {
                     let state = state.clone();
                     move |_, window, cx| state.update(cx, |state, cx| state.focus(window, cx))
                 }),
@@ -650,7 +660,7 @@ impl VaultUi {
         let sensitive = self.custom_sensitive(editor);
         let busy = self.job.is_some();
         let count = editor.custom_fields.len();
-        let mut form = card("Custom fields");
+        let mut form = card(tr("Custom fields"));
         for (index, row) in editor.custom_fields.iter().enumerate() {
             let editable = row.original.editable(sensitive);
             let id = row.id;
@@ -671,7 +681,7 @@ impl VaultUi {
                                     format!("custom-eye-{id}").into(),
                                     row.revealed,
                                     busy,
-                                    format!("Toggle {} visibility", row.original.name).into(),
+                                    trf!("Toggle {} visibility", row.original.name).into(),
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, window, cx| {
@@ -707,7 +717,7 @@ impl VaultUi {
                     .disabled(busy || !editable)
                     .into_any_element(),
                 CustomControl::Unsupported => {
-                    hint("Unsupported custom field retained unchanged.").into_any_element()
+                    hint(tr("Unsupported custom field retained unchanged.")).into_any_element()
                 }
             };
             let shift = |down: bool| {
@@ -718,7 +728,7 @@ impl VaultUi {
                     } else {
                         "icons/chevron-up.svg"
                     },
-                    if down { "Move down" } else { "Move up" },
+                    if down { tr("Move down") } else { tr("Move up") },
                 )
                 .disabled(busy || if down { index + 1 >= count } else { index == 0 })
                 .on_click(
@@ -751,7 +761,7 @@ impl VaultUi {
                                     icon_button(
                                         format!("custom-label-{id}"),
                                         "icons/row-menu-edit.svg",
-                                        "Edit label",
+                                        tr("Edit label"),
                                     )
                                     .disabled(busy)
                                     .on_click(cx.listener(
@@ -767,11 +777,15 @@ impl VaultUi {
                     ),
             );
         }
-        form.child(div().flex().child(
-            add_row("custom-add", "Add field").disabled(busy).on_click(
-                cx.listener(|this, _, window, cx| this.open_custom_field(None, window, cx)),
+        form.child(
+            div().flex().child(
+                add_row("custom-add", tr("Add field"))
+                    .disabled(busy)
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.open_custom_field(None, window, cx)),
+                    ),
             ),
-        ))
+        )
     }
 
     fn custom_field_editable(&self, index: usize) -> bool {

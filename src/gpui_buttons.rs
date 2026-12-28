@@ -172,6 +172,7 @@ impl RenderOnce for AppButton {
             .items_center()
             .gap(px(design::SPACE_2))
             .text_color(color)
+            .whitespace_nowrap()
             .children(self.icon.map(|path| Icon::default().path(path).size(size)))
             .children(self.label)
             .children(
@@ -300,7 +301,7 @@ pub(super) fn segment(
         .h(px(design::ROW_CONTROL_HEIGHT))
         .rounded(px(6.))
         .when(selected, |button| {
-            button.tint(design::BRAND).bg(rgb(0xffffff)).shadow_sm()
+            button.tint(design::BRAND).bg(surface()).shadow_sm()
         })
 }
 

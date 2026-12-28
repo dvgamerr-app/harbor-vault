@@ -10,13 +10,18 @@ egui reference ไม่ได้ features ชุดนี้.
 |---|---|
 | Sign-in / register | client version 2026.12.0; registration รับ token แบบ plain text; แก้การอ่าน Premium; V1 และ V2 account ผ่าน live สำหรับ main vault operations |
 | Shared unlock | persisted Lock ที่ค้าง (held) ถูก relock หลัง restart/rebind แล้ว แทนข้อจำกัดในบันทึกก่อนหน้า |
-| SSH (`src/ssh_keys.rs`) | RSA/ECDSA keys และ import แบบมี passphrase; agent forwarding ยังปฏิเสธ; legacy PEM ไม่รองรับ |
+| SSH (`src/ssh_keys.rs`) | RSA/ECDSA keys และ import แบบมี passphrase; agent forwarding และตัวเลือกการถาม (ทุกครั้ง/ไม่ถาม/จำจนล็อก) มีแล้วแต่ยังไม่ได้ลองกับ ssh -A จริง; legacy PEM ไม่รองรับ |
 | Session timeout (`src/session_timeout.rs`, `src/system_events.rs`) | Never, on restart, idle, sleep, lock, action Lock/Log out และ organization policy รวมบัญชี server; ไม่ได้สั่ง sleep/lock จริง; maximum-timeout policy ตรวจด้วยการ inject ผ่าน proxy เท่านั้น |
-| Two-step | WebAuthn (`src/webauthn_login.rs`) ใน password, SSO และ device login ตรวจด้วย software key เท่านั้น ไม่มี key จริงหรือ Windows dialog; Duo ไม่รองรับและแจ้งเหตุผล (ต้องลงทะเบียน `bitwarden://` callback) |
+| Two-step | WebAuthn (`src/webauthn_login.rs`) ใน password, SSO และ device login ตรวจด้วย software key เท่านั้น ไม่มี key จริงหรือ Windows dialog; Duo (`src/duo.rs`) ตรวจเฉพาะการรับลิงก์ `bitwarden://` กลับ ไม่เคยลองกับ Duo จริง และใช้ไม่ได้ขณะแอป Bitwarden จาก Store ถือลิงก์นี้อยู่; login ด้วย passkey (`src/sso/passkey.rs`) ยังไม่เคยลองกับ server หรือ passkey จริง |
 | TLS / device login | ใช้ OS trust roots ร่วมกับ bundled roots; Login with device ผ่าน end to end |
 | Generator | email forwarders 6 services (`src/forwarders.rs`) กับ mock server เท่านั้น; organization generator policy |
 | Push (`src/notifications.rs`) | ผ่าน live; offline write queue ไม่มีในต้นแบบ จึงไม่นับเป็นงานค้าง |
 | Transfer | import เข้าบัญชี server (`src/server/import.rs`), ZIP พร้อม attachments, account-restricted export; ยังไม่ตรวจกับ official clients |
+| Import ตรงจากบัญชี (`src/program_import/online/`, 2026-12-29) | 1Password: ลงชื่อเข้าใช้และดาวน์โหลดกับ server จำลองที่ใช้ข้อมูลตัวอย่างของ Bitwarden, ค่าเข้ารหัสตรงกับ test vectors; LastPass: blob ตัวอย่างสาธารณะ 100/100 รายการตรง; Keeper: fixture ของ Bitwarden 38 รายการ ข้าม 2 รายการไฟล์แนบเหมือนต้นแบบ; บริการจริงลองเฉพาะด้วยอีเมลที่แต่งขึ้น ถึงขั้นถามกุญแจ/อนุมัติอุปกรณ์ ไม่เคยลงชื่อเข้าใช้บัญชีจริง; 1Password SSO ไม่เคยรันครบทุกขั้น; LastPass SSO ใช้ลิงก์ `bitwarden://` จึงติดข้อจำกัดเดียวกับ Duo; การบันทึกลงคลังจากหน้าจอนี้ตรวจแค่ว่าเอกสารของ LastPass/Keeper ผ่าน parser |
+| KeePass | รองรับ Twofish แล้ว; ไฟล์แนบไม่นำเข้าเหมือนต้นแบบ |
+| รายงานวินิจฉัย (`src/diagnostics.rs`) | CSV จาก About; ตัดอีเมล ที่อยู่ server และชื่อในเครื่องหมายคำพูดออก |
+| ขวาไปซ้าย | ต้นแบบ desktop ไม่ตั้งทิศทาง rtl จึงไม่มีงาน |
+| macOS / Linux | โค้ดใหม่มี stub แต่ไม่เคย compile เพราะเครื่องตรวจไม่มี toolchain |
 | Quick unlock (`src/pin_unlock.rs`, `src/biometric_unlock.rs`) | บัญชี server ที่บันทึกไว้เท่านั้น; PIN ผ่าน live; Windows Hello ไม่เคยแสดง prompt เพราะเครื่องตรวจรายงานว่าไม่มี; local vault ไม่รองรับ |
 | Tray (`src/tray.rs`, `src/gpui_tray.rs`) | minimize/close/start to tray ปิดเป็นค่าเริ่มต้น; เปิดแอปซ้ำขณะมี tray จะแสดงหน้าต่างเดิม; harness แยกผ่าน 15 จุด แต่ใช้ stub ของหน้าหลัก; start at login (HKCU Run), checkbox ใน Settings, SSH approval ดึงหน้าต่างกลับ และ Explorer restart จริงยังไม่ได้รัน; ต้นแบบรวมเป็นตัวเลือกเดียว "Keep running in the background" |
 | Installer (`installer/`) | ผ่าน 13 จุดในโฟลเดอร์และ registry key ทดสอบ: ติดตั้ง, อัปเกรด, ปฏิเสธขณะแอปเปิด, ถอนโดยคงไฟล์คลังและ registration ของแอปอื่น; exe ที่ติดตั้งรันแค่ `--help`; ไม่ลงนาม และยังไม่ได้ลองหน้าจอติดตั้งหรือเครื่องอื่น |

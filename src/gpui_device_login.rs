@@ -1,7 +1,9 @@
 //! Native known-device gate and fingerprint waiting view; approval IO runs in a worker.
 use super::{AuthRoute, CancelLogin, INK, JobKind, LINE, MUTED, VaultUi, action, text_link};
-use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
+use gpui::{Context, IntoElement, Window, div, prelude::*};
 use gpui_component::Disableable;
+use harbor_vault::locale::{tr, tr_message};
+use harbor_vault::look::{px, rgb, surface};
 use harbor_vault::{design, login_challenge::LoginControl, server};
 use std::sync::{
     Arc,
@@ -214,7 +216,7 @@ impl VaultUi {
             .track_scroll(&self.auth_scroll)
             .overflow_y_scroll()
             .p(px(design::SPACE_8))
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .border_1()
             .border_color(rgb(LINE))
             .rounded(px(design::PANEL_RADIUS))
@@ -226,19 +228,19 @@ impl VaultUi {
                     .text_size(px(design::FONT_TITLE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(INK))
-                    .child("Harbor Vault"),
+                    .child(tr("Harbor Vault")),
             )
             .child(
                 div()
                     .text_size(px(design::FONT_SUBHEADING))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Log in with device"),
+                    .child(tr("Log in with device")),
             );
         if let Some(view) = view {
-            card=card.child(view.email.clone()).child("A notification has been sent to your logged-in devices. Approve this login from another device.")
-                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Verify that this fingerprint phrase matches the phrase shown on your other device."))
+            card=card.child(view.email.clone()).child(tr("A notification has been sent to your logged-in devices. Approve this login from another device."))
+                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(tr("Verify that this fingerprint phrase matches the phrase shown on your other device.")))
                 .child(div().p(px(design::SPACE_4)).bg(rgb(design::BACKGROUND)).rounded(px(design::PANEL_RADIUS)).child(view.fingerprint.clone()))
-                .child(text_link("device-management","Manage your devices").on_click(cx.listener(|this,_,_,cx| {
+                .child(text_link("device-management",tr("Manage your devices")).on_click(cx.listener(|this,_,_,cx| {
                     if let Some(view)=&this.device_view {cx.open_url(&view.device_management_url);}
                 })));
             if let Some(error) = &view.connection_error {
@@ -246,16 +248,16 @@ impl VaultUi {
                     div()
                         .text_size(px(design::FONT_BODY))
                         .text_color(rgb(0xa13333))
-                        .child(error.clone()),
+                        .child(tr_message(error)),
                 );
             }
         } else {
-            card = card.child("Sending login notification…");
+            card = card.child(tr("Sending login notification…"));
         }
         card = card
             .when(view.is_some_and(|view| view.can_resend), |card| {
                 card.child(
-                    action("resend-device-notification", "Resend notification")
+                    action("resend-device-notification", tr("Resend notification"))
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.start_job(
@@ -270,16 +272,16 @@ impl VaultUi {
                 div()
                     .text_size(px(design::FONT_BODY))
                     .text_color(rgb(MUTED))
-                    .child("Need another option?"),
+                    .child(tr("Need another option?")),
             )
             .child(
-                text_link("device-all-options", "View all log in options")
+                text_link("device-all-options", tr("View all log in options"))
                     .disabled(busy)
                     .on_click(
                         cx.listener(|this, _, window, cx| this.back_from_device_login(window, cx)),
                     ),
             )
-            .child(action("cancel-device-login", "Cancel").on_click(
+            .child(action("cancel-device-login", tr("Cancel")).on_click(
                 cx.listener(|this, _, window, cx| this.cancel_pending_login(window, cx)),
             ));
         div()

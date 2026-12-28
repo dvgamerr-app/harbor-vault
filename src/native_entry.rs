@@ -12,7 +12,23 @@ pub fn run() -> anyhow::Result<()> {
         // Without this, starting the app again while it is in the tray opens a second copy.
         #[cfg(target_os = "windows")]
         Command::App if harbor_vault::tray::reveal_running() => Ok(()),
-        Command::App => desktop::run(None),
+        Command::DuoCallback { channel, link } => {
+            harbor_vault::duo::deliver(&channel, &link)?;
+            #[cfg(target_os = "windows")]
+            harbor_vault::tray::reveal_running();
+            Ok(())
+        }
+        Command::App => {
+            harbor_vault::diagnostics::record(
+                harbor_vault::diagnostics::Level::Info,
+                "app",
+                "Started",
+            );
+            if let Err(error) = harbor_vault::duo::restore_links() {
+                eprintln!("{error:#}");
+            }
+            desktop::run(None)
+        }
         Command::Signup(handoff) => desktop::run(Some(handoff)),
         Command::Preview(options) => reference::run(options),
         Command::SelfTest { pipe } => self_check::run(pipe),

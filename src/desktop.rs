@@ -3,6 +3,7 @@ mod accounts;
 mod passkeys;
 mod row_actions;
 mod row_copy;
+use crate::account_page::AccountPage;
 use crate::{
     server,
     vault::{self, Contents, Item, Kind, Unlocked},
@@ -85,6 +86,7 @@ pub struct DesktopVault {
     pending_device: Option<Box<crate::device_login::Pending>>,
     login_request: Option<crate::auth_requests::Review>,
     pending_password_change: Option<Box<crate::password_change::Pending>>,
+    account_page: Option<AccountPage>,
     signup: Option<crate::signup::Flow>,
     preference_notice: Option<String>,
     search_cache: std::cell::RefCell<crate::advanced_search::Cache>,
@@ -114,6 +116,7 @@ impl DesktopVault {
             pending_device: None,
             login_request: None,
             pending_password_change: None,
+            account_page: None,
             signup: None,
             preference_notice: None,
             search_cache: Default::default(),
@@ -175,6 +178,85 @@ impl DesktopVault {
 
     pub fn take_preference_notice(&mut self) -> Option<String> {
         self.preference_notice.take()
+    }
+
+    fn server_session_mut(&mut self) -> Result<&mut server::Session> {
+        match &mut self.opened {
+            Some(OpenVault::Server(session)) => Ok(session),
+            _ => anyhow::bail!("Unlock a server account first"),
+        }
+    }
+
+    /// Shows the phrase that identifies the open account.
+    ///
+    /// # Errors
+    /// Rejects local or locked vaults and unavailable account keys.
+    pub fn load_fingerprint(&mut self) -> Result<()> {
+        let phrase = self.server_session_mut()?.fingerprint_phrase()?;
+        self.account_page = Some(AccountPage::Fingerprint(phrase));
+        Ok(())
+    }
+
+    /// Loads the devices that signed in to the open account.
+    ///
+    /// # Errors
+    /// Rejects local or locked vaults, malformed lists and server failures.
+    pub fn load_devices(&mut self) -> Result<()> {
+        let devices = self.server_session_mut()?.devices()?;
+        self.account_page = Some(AccountPage::Devices(devices));
+        Ok(())
+    }
+
+    /// Checks whether the open account may be deleted, before asking for its password.
+    ///
+    /// # Errors
+    /// Rejects accounts that an organization controls or that own a paid organization.
+    pub fn prepare_account_deletion(&mut self) -> Result<()> {
+        let session = self.server_session_mut()?;
+        let owns_organizations = session.check_deletion()?;
+        let has_password = session.has_master_password();
+        self.account_page = Some(AccountPage::Delete {
+            owns_organizations,
+            has_password,
+        });
+        Ok(())
+    }
+
+    /// Emails the code that confirms deletion of an account without a master password.
+    ///
+    /// # Errors
+    /// Reports a locked vault and server failures.
+    pub fn send_deletion_code(&mut self) -> Result<()> {
+        self.server_session_mut()?.send_deletion_code()
+    }
+
+    /// Deletes the open account on its server, then removes it from this device.
+    ///
+    /// # Errors
+    /// Reports a wrong password or code, server refusal and local cleanup failures.
+    pub fn delete_account(&mut self, secret: &str) -> Result<()> {
+        self.server_session_mut()?.delete_account(secret)?;
+        self.sign_out()
+            .context("Your account was deleted, but its saved data on this device was not removed")
+    }
+
+    pub fn account_page(&self) -> Option<&AccountPage> {
+        self.account_page.as_ref()
+    }
+
+    pub fn close_account_page(&mut self) {
+        self.account_page = None;
+    }
+
+    /// Closes the vault and opens the form that changes its master password.
+    ///
+    /// # Errors
+    /// Keeps the vault open when the account or its password policy cannot be read.
+    pub fn start_password_change(&mut self) -> Result<()> {
+        let pending = self.server_session_mut()?.change_password()?;
+        self.lock();
+        self.pending_password_change = Some(Box::new(pending));
+        Ok(())
     }
 
     /// Loads the latest pending login request for the unlocked server account.
@@ -745,6 +827,35 @@ impl DesktopVault {
             crate::sso::Pending::start(address, email, organization, &device, control, store)?;
         self.pending_sso = Some(Box::new(pending));
         Ok(())
+    }
+    /// Signs in with an account passkey. A passkey that holds the vault key also opens the vault;
+    /// otherwise the account waits locked for its usual unlock method.
+    ///
+    /// # Errors
+    /// Reports cancellation, servers without passkey sign-in and rejected passkeys.
+    pub fn login_with_passkey(
+        &mut self,
+        address: &str,
+        control: std::sync::Arc<crate::login_challenge::LoginControl>,
+        commit: &crate::vault_transfer::TransferControl,
+    ) -> Result<()> {
+        ensure!(!self.is_open(), "Lock the current vault first");
+        self.cancel_login();
+        self.cancel_password_change();
+        self.cancel_signup();
+        let device = server::device_id()?;
+        let pending = crate::sso::Pending::sign_in_with_passkey(address, &device, control)?;
+        self.select_saved_account(pending.account()?)?;
+        self.pending_sso = Some(Box::new(pending));
+        self.checkpoint_sso()?;
+        let mut pending = self.pending_sso.take().context("No login is pending")?;
+        match pending.unlock_with_passkey(&self.path, commit) {
+            Ok(None) => {
+                self.pending_sso = Some(pending);
+                self.open_trusted_sso(commit)
+            }
+            result => self.accept_sso_unlock(pending, result),
+        }
     }
     /// Returns SSO browser, verification or authenticated-but-locked state.
     pub fn sso_view(&self) -> Option<crate::sso::View> {
@@ -2228,6 +2339,23 @@ impl DesktopVault {
         Ok(summary)
     }
 
+    /// Adds the items of another program's export to the personal vault.
+    pub fn import_program(
+        &mut self,
+        program: &crate::program_import::Program,
+        source: &crate::program_import::Source,
+        control: &crate::vault_transfer::TransferControl,
+    ) -> Result<TransferSummary> {
+        let server = matches!(self.opened, Some(OpenVault::Server(_)));
+        let bytes = program.convert(source, server)?;
+        self.import_password_controlled(
+            &bytes,
+            crate::vault_transfer::TransferFormat::Json,
+            "",
+            control,
+        )
+    }
+
     /// Checks whether the unlocked account allows personal vault export.
     pub fn can_export_personal(&self) -> Result<()> {
         match &self.opened {
@@ -2555,6 +2683,21 @@ impl DesktopVault {
                     .context("Item no longer exists")?,
             ),
             Some(OpenVault::Server(session)) => session.password_history(id),
+            None => anyhow::bail!("Unlock the vault first"),
+        }
+    }
+
+    pub fn item_dates(&self, id: &str) -> Result<crate::item_dates::ItemDates> {
+        match &self.opened {
+            Some(OpenVault::Local(opened)) => crate::vault_transfer::dates(
+                opened
+                    .data
+                    .items
+                    .iter()
+                    .find(|item| item.id == id)
+                    .context("Item no longer exists")?,
+            ),
+            Some(OpenVault::Server(session)) => session.item_dates(id),
             None => anyhow::bail!("Unlock the vault first"),
         }
     }
@@ -3044,7 +3187,7 @@ impl DesktopVault {
         let mut data = self.data()?;
         if let Some(existing) = data.items.iter_mut().find(|old| old.id == item.id) {
             self.ensure_access(&item.id)?;
-            if existing.transfer_metadata.is_some() {
+            if crate::vault_transfer::is_imported(existing)? {
                 ensure!(
                     item.kind == existing.kind,
                     "Imported item type cannot change without converting its retained metadata"
@@ -3855,6 +3998,7 @@ impl DesktopVault {
     /// Drops decrypted contents and tokens while retaining the local file lock.
     pub fn lock(&mut self) {
         self.close_login_request();
+        self.close_account_page();
         self.cancel_signup();
         self.cancel_login();
         self.cancel_password_change();

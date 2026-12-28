@@ -9,8 +9,8 @@ use harbor_vault::{
 fn main() -> anyhow::Result<()> {
     match launch::parse(std::env::args_os().skip(1))? {
         Command::App => reference::run(PreviewOptions::default()),
-        Command::Signup(_) => {
-            anyhow::bail!("Signup handoff requires the native harbor-vault application")
+        Command::Signup(_) | Command::DuoCallback { .. } => {
+            anyhow::bail!("Sign-in links require the native harbor-vault application")
         }
         Command::Preview(options) => reference::run(options),
         Command::SelfTest { pipe } => self_check::run(pipe),

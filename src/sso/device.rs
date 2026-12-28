@@ -421,7 +421,11 @@ impl Pending {
         self.recheck_device_grant(base)?;
         self.unlock_device_key(base, commit).map(Some)
     }
-    fn unlock_device_key(&mut self, base: &Path, commit: &TransferControl) -> Result<LoginGrant> {
+    pub(super) fn unlock_device_key(
+        &mut self,
+        base: &Path,
+        commit: &TransferControl,
+    ) -> Result<LoginGrant> {
         let Phase::Grant(grant) = &self.phase else {
             anyhow::bail!("Authenticate with SSO first");
         };

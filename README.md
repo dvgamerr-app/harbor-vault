@@ -43,9 +43,10 @@ and a separate offline vault if you do not want an account at all.
 | ⏱️  | **One-time codes**     | Verification codes next to the password they belong to, worked out offline.                                               |
 | 🖥️  | **SSH agent**          | Ed25519, RSA and ECDSA keys through the standard Windows OpenSSH pipe. Requests expire after 60 seconds.                    |
 | 🎲  | **Generator**          | Passwords of 5–128 characters, passphrases of 3–20 words, usernames and a history.                                        |
-| 📦  | **Import and export**  | Bitwarden `.json`, `.csv`, password-protected `.json` and `.zip` with attachments.                                         |
+| 📦  | **Import and export**  | Import from Bitwarden and more than 60 other formats, such as Chrome, KeePass and 1Password, or sign in to 1Password, LastPass or Keeper and import directly. Export `.json`, `.csv`, password-protected `.json` and `.zip` with attachments. |
 | ✉️  | **Send**               | Share text or a file by link from a server account.                                                                       |
 | 👥  | **Organizations**      | Collections, permissions and policies from your server.                                                                   |
+| 🎨  | **Appearance**         | Light and dark themes, zoom, always on top and 64 languages. Texts without a translation stay in English.                 |
 | 📴  | **Offline unlock**     | Open the last synced copy of a server vault without a connection. Changes need a connection.                              |
 | 🔒  | **Careful by default** | Locks after 5 idle minutes, clears copied secrets after 5 minutes and keeps them out of clipboard history.         |
 
@@ -92,9 +93,9 @@ Add an SSH key to the vault, turn on the SSH agent in **Settings**, then check t
 ssh-add -L
 ```
 
-From then on `ssh` and `git` over SSH ask Harbor Vault, and you choose **Approve** or **Decline**. Approving a known
-server covers that key and server until the vault locks. For an unknown server it covers one request.
-Agent forwarding is not supported.
+From then on `ssh` and `git` over SSH ask Harbor Vault, and you choose **Approve** or **Decline**. **Settings** decides
+whether it asks every time, never, or once per key and server until the vault locks. Agent forwarding (`ssh -A`) works,
+and the request says when it came through a forwarded agent.
 
 ## What has been tested
 
@@ -103,7 +104,10 @@ Agent forwarding is not supported.
 | Local vault, generator, SSH agent with Windows OpenSSH  | Tested on Windows 11                                                |
 | Sign-in, sync, editing and organizations                | Tested against a local Vaultwarden 1.38.0                           |
 | Bitwarden cloud, single sign-on, Windows Hello          | Implemented, not yet tested against the real service or hardware    |
-| Duo two-step login, website passkeys                    | Not supported                                                       |
+| Duo two-step login, log in with passkey (Windows)       | Implemented, not yet tested against a real Duo account or passkey   |
+| Import from other password managers                     | Checked with test data, not with exports from the real apps         |
+| Import by signing in to 1Password, LastPass or Keeper   | Checked with sample data and pretend servers, not a real account    |
+| Website passkeys                                        | Not in the installer; Windows test package only                     |
 | macOS and Linux                                         | Not supported yet; the code has not been run there                  |
 
 ## How it fits together

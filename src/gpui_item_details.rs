@@ -1,5 +1,7 @@
 use super::*;
+use harbor_vault::locale::{tr, tr_message};
 use harbor_vault::row_actions::Action;
+use harbor_vault::trf;
 
 fn detail_row(label: impl Into<SharedString>, value: impl IntoElement) -> gpui::Div {
     div()
@@ -66,9 +68,9 @@ impl VaultUi {
                     "favorite",
                     "icons/row-menu-star.svg",
                     if item.favorite {
-                        "Remove favorite"
+                        tr("Remove favorite")
                     } else {
-                        "Add favorite"
+                        tr("Add favorite")
                     },
                 )
                 .when(item.favorite, |button| {
@@ -103,7 +105,7 @@ impl VaultUi {
                 cx,
             ))
             .child(
-                action("edit", "Edit")
+                action("edit", tr("Edit"))
                     .icon("icons/row-menu-edit.svg")
                     .ml(px(design::SPACE_1))
                     .disabled(busy || !can_edit)
@@ -160,7 +162,7 @@ impl VaultUi {
         let copy_account = account.clone();
         let mut group = div()
             .min_w_0()
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .rounded(px(design::PANEL_RADIUS))
             .border_1()
             .border_color(rgb(LINE))
@@ -173,9 +175,9 @@ impl VaultUi {
             group = group.child(
                 detail_row(
                     if item.kind == Kind::Login {
-                        "Username"
+                        tr("Username")
                     } else {
-                        "Username / label"
+                        tr("Username / label")
                     },
                     detail_text("detail-username", item.username.clone()),
                 )
@@ -183,7 +185,7 @@ impl VaultUi {
                 .border_color(rgb(LINE))
                 .when(item.kind == Kind::Login, |row| {
                     row.child(
-                        icon_button("copy-username", "icons/row-copy.svg", "Copy username")
+                        icon_button("copy-username", "icons/row-copy.svg", tr("Copy username"))
                             .disabled(self.job.is_some())
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 if this.current_detail_target(
@@ -203,9 +205,9 @@ impl VaultUi {
             group = group.child(
                 detail_row(
                     if item.kind == Kind::Login {
-                        "Password"
+                        tr("Password")
                     } else {
-                        "Private value"
+                        tr("Private value")
                     },
                     div().font_family("Consolas").truncate().child(
                         if self.revealed && can_reveal {
@@ -224,9 +226,9 @@ impl VaultUi {
                             "icons/eye.svg"
                         },
                         if self.revealed {
-                            "Hide password"
+                            tr("Hide password")
                         } else {
-                            "Show password"
+                            tr("Show password")
                         },
                     )
                     .disabled(!can_reveal || self.job.is_some())
@@ -247,7 +249,7 @@ impl VaultUi {
                     })),
                 )
                 .child(
-                    icon_button("copy", "icons/row-copy.svg", "Copy password")
+                    icon_button("copy", "icons/row-copy.svg", tr("Copy password"))
                         .disabled(!can_reveal || self.job.is_some())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if !this.current_detail_target(&copy_id, &copy_account, generation)
@@ -266,7 +268,7 @@ impl VaultUi {
                                 .map(|item| Zeroizing::new(item.secret.clone()))
                             {
                                 if this.copy_to_clipboard(value, window, cx) {
-                                    this.toasts.copied("Password copied to clipboard.");
+                                    this.toasts.copied(tr("Password copied to clipboard."));
                                 }
                                 this.record_field_copy("password");
                                 cx.notify();
@@ -298,7 +300,7 @@ impl VaultUi {
         let generation = self.row_copy_generation;
         let row = match code {
             Ok(code) => detail_row(
-                "Verification code",
+                tr("Verification code"),
                 div()
                     .flex()
                     .flex_wrap()
@@ -319,37 +321,41 @@ impl VaultUi {
                     ),
             )
             .child(
-                icon_button("copy-totp", "icons/row-copy.svg", "Copy verification code")
-                    .disabled(self.job.is_some())
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if !this.current_detail_target(&id, &account, generation) {
-                            return;
-                        }
-                        let result = (|| -> Result<_> {
-                            let second = u64::try_from(chrono::Utc::now().timestamp())
-                                .context("System time is before the Unix epoch")?;
-                            this.backend
-                                .as_ref()
-                                .context("Vault is locked")?
-                                .verification_code(&id, second)
-                        })();
-                        match result {
-                            Ok(code) => {
-                                if this.copy_to_clipboard(code.value, window, cx) {
-                                    this.toasts.copied("Verification code copied.");
-                                }
+                icon_button(
+                    "copy-totp",
+                    "icons/row-copy.svg",
+                    tr("Copy verification code"),
+                )
+                .disabled(self.job.is_some())
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    if !this.current_detail_target(&id, &account, generation) {
+                        return;
+                    }
+                    let result = (|| -> Result<_> {
+                        let second = u64::try_from(chrono::Utc::now().timestamp())
+                            .context("System time is before the Unix epoch")?;
+                        this.backend
+                            .as_ref()
+                            .context("Vault is locked")?
+                            .verification_code(&id, second)
+                    })();
+                    match result {
+                        Ok(code) => {
+                            if this.copy_to_clipboard(code.value, window, cx) {
+                                this.toasts.copied(tr("Verification code copied."));
                             }
-                            Err(error) => this.error = error.to_string(),
                         }
-                        cx.notify();
-                    })),
+                        Err(error) => this.error = error.to_string(),
+                    }
+                    cx.notify();
+                })),
             ),
             Err(error) => detail_row(
-                "Verification code",
+                tr("Verification code"),
                 div()
                     .text_size(px(design::FONT_BODY))
                     .text_color(rgb(MUTED))
-                    .child(error.to_string()),
+                    .child(tr_message(&error.to_string())),
             ),
         };
         row.border_t_1().border_color(rgb(LINE))
@@ -363,7 +369,7 @@ impl VaultUi {
         let generation = self.row_copy_generation;
         div()
             .min_w_0()
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .rounded(px(design::PANEL_RADIUS))
             .border_1()
             .border_color(rgb(LINE))
@@ -383,9 +389,9 @@ impl VaultUi {
                         let uri = row.uri.clone();
                         detail_row(
                             if index == 0 {
-                                "Website".into()
+                                tr("Website").into()
                             } else {
-                                format!("Website {}", index + 1)
+                                trf!("Website {}", index + 1)
                             },
                             detail_text(format!("detail-uri-{index}"), row.uri.clone()),
                         )
@@ -393,7 +399,7 @@ impl VaultUi {
                             icon_button(
                                 format!("launch-detail-uri-{index}"),
                                 "icons/row-external-link.svg",
-                                "Open website",
+                                tr("Open website"),
                             )
                             .disabled(self.job.is_some() || !launchable)
                             .on_click(cx.listener(
@@ -451,7 +457,7 @@ impl VaultUi {
             move |text, window, cx| {
                 let _ = owner.update(cx, |this, cx| {
                     if this.copy_to_clipboard(Zeroizing::new(text), window, cx) {
-                        this.toasts.copied("Notes copied.");
+                        this.toasts.copied(tr("Notes copied."));
                     }
                     cx.notify();
                 });
@@ -463,7 +469,7 @@ impl VaultUi {
             .flex_col()
             .gap(px(design::SPACE_2))
             .p(px(design::SPACE_3))
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .rounded(px(design::PANEL_RADIUS))
             .child(
                 div()
@@ -472,7 +478,7 @@ impl VaultUi {
                     .justify_between()
                     .text_size(px(design::FONT_CAPTION))
                     .text_color(rgb(MUTED))
-                    .child("Notes")
+                    .child(tr("Notes"))
                     .child(self.copy_notes_button(item, cx)),
             )
             .child(note_area(document))
@@ -480,12 +486,15 @@ impl VaultUi {
     }
 
     pub(super) fn notes_details(&self, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {
-        detail_row("Notes", div().whitespace_normal().child(item.notes.clone()))
-            .bg(rgb(0xffffff))
-            .border_1()
-            .border_color(rgb(LINE))
-            .rounded(px(design::PANEL_RADIUS))
-            .child(self.copy_notes_button(item, cx))
+        detail_row(
+            tr("Notes"),
+            div().whitespace_normal().child(item.notes.clone()),
+        )
+        .bg(surface())
+        .border_1()
+        .border_color(rgb(LINE))
+        .rounded(px(design::PANEL_RADIUS))
+        .child(self.copy_notes_button(item, cx))
     }
 
     fn copy_notes_button(&self, item: &Item, cx: &mut Context<Self>) -> impl IntoElement {
@@ -495,7 +504,7 @@ impl VaultUi {
             .as_ref()
             .and_then(|backend| backend.selected_account());
         let generation = self.row_copy_generation;
-        icon_button("copy-notes", "icons/row-copy.svg", "Copy notes")
+        icon_button("copy-notes", "icons/row-copy.svg", tr("Copy notes"))
             .disabled(self.job.is_some())
             .on_click(cx.listener(move |this, _, window, cx| {
                 if !this.current_detail_target(&id, &account, generation) {
@@ -509,7 +518,7 @@ impl VaultUi {
                     .map(|item| Zeroizing::new(item.notes.clone()))
                 {
                     if this.copy_to_clipboard(value, window, cx) {
-                        this.toasts.copied("Notes copied.");
+                        this.toasts.copied(tr("Notes copied."));
                     }
                     cx.notify();
                 }

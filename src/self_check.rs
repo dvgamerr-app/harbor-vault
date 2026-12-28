@@ -180,20 +180,22 @@ pub fn run(pipe: PipeCheck) -> Result<()> {
         agent::put_string(&mut bind, &session);
         agent::put_string(&mut bind, &host_sig);
         bind.push(0);
-        assert_eq!(crate::session::verify(&bind)?.0, session);
+        let verified = crate::session::verify(&bind)?;
+        assert_eq!(verified.session, session);
+        assert!(!verified.forwarded);
         let mut forwarded = bind.clone();
         *forwarded.last_mut().expect("Forwarding byte") = 2;
-        assert!(crate::session::verify(&forwarded).is_err());
+        assert!(crate::session::verify(&forwarded)?.forwarded);
         let mut tampered = bind.clone();
         let n = tampered.len();
         tampered[n - 2] ^= 1;
         assert!(crate::session::verify(&tampered).is_err());
-        println!("PASS: encrypted persistence, wrong password/tampering, passkey ES256/RP/exclusion/counters, SSH approval/signature/lock race, host binding/forwarding rejection");
+        println!("PASS: encrypted persistence, wrong password/tampering, passkey ES256/RP/exclusion/counters, SSH approval/signature/lock race, host binding/forwarding detection");
         {
             use tokio::io::{AsyncReadExt,AsyncWriteExt};
             let (mut client,server)=tokio::io::duplex(8192);
             let state=shared.clone();let approver=tx.clone();
-            let transport=tokio::spawn(async move {agent::connection(server,state,approver).await});
+            let transport=tokio::spawn(async move {agent::connection(server,None,state,approver).await});
             client.write_u32(1).await?;client.write_all(&[11]).await?;
             assert_eq!(client.read_u32().await?,5);let mut response=[0;5];client.read_exact(&mut response).await?;assert_eq!(response,[12,0,0,0,0]);
             let mut packet=vec![27];packet.extend_from_slice(&bind);client.write_u32(packet.len() as u32).await?;client.write_all(&packet).await?;
@@ -217,7 +219,7 @@ pub fn run(pipe: PipeCheck) -> Result<()> {
             let state = shared.clone();
             let approver = tx.clone();
             let transport =
-                tokio::spawn(async move { agent::connection(server, state, approver).await });
+                tokio::spawn(async move { agent::connection(server, None, state, approver).await });
             client.write_u32(1).await?;
             client.write_all(&[11]).await?;
             assert_eq!(client.read_u32().await?, 5);

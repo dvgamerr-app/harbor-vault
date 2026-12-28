@@ -1,6 +1,7 @@
 //! The page where the user approves a request by another program. While it is open, the vault
 //! window shrinks into the corner of its display.
 use super::*;
+use harbor_vault::locale::tr;
 
 const WIDTH: f32 = 440.;
 
@@ -27,7 +28,7 @@ impl VaultUi {
             Ok(docked) => {
                 self.approval_dock = Some(docked.clone());
                 self.approval_height.set(px(0.));
-                in_background(cx, move || docked.open(WIDTH));
+                in_background(cx, move || docked.open(px(WIDTH).into()));
             }
             Err(error) => {
                 self.error = format!("{error:#}");
@@ -78,7 +79,7 @@ impl VaultUi {
         };
         let view = div()
             .size_full()
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .flex()
             .flex_col()
             .items_center();
@@ -92,7 +93,7 @@ impl VaultUi {
                 let height = content.size.height;
                 if fitted.replace(height) != height {
                     let docked = docked.clone();
-                    in_background(cx, move || docked.fit(WIDTH, height.into()));
+                    in_background(cx, move || docked.fit(px(WIDTH).into(), height.into()));
                 }
             })
         });
@@ -186,7 +187,7 @@ impl VaultUi {
                 div()
                     .flex()
                     .gap(px(design::SPACE_3))
-                    .child(action("ssh-decline", "Decline").flex_1().on_click(
+                    .child(action("ssh-decline", tr("Decline")).flex_1().on_click(
                         cx.listener(move |this, _, window, cx| answer(this, false, window, cx)),
                     ))
                     .child(
@@ -203,10 +204,10 @@ impl VaultUi {
                             .border_2()
                             .border_color(rgb(design::BRAND))
                             .focus(|style| style.border_color(rgb(design::NAV)))
-                            .bg(rgb(design::BRAND))
-                            .hover(|style| style.bg(rgb(design::NAV_SELECTED)))
+                            .bg(fill(design::BRAND))
+                            .hover(|style| style.bg(fill(design::NAV_SELECTED)))
                             .text_color(rgb(0xffffff))
-                            .child("Approve")
+                            .child(tr("Approve"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 // Ignores a key already being pressed when the window appeared.
                                 if this.ssh_shown.elapsed() > Duration::from_millis(500) {

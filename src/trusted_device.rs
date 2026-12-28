@@ -173,27 +173,7 @@ impl Store {
         let Some(key) = &self.secret.key else {
             return Ok(None);
         };
-        let wrapped_private = property(option, "EncryptedPrivateKey")
-            .as_str()
-            .context("Missing trusted device private key")?;
-        let wrapped_user = property(option, "EncryptedUserKey")
-            .as_str()
-            .context("Missing trusted device user key")?;
-        ensure!(
-            wrapped_private.len() <= 32 * 1024 && wrapped_user.len() <= 8192,
-            "Trusted-device wrapping exceeds its size limit"
-        );
-        let private = EncString::parse_strict(wrapped_private)
-            .context("Invalid trusted-device private key")?;
-        let user: UnsignedSharedKey = wrapped_user
-            .parse()
-            .context("Invalid trusted-device user key")?;
-        let device = DeviceKey::try_from(key.to_string())
-            .map_err(|_| anyhow::anyhow!("Invalid protected device key"))?;
-        let key = device
-            .decrypt_user_key(private, user)
-            .map_err(|_| anyhow::anyhow!("Trusted-device proof no longer decrypts this account"))?;
-        Ok(Some(Zeroizing::new(key.to_encoded().as_ref().to_vec())))
+        decrypt_option(key, option).map(Some)
     }
     pub(crate) fn forget_key(&mut self) -> Result<()> {
         let previous = self.secret.key.take();
@@ -218,6 +198,30 @@ impl Store {
         }
         Ok(())
     }
+}
+/// Unwraps the account key with a device or passkey key, through the private key it protects.
+pub(crate) fn decrypt_option(key: &str, option: &Value) -> Result<Zeroizing<Vec<u8>>> {
+    let wrapped_private = property(option, "EncryptedPrivateKey")
+        .as_str()
+        .context("Missing trusted device private key")?;
+    let wrapped_user = property(option, "EncryptedUserKey")
+        .as_str()
+        .context("Missing trusted device user key")?;
+    ensure!(
+        wrapped_private.len() <= 32 * 1024 && wrapped_user.len() <= 8192,
+        "Trusted-device wrapping exceeds its size limit"
+    );
+    let private =
+        EncString::parse_strict(wrapped_private).context("Invalid trusted-device private key")?;
+    let user: UnsignedSharedKey = wrapped_user
+        .parse()
+        .context("Invalid trusted-device user key")?;
+    let device = DeviceKey::try_from(key.to_string())
+        .map_err(|_| anyhow::anyhow!("Invalid protected device key"))?;
+    let key = device
+        .decrypt_user_key(private, user)
+        .map_err(|_| anyhow::anyhow!("Trusted-device proof no longer decrypts this account"))?;
+    Ok(Zeroizing::new(key.to_encoded().as_ref().to_vec()))
 }
 fn validate_key(key: &str) -> Result<()> {
     ensure!(key.len() <= 128, "Invalid protected device key");

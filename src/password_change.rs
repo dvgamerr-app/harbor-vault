@@ -26,6 +26,8 @@ use zeroize::{Zeroize, Zeroizing};
 pub enum Reason {
     Policy,
     Administrator,
+    /// The user asked for it from an open vault.
+    Voluntary,
 }
 /// A completed update never repeats its HTTP request during sign-out cleanup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +60,16 @@ pub(crate) struct LoginContext {
     pub feature_flags: Value,
     pub reason: Reason,
 }
+pub(crate) struct VoluntaryContext {
+    pub client: Client,
+    pub endpoints: Endpoints,
+    pub email: String,
+    pub sync: Json,
+    pub key: Zeroizing<Vec<u8>>,
+    pub access: Zeroizing<String>,
+    pub expires: Instant,
+    pub proof: crate::server_cache::Cache,
+}
 enum Phase {
     Form,
     Ready(Form, Risk),
@@ -73,6 +85,8 @@ pub struct Pending {
     change_settings: Value,
     change_salt: String,
     original_unlock: Json,
+    /// Checks the current password of a vault that was open.
+    proof: Option<crate::server_cache::Cache>,
     key: Zeroizing<Vec<u8>>,
     access: Zeroizing<String>,
     expires: Instant,
@@ -177,11 +191,49 @@ impl Pending {
             change_settings,
             change_salt,
             original_unlock,
+            proof: None,
             key,
             access,
             expires,
             reason,
             policy,
+            phase: Phase::Form,
+        })
+    }
+    /// Continues from an open vault, whose cache checks the current password.
+    pub(crate) fn voluntary(context: VoluntaryContext) -> Result<Self> {
+        let VoluntaryContext {
+            client,
+            endpoints,
+            email,
+            sync,
+            key,
+            access,
+            expires,
+            proof,
+        } = context;
+        let settings = proof.export_kdf().clone();
+        server::validate_kdf(&settings)?;
+        let salt = proof.stated_salt().unwrap_or(&email);
+        let change_salt = salt
+            .to_lowercase()
+            .trim_matches(crate::search::whitespace)
+            .to_owned();
+        Ok(Self {
+            client,
+            account: SavedAccount::from_endpoints(&endpoints, &email)?,
+            endpoints,
+            email,
+            change_settings: settings.clone(),
+            settings,
+            change_salt,
+            original_unlock: Json(Value::Null),
+            proof: Some(proof),
+            key,
+            access,
+            expires,
+            reason: Reason::Voluntary,
+            policy: Policy::from_sync(&sync.0)?,
             phase: Phase::Form,
         })
     }
@@ -258,14 +310,24 @@ impl Pending {
                 self.policy.accepts(score, &form.new.password),
                 "Master password does not meet your organization's requirements"
             );
-            let original_salt = password_prelogin::salt(&self.settings, &self.account.email)?;
-            let current_master = server::derive(&form.current, original_salt, &self.settings)?;
-            password_prelogin::account_key(&self.original_unlock.0, &form.current, &current_master)
+            if let Some(proof) = &self.proof {
+                proof
+                    .verify_password(&form.current)
+                    .map_err(|_| anyhow::anyhow!("Invalid current master password"))?;
+            } else {
+                let original_salt = password_prelogin::salt(&self.settings, &self.account.email)?;
+                let current_master = server::derive(&form.current, original_salt, &self.settings)?;
+                password_prelogin::account_key(
+                    &self.original_unlock.0,
+                    &form.current,
+                    &current_master,
+                )
                 .map_err(|_| anyhow::anyhow!("Invalid current master password"))?;
+            }
             let body = self.body(form)?;
             control.begin_commit()?;
             let (method, route) = match self.reason {
-                Reason::Policy => (Method::POST, "/accounts/password"),
+                Reason::Policy | Reason::Voluntary => (Method::POST, "/accounts/password"),
                 Reason::Administrator => (Method::PUT, "/accounts/update-temp-password"),
             };
             let response = self.client.request(method, format!("{}{route}",self.endpoints.api)).bearer_auth(self.access.as_str()).json(&body.0).send().context("Cannot confirm password update. Sign in with your new password before retrying")?;
@@ -336,7 +398,7 @@ impl Pending {
         let mut body = Json(
             json!({"authenticationData":std::mem::take(&mut authentication.0),"unlockData":unlock,"masterPasswordHint":form.new.hint.as_str()}),
         );
-        if self.reason == Reason::Policy {
+        if self.reason != Reason::Administrator {
             let mut current = self.authentication_data(&form.current)?;
             body.0["masterPasswordHash"] = current.0["masterPasswordAuthenticationHash"].take();
         }

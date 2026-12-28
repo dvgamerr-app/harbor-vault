@@ -476,6 +476,7 @@ impl Snapshot {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Cache {
     header: Header,
     key: Zeroizing<[u8; 32]>,
@@ -719,6 +720,33 @@ impl Cache {
             proof.as_ref(),
         )
         .map_err(|_| anyhow::anyhow!("Master password is incorrect"))
+    }
+
+    /// False for an account that is only unlocked by SSO, a device or another app.
+    pub(crate) fn has_password(&self) -> bool {
+        self.header.version != 3
+    }
+
+    /// Proves the master password to the server, after checking it here.
+    pub(crate) fn authentication_hash(&self, password: &str) -> Result<Zeroizing<String>> {
+        self.verify_password(password)?;
+        let master = self.header.derive_master(password)?;
+        let mut hash = Zeroizing::new([0u8; 32]);
+        ring::pbkdf2::derive(
+            ring::pbkdf2::PBKDF2_HMAC_SHA256,
+            std::num::NonZeroU32::MIN,
+            &*master,
+            password.as_bytes(),
+            &mut *hash,
+        );
+        Ok(Zeroizing::new(
+            base64::engine::general_purpose::STANDARD.encode(*hash),
+        ))
+    }
+
+    /// The salt the server stated for sign-in; without one it is the email address.
+    pub(crate) fn stated_salt(&self) -> Option<&str> {
+        self.header.kdf["kdfSalt"].as_str()
     }
 
     pub(crate) fn export_kdf(&self) -> &Value {

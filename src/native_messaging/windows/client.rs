@@ -28,7 +28,7 @@ pub(super) fn ensure_program(pipe: &NamedPipeServer, program: &Path) -> Result<(
     Ok(())
 }
 
-fn client_program(pipe: &NamedPipeServer) -> Result<PathBuf> {
+pub(crate) fn client_program(pipe: &NamedPipeServer) -> Result<PathBuf> {
     let mut id = 0;
     // SAFETY: the pipe handle is open and id is writable.
     ensure!(

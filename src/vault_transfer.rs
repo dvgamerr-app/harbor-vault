@@ -483,6 +483,19 @@ pub(crate) fn password_history(item: &Item) -> Result<Vec<crate::password_histor
         .collect()
 }
 
+/// The dates of an item, from its retained metadata.
+pub(crate) fn dates(item: &Item) -> Result<crate::item_dates::ItemDates> {
+    if item.transfer_metadata.is_none() {
+        return Ok(Default::default());
+    }
+    crate::item_dates::ItemDates::read(&metadata(item)?.0)
+}
+
+/// Whether the item keeps the record of the file it was imported from.
+pub(crate) fn is_imported(item: &Item) -> Result<bool> {
+    Ok(item.transfer_metadata.is_some() && metadata(item)?.0.get("type").is_some())
+}
+
 fn record_password_history(
     old: &Item,
     item: &mut Item,
@@ -1444,14 +1457,21 @@ pub fn prepare_update(
         if item.kind == Kind::Passkey {
             continue;
         }
+        let now = at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let Some(old) = previous.get(item.id.as_str()) else {
+            // Imported and cloned items already carry their dates.
+            if item.transfer_metadata.is_none() {
+                item.transfer_metadata = Some(serde_json::to_string(
+                    &json!({"creationDate": now, "revisionDate": now}),
+                )?);
+            }
             continue;
         };
         item.transfer_metadata.zeroize();
         item.transfer_metadata = old.transfer_metadata.clone();
         archive_transition(item, old.archived, at)?;
         record_password_history(old, item, at)?;
-        if item.transfer_metadata.is_none() || item == *old {
+        if item == *old {
             continue;
         }
         let mut folders = BTreeMap::new();
@@ -1464,11 +1484,7 @@ pub fn prepare_update(
             current = export_item(item, &folders)?;
         }
         let object = current.0.as_object_mut().unwrap();
-        put(
-            object,
-            "revisionDate",
-            Value::String(at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
-        );
+        put(object, "revisionDate", Value::String(now));
         for key in ["id", "folderId", "organizationId", "collectionIds", "key"] {
             remove(object, key);
         }

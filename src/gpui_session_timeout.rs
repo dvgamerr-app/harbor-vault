@@ -1,5 +1,7 @@
 //! Session timeout settings, system lock/sleep/idle events and what a timeout does.
 use super::*;
+use harbor_vault::locale::{tr, tr_message};
+use harbor_vault::trf;
 use harbor_vault::{
     desktop::{Expired, SessionFocus},
     session_timeout::{Effective, Preference, Timeout, TimeoutAction},
@@ -32,8 +34,8 @@ impl TimeoutUi {
     pub(super) fn new(window: &mut Window, cx: &mut Context<VaultUi>) -> Self {
         let choice = cx.new(|cx| SelectState::new(Vec::<FormChoice>::new(), None, window, cx));
         let action = cx.new(|cx| SelectState::new(Vec::<FormChoice>::new(), None, window, cx));
-        let hours = input(window, cx, "Hours", false);
-        let minutes = input(window, cx, "Minutes", false);
+        let hours = input(window, cx, tr("Hours"), false);
+        let minutes = input(window, cx, tr("Minutes"), false);
         let mut subscriptions = vec![
             cx.subscribe_in(&choice, window, |this, _, event, window, cx| {
                 if let gpui_component::select::SelectEvent::Confirm(Some(value)) = event {
@@ -59,7 +61,7 @@ impl TimeoutUi {
             Ok(monitor) => (Some(monitor), String::new()),
             Err(error) => (
                 None,
-                format!("System lock, sleep and idle timeouts are unavailable: {error:#}"),
+                trf!("System lock, sleep and idle timeouts are unavailable: {error:#}"),
             ),
         };
         Self {
@@ -169,10 +171,10 @@ impl VaultUi {
         self.timeout.custom_open = custom && effective.custom_allowed;
         let mut choices = timeouts
             .iter()
-            .map(|timeout| choice_of(timeout.label(), timeout.label()))
+            .map(|timeout| choice_of(timeout.label(), tr_message(&timeout.label())))
             .collect::<Vec<_>>();
         if effective.custom_allowed {
-            choices.push(choice_of("custom", "Custom"));
+            choices.push(choice_of("custom", tr("Custom")));
         }
         let selected = SharedString::from(if self.timeout.custom_open {
             "custom".into()
@@ -190,8 +192,8 @@ impl VaultUi {
                 choice_of(
                     action_value(*action),
                     match action {
-                        TimeoutAction::Lock => "Lock",
-                        TimeoutAction::LogOut => "Log out",
+                        TimeoutAction::Lock => tr("Lock"),
+                        TimeoutAction::LogOut => tr("Log out"),
                     },
                 )
             })
@@ -364,7 +366,7 @@ impl VaultUi {
                     .effective
                     .as_ref()
                     .and_then(|effective| effective.custom_max_minutes)
-                    .map(|max| format!(" (your organization allows at most {max} minutes)"))
+                    .map(|max| trf!(" (your organization allows at most {max} minutes)"))
                     .unwrap_or_default();
                 self.error = format!("Session timeout was not saved: {error:#}{limit}");
                 if !self.timeout.custom_open {
@@ -388,7 +390,7 @@ impl VaultUi {
                     .flex()
                     .flex_col()
                     .gap(px(design::SPACE_2))
-                    .child(field_label("Session timeout").on_mouse_down(
+                    .child(field_label(tr("Session timeout")).on_mouse_down(
                         gpui::MouseButton::Left,
                         move |_, window, cx| {
                             choice.update(cx, |state, cx| state.focus(window, cx))
@@ -406,12 +408,12 @@ impl VaultUi {
                         .flex()
                         .gap(px(design::SPACE_4))
                         .child(div().flex_1().min_w_0().flex().flex_col().child(field(
-                            "Hours",
+                            tr("Hours"),
                             &self.timeout.hours,
                             busy,
                         )))
                         .child(div().flex_1().min_w_0().flex().flex_col().child(field(
-                            "Minutes",
+                            tr("Minutes"),
                             &self.timeout.minutes,
                             busy,
                         ))),
@@ -422,7 +424,7 @@ impl VaultUi {
                     .flex()
                     .flex_col()
                     .gap(px(design::SPACE_2))
-                    .child(field_label("Session timeout action").on_mouse_down(
+                    .child(field_label(tr("Session timeout action")).on_mouse_down(
                         gpui::MouseButton::Left,
                         move |_, window, cx| {
                             action_state.update(cx, |state, cx| state.focus(window, cx))
@@ -436,9 +438,9 @@ impl VaultUi {
             )
             .when_some(self.timeout.pending, |view, pending| {
                 let warning = if pending.action == TimeoutAction::LogOut {
-                    "Log out removes this account's saved data from this device when the session times out. You must then sign in online again."
+                    tr("Log out removes this account's saved data from this device when the session times out. You must then sign in online again.")
                 } else {
-                    "Never keeps the vault unlocked until you lock it or close the application."
+                    tr("Never keeps the vault unlocked until you lock it or close the application.")
                 };
                 view.child(
                     div()
@@ -451,7 +453,7 @@ impl VaultUi {
                         .flex()
                         .gap(px(design::SPACE_2))
                         .child(
-                            danger_action("confirm-timeout", "Confirm")
+                            danger_action("confirm-timeout", tr("Confirm"))
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Some(choice) = this.timeout.pending.take() {
@@ -461,7 +463,7 @@ impl VaultUi {
                                     }
                                 })),
                         )
-                        .child(action("cancel-timeout", "Keep current").on_click(cx.listener(
+                        .child(action("cancel-timeout", tr("Keep current")).on_click(cx.listener(
                             |this, _, window, cx| {
                                 this.timeout.custom_open = false;
                                 this.reset_timeout_controls(window, cx);
@@ -474,14 +476,14 @@ impl VaultUi {
                     div()
                         .text_size(px(design::FONT_BODY))
                         .text_color(rgb(MUTED))
-                        .child("Session timeout is managed by your organization."),
+                        .child(tr("Session timeout is managed by your organization.")),
                 )
             })
             .child(
                 div()
                     .text_size(px(design::FONT_BODY))
                     .text_color(rgb(MUTED))
-                    .child("Ctrl / Cmd + L locks immediately. A timeout in minutes waits until the application is no longer focused. On system idle locks after 5 minutes without keyboard or mouse input on this computer."),
+                    .child(tr("Ctrl / Cmd + L locks immediately. A timeout in minutes waits until the application is no longer focused. On system idle locks after 5 minutes without keyboard or mouse input on this computer.")),
             )
     }
 
@@ -547,7 +549,7 @@ impl VaultUi {
             match (applied.action, self.timeout.account.clone()) {
                 (TimeoutAction::LogOut, Some(ActiveAccount::Saved(account))) => self.end_session(
                     account,
-                    "Signed out because the session timed out.",
+                    tr("Signed out because the session timed out."),
                     |backend| backend.run_timeout_action().map(drop),
                     window,
                     cx,
@@ -569,7 +571,7 @@ impl VaultUi {
         self.run_queued_sign_outs(cx);
     }
 
-    fn expire_inactive(&mut self, expired: Vec<Expired>, cx: &mut Context<Self>) {
+    pub(super) fn expire_inactive(&mut self, expired: Vec<Expired>, cx: &mut Context<Self>) {
         if expired.is_empty() {
             return;
         }

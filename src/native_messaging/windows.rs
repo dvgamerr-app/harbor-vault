@@ -1,5 +1,6 @@
 //! Local Windows pipe listener and native-host proxy; neither registers a browser host.
 mod client;
+pub(crate) use client::client_program;
 mod security;
 use super::{Announcement, CHANNEL_CAPACITY, MAX_FRAME_BYTES, read_frame, write_frame};
 use anyhow::{Context, Result, ensure};

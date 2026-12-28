@@ -1,5 +1,6 @@
 //! Server push for the open account. A signal only triggers the ordinary authenticated paths.
 use super::*;
+use harbor_vault::locale::tr;
 use harbor_vault::notifications::{Listener, Signal};
 
 #[derive(Default)]
@@ -15,7 +16,7 @@ pub(super) struct PushUi {
 impl PushUi {
     pub(super) fn notices(&self) -> impl Iterator<Item = String> {
         let approval = self.approval_waiting.then(|| {
-            "Another device asks for approval. Open Settings > Security > Review login requests."
+            tr("Another device asks for approval. Open Settings > Security > Review login requests.")
                 .to_owned()
         });
         approval
@@ -78,7 +79,7 @@ impl VaultUi {
         if log_out && let Some(account) = self.push.account.clone() {
             self.end_session(
                 account,
-                "The server ended this account's session, so it was signed out on this device.",
+                tr("The server ended this account's session, so it was signed out on this device."),
                 DesktopVault::sign_out,
                 window,
                 cx,

@@ -1,6 +1,7 @@
 //! Native account selection uses retained sessions and actual backend route identities.
 use super::*;
 use harbor_vault::desktop::{AccountSwitch, MAX_SERVER_ACCOUNTS, SessionActivity};
+use harbor_vault::locale::tr;
 
 const ACCOUNT_MENU_WIDTH: f32 = 320.;
 const ACCOUNT_ROW_HEIGHT: f32 = 52.;
@@ -17,7 +18,7 @@ fn avatar(title: &str, size: f32) -> gpui::Div {
         .size(px(size))
         .flex_none()
         .rounded_full()
-        .bg(rgb(design::BRAND))
+        .bg(fill(design::BRAND))
         .text_color(rgb(0xffffff))
         .flex()
         .items_center()
@@ -172,12 +173,12 @@ impl VaultUi {
                     ActiveAccount::Saved(account) => (
                         account.email.clone(),
                         account_host(account),
-                        if unlocked { "Unlocked" } else { "Locked" },
+                        tr(if unlocked { "Unlocked" } else { "Locked" }),
                     ),
                     ActiveAccount::Local {} => (
-                        "Local vault".into(),
-                        "This device".into(),
-                        if unlocked { "Unlocked" } else { "Locked" },
+                        tr("Local vault").into(),
+                        tr("This device").into(),
+                        tr(if unlocked { "Unlocked" } else { "Locked" }),
                     ),
                 };
                 AccountEntry {
@@ -365,7 +366,7 @@ impl VaultUi {
                 },
             )
         } else {
-            ("Local vault".into(), "This device".into())
+            (tr("Local vault").into(), tr("This device").into())
         }
     }
 
@@ -384,14 +385,14 @@ impl VaultUi {
                         div()
                             .p(px(design::SPACE_2))
                             .whitespace_normal()
-                            .child("Remove this account’s saved vault from this device?"),
+                            .child(tr("Remove this account’s saved vault from this device?")),
                     )
                     .child(
                         div()
                             .flex()
                             .gap(px(design::SPACE_2))
                             .child(
-                                danger_action("confirm-sign-out", "Sign out")
+                                danger_action("confirm-sign-out", tr("Sign out"))
                                     .disabled(self.job.is_some())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         if !this.remote
@@ -415,7 +416,7 @@ impl VaultUi {
                             )
                             .child(
                                 AppButton::new("cancel-sign-out", Look::Nav)
-                                    .label("Cancel")
+                                    .label(tr("Cancel"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.confirm_sign_out = false;
                                         cx.notify();
@@ -442,7 +443,7 @@ impl VaultUi {
     pub(super) fn unlock_identity(&self, cx: &App) -> gpui::Div {
         let (title, host) = match self.sign_in_identity(cx) {
             ActiveAccount::Saved(account) => (account.email.clone(), account_host(&account)),
-            ActiveAccount::Local {} => ("Local vault".into(), "This device".into()),
+            ActiveAccount::Local {} => (tr("Local vault").into(), tr("This device").into()),
         };
         div()
             .flex()
@@ -504,13 +505,13 @@ impl VaultUi {
                 .flex_col()
                 .gap(px(design::SPACE_2))
                 .child(if unlocking {
-                    divider("or switch to")
+                    divider(tr("or switch to"))
                 } else {
                     div()
                         .text_size(px(design::FONT_LABEL))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(design::HEADING))
-                        .child("Accounts on this device")
+                        .child(tr("Accounts on this device"))
                 })
                 .child(
                     div()
@@ -533,7 +534,9 @@ impl VaultUi {
                                 }))
                         })),
                 )
-                .when(!unlocking, |el| el.child(divider("or add another account"))),
+                .when(!unlocking, |el| {
+                    el.child(divider(tr("or add another account")))
+                }),
         )
     }
 
@@ -541,11 +544,11 @@ impl VaultUi {
         if self.can_add_account() {
             None
         } else if self.account_scan.is_some() {
-            Some("Checking saved accounts…")
+            Some(tr("Checking saved accounts…"))
         } else if !self.account_errors.is_empty() {
-            Some("Saved accounts are unavailable.")
+            Some(tr("Saved accounts are unavailable."))
         } else {
-            Some("Account limit reached (5).")
+            Some(tr("Account limit reached (5)."))
         }
     }
 
@@ -567,7 +570,7 @@ impl VaultUi {
                     .w_full()
                     .h(px(64.))
                     .px(px(design::SPACE_2))
-                    .tooltip(format!("{title} · {host} · Account menu"))
+                    .tooltip(format!("{title} · {host} · {}", tr("Account menu")))
                     .child(
                         div()
                             .w(px(width - 2. * design::SPACE_2 - 2.))
@@ -661,7 +664,7 @@ impl VaultUi {
                         .text_size(px(design::FONT_CAPTION))
                         .font_weight(gpui::FontWeight::SEMIBOLD)
                         .text_color(rgb(MUTED))
-                        .child("Switch account"),
+                        .child(tr("Switch account")),
                 )
             });
         for (index, entry) in others.into_iter().enumerate() {
@@ -680,7 +683,7 @@ impl VaultUi {
         let handle = view.downgrade();
         let problem = self.add_account_problem();
         menu = menu.child(menu_divider()).child(
-            menu_action("add-account", "icons/plus.svg", "Add account")
+            menu_action("add-account", "icons/plus.svg", tr("Add account"))
                 .flex_none()
                 .disabled(problem.is_some())
                 .on_click(move |_, window, cx| {
@@ -699,10 +702,20 @@ impl VaultUi {
                     .child(problem),
             );
         }
+        if !self.account_sessions.inactive_unlocked().is_empty() {
+            let owner = view.downgrade();
+            menu = menu.child(
+                menu_action("lock-all", "icons/lock.svg", tr("Lock all accounts"))
+                    .flex_none()
+                    .on_click(move |_, window, cx| {
+                        let _ = owner.update(cx, |this, cx| this.lock_all(window, cx));
+                    }),
+            );
+        }
         if self.remote {
             let owner = view.downgrade();
             menu = menu.child(
-                menu_action("sign-out", "icons/nav-sign-out.svg", "Sign out…")
+                menu_action("sign-out", "icons/nav-sign-out.svg", tr("Sign out…"))
                     .flex_none()
                     .tint(design::DANGER)
                     .on_click(move |_, _, cx| {

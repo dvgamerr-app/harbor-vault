@@ -86,6 +86,18 @@ impl AccountSessions {
     pub fn expire_on(&self, event: SystemEvent, now: Instant) -> Vec<Expired> {
         self.drop_where(now, |entry| entry.timeout.triggered_by(event))
     }
+    /// Drops every inactive session because the user asked to lock all accounts.
+    pub fn lock_all(&self) -> Vec<Expired> {
+        self.0
+            .lock()
+            .expect("inactive session store poisoned")
+            .drain(..)
+            .map(|entry| Expired {
+                account: entry.identity,
+                action: TimeoutAction::Lock,
+            })
+            .collect()
+    }
     fn drop_where(&self, now: Instant, due: impl Fn(&Inactive) -> bool) -> Vec<Expired> {
         let mut entries = self.0.lock().expect("inactive session store poisoned");
         let mut expired = Vec::new();

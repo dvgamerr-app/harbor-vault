@@ -1,5 +1,6 @@
 pub use crate::ownership_events::CipherEventKind;
 pub use crate::server_cache::{SavedAccount, SavedAccounts};
+mod account;
 mod assignment;
 mod attachments;
 mod events;
@@ -89,6 +90,14 @@ pub fn device_id() -> Result<String> {
     }
 }
 impl Endpoints {
+    /// The address of the web vault, without a trailing slash.
+    pub(crate) fn web_vault(&self) -> Result<&str> {
+        Ok(match self.api.as_str() {
+            "https://api.bitwarden.com" => "https://vault.bitwarden.com",
+            "https://api.bitwarden.eu" => "https://vault.bitwarden.eu",
+            api => api.strip_suffix("/api").context("Invalid server address")?,
+        })
+    }
     pub fn new(address: &str) -> Result<Self> {
         match address {
             "Bitwarden US" => {
@@ -1590,6 +1599,10 @@ impl Session {
         decode_password_history(cipher, &self.item_key(cipher)?)
     }
 
+    pub fn item_dates(&self, id: &str) -> Result<crate::item_dates::ItemDates> {
+        crate::item_dates::ItemDates::read(self.raw.get(id).context("Item no longer exists")?)
+    }
+
     pub fn populate_custom_fields(&self, item: &mut Item, source: &str) -> Result<()> {
         item.custom_fields = Some(self.custom_fields(source)?);
         item.custom_fields_revision = Some(custom_revision(&self.raw[source])?);
@@ -2164,6 +2177,8 @@ impl Session {
                     "YubiKey two-step login required. Continue in the native sign-in flow",
                 LoginStep::WebAuthn =>
                     "Security key two-step login required. Continue in the native sign-in flow",
+                LoginStep::Duo | LoginStep::OrganizationDuo =>
+                    "Duo two-step login required. Continue in the native sign-in flow",
             }),
         }
     }

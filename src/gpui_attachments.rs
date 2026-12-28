@@ -1,4 +1,6 @@
 use super::*;
+use harbor_vault::locale::tr;
+use harbor_vault::trf;
 
 #[derive(Default)]
 pub(super) struct Picker {
@@ -69,7 +71,7 @@ impl VaultUi {
             Some(Err(error)) => {
                 return div()
                     .text_color(rgb(0xa13333))
-                    .child(format!("Attachments unavailable: {error:#}"))
+                    .child(trf!("Attachments unavailable: {error:#}"))
                     .into_any_element();
             }
             None => return div().into_any_element(),
@@ -83,14 +85,14 @@ impl VaultUi {
                 div()
                     .text_size(px(design::FONT_BODY))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Attachments"),
+                    .child(tr("Attachments")),
             )
             .when(empty, |el| {
                 el.child(
                     div()
                         .text_size(px(design::FONT_CAPTION))
                         .text_color(rgb(MUTED))
-                        .child("No attachments"),
+                        .child(tr("No attachments")),
                 )
             })
             .children(rows.into_iter().map(|row| {
@@ -134,7 +136,7 @@ impl VaultUi {
                             icon_button(
                                 SharedString::from(format!("download-attachment-{}", row.id)),
                                 "icons/download.svg",
-                                "Download attachment",
+                                tr("Download attachment"),
                             )
                             .disabled(
                                 self.attachment_picker.task.is_some()
@@ -156,7 +158,7 @@ impl VaultUi {
                         el.child(
                             action(
                                 SharedString::from(format!("fix-attachment-{}", row.id)),
-                                "Fix encryption",
+                                tr("Fix encryption"),
                             )
                             .disabled(item.trash || item.archived)
                             .on_click(cx.listener(
@@ -169,7 +171,7 @@ impl VaultUi {
                             icon_button(
                                 SharedString::from(format!("delete-attachment-{}", row.id)),
                                 "icons/row-menu-delete.svg",
-                                "Delete attachment",
+                                tr("Delete attachment"),
                             )
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {

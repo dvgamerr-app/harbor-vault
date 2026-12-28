@@ -6,6 +6,8 @@ use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "windows")]
+pub(crate) use windows::client_program;
+#[cfg(target_os = "windows")]
 pub use windows::{ClientId, Event, Server, default_scope, pipe_name, proxy};
 
 /// The source native-messaging limit, applied before allocating a payload.

@@ -2,9 +2,12 @@
 use super::{
     CancelLoginApproval, JobKind, VaultUi, action, detail, primary_action, vault_transfer,
 };
-use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px};
+use gpui::{Context, IntoElement, Render, Window, div, prelude::*};
 use gpui_component::{Disableable, WindowExt};
 use harbor_vault::design;
+use harbor_vault::locale::tr;
+use harbor_vault::look::px;
+use harbor_vault::trf;
 use std::sync::Arc;
 
 pub(super) struct LoginApprovalBody {
@@ -75,7 +78,7 @@ impl VaultUi {
         window.open_dialog(cx, move |dialog, _, _| {
             let close = owner.clone();
             dialog
-                .title("Login request")
+                .title(tr("Login request"))
                 .w(px(496.))
                 .keyboard(false)
                 .child(body.clone())
@@ -123,25 +126,30 @@ impl VaultUi {
             .flex()
             .flex_col()
             .gap(px(design::SPACE_4))
-            .child(format!("Access requested for {}", review.email()))
-            .child("Confirm access only if the fingerprint phrase matches the requesting device.")
-            .child(detail("FINGERPRINT PHRASE", review.fingerprint().into()))
-            .child(detail("DEVICE TYPE", review.device().into()))
-            .child(detail("LOCATION", review.location().into()))
-            .child(detail("TIME", review.created()))
+            .child(trf!("Access requested for {}", review.email()))
+            .child(tr(
+                "Confirm access only if the fingerprint phrase matches the requesting device.",
+            ))
+            .child(detail(
+                tr("FINGERPRINT PHRASE"),
+                review.fingerprint().into(),
+            ))
+            .child(detail(tr("DEVICE TYPE"), review.device().into()))
+            .child(detail(tr("LOCATION"), review.location().into()))
+            .child(detail(tr("TIME"), review.created()))
             .child(
                 div()
                     .flex()
                     .gap(px(design::SPACE_2))
                     .child(
-                        primary_action("approve-login-request", "Confirm access")
+                        primary_action("approve-login-request", tr("Confirm access"))
                             .disabled(busy)
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.answer_login_approval(true, cx)),
                             ),
                     )
                     .child(
-                        action("deny-login-request", "Deny access")
+                        action("deny-login-request", tr("Deny access"))
                             .disabled(busy)
                             .on_click(
                                 cx.listener(|this, _, _, cx| this.answer_login_approval(false, cx)),

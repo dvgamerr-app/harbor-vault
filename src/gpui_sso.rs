@@ -3,8 +3,11 @@ use super::{
     Ask, AuthRoute, CancelSso, INK, JobKind, LINE, MUTED, VaultUi, action, field, icon_button,
     input, primary_action, text_link,
 };
-use gpui::{Context, IntoElement, Window, div, prelude::*, px, rgb};
+use gpui::{Context, IntoElement, Window, div, prelude::*};
 use gpui_component::{Disableable, StyledExt, WindowExt, checkbox::Checkbox};
+use harbor_vault::locale::{tr, tr_message};
+use harbor_vault::look::{px, rgb, surface};
+use harbor_vault::trf;
 use harbor_vault::{
     design,
     login_challenge::{LoginControl, LoginStep, RememberChoice},
@@ -31,7 +34,7 @@ impl VaultUi {
                     .id("key-connector-lock")
                     .w(px(496.))
                     .p(px(design::SPACE_8))
-                    .bg(rgb(0xffffff))
+                    .bg(surface())
                     .border_1()
                     .border_color(rgb(LINE))
                     .rounded(px(design::PANEL_RADIUS))
@@ -40,11 +43,11 @@ impl VaultUi {
                     .gap(px(design::SPACE_4))
                     .child(self.unlock_identity(cx))
                     .children(self.quick_unlock_controls(cx))
-                    .child(div().text_color(rgb(MUTED)).child(
+                    .child(div().text_color(rgb(MUTED)).child(tr(
                         "Connect to your organization to unlock. Network access is required.",
-                    ))
+                    )))
                     .child(
-                        primary_action("reconnect-key-connector", "Unlock")
+                        primary_action("reconnect-key-connector", tr("Unlock"))
                             .disabled(busy)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.choose_saved(&account, window, cx);
@@ -53,7 +56,7 @@ impl VaultUi {
                             })),
                     )
                     .child(
-                        action("connector-another-account", "Use another account")
+                        action("connector-another-account", tr("Use another account"))
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.clear_passwords(window, cx);
@@ -95,6 +98,29 @@ impl VaultUi {
         self.start_job(
             JobKind::SsoStart,
             move |backend| backend.start_sso(&address, &email, "", control),
+            cx,
+        );
+    }
+    pub(super) fn start_passkey_login(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.opened || self.job.is_some() {
+            return;
+        }
+        let address = self.server_address(cx);
+        self.clear_passwords(window, cx);
+        self.restore_pending = false;
+        self.saved_mode = false;
+        let control = Arc::new(LoginControl::default());
+        self.login_control = Some(control.clone());
+        let commit = Arc::new(harbor_vault::vault_transfer::TransferControl::default());
+        let worker = commit.clone();
+        self.start_job_result(
+            JobKind::PasskeyLogin,
+            Some(commit),
+            move |backend| {
+                backend
+                    .login_with_passkey(&address, control, &worker)
+                    .map(|()| None)
+            },
             cx,
         );
     }
@@ -279,9 +305,9 @@ impl VaultUi {
             let weak = cx.entity().downgrade();
             window.open_dialog(cx, move |dialog, _, _| {
                 let yes = weak.clone(); let no = weak.clone();
-                dialog.title("Leave organization").w(px(496.))
-                    .child(div().child("If you don't verify your organization, your access to the organization will be revoked."))
-.ask("Leave now", "Cancel", true)
+                dialog.title(tr("Leave organization")).w(px(496.))
+                    .child(div().child(tr("If you don't verify your organization, your access to the organization will be revoked.")))
+.ask(tr("Leave now"), tr("Cancel"), true)
                     .on_ok(move |_,window,cx| {
                         match yes.update(cx, |this,cx|this.submit_sso(window,cx)) {
                             Ok(()) => true,
@@ -358,21 +384,21 @@ impl VaultUi {
             self.otp = input(
                 window,
                 cx,
-                "Verification code",
+                tr("Verification code"),
                 view.step == Step::Verification(LoginStep::Yubikey),
             );
             self.login_remember = false;
-            self.master = input(window, cx, "Master password", true);
+            self.master = input(window, cx, tr("Master password"), true);
             self.master_visible = false;
             if view.step == Step::SetMasterPassword {
-                self.confirm = input(window, cx, "Confirm master password", true);
-                self.signup_hint = input(window, cx, "Master password hint (optional)", false);
+                self.confirm = input(window, cx, tr("Confirm master password"), true);
+                self.signup_hint = input(window, cx, tr("Master password hint (optional)"), false);
                 self.signup_breaches = true;
                 self.signup_score = None;
             }
             self.bind_auth_inputs(window, cx);
             match view.step {
-                Step::Verification(LoginStep::WebAuthn) => self.sso_focus.focus(window),
+                Step::Verification(step) if !step.takes_code() => self.sso_focus.focus(window),
                 Step::Verification(_) => self.otp.update(cx, |state, cx| state.focus(window, cx)),
                 Step::MasterPassword => self.master.update(cx, |state, cx| state.focus(window, cx)),
                 Step::SetMasterPassword
@@ -427,7 +453,7 @@ impl VaultUi {
             .track_scroll(&self.auth_scroll)
             .overflow_y_scroll()
             .p(px(design::SPACE_8))
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .border_1()
             .border_color(rgb(LINE))
             .rounded(px(design::PANEL_RADIUS))
@@ -439,26 +465,26 @@ impl VaultUi {
                     .text_size(px(design::FONT_TITLE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(INK))
-                    .child("Harbor Vault"),
+                    .child(tr("Harbor Vault")),
             )
             .child(
                 div()
                     .text_size(px(design::FONT_SUBHEADING))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .child(match step {
-                        Step::ConnectorMigration => "Verify your organization to log in",
-                        Step::MasterPassword => "Unlock your vault",
-                        Step::DeviceApproval => "Device approval required",
-                        Step::TdeRegistration => "Logged in!",
+                        Step::ConnectorMigration => tr("Verify your organization to log in"),
+                        Step::MasterPassword => tr("Unlock your vault"),
+                        Step::DeviceApproval => tr("Device approval required"),
+                        Step::TdeRegistration => tr("Logged in!"),
                         Step::WaitingForDevice
                             if self
                                 .sso_view
                                 .as_ref()
                                 .is_some_and(|view| view.admin_request) =>
                         {
-                            "Admin approval requested"
+                            tr("Admin approval requested")
                         }
-                        Step::WaitingForDevice => "Log in with device",
+                        Step::WaitingForDevice => tr("Log in with device"),
                         Step::KeyConnector
                             if self
                                 .sso_view
@@ -473,12 +499,12 @@ impl VaultUi {
                                     confirmation.organization_name.is_some()
                                 })
                             {
-                                "Verify your organization to log in"
+                                tr("Verify your organization to log in")
                             } else {
-                                "Verify your domain to log in"
+                                tr("Verify your domain to log in")
                             }
                         }
-                        _ => "Log in with SSO",
+                        _ => tr("Log in with SSO"),
                     }),
             )
             .child(self.email.read(cx).value().to_string());
@@ -489,10 +515,10 @@ impl VaultUi {
                     .as_ref()
                     .is_some_and(|job| matches!(job.kind, JobKind::SsoResume))
                 {
-                    card = card.child("Restoring your authenticated account…");
+                    card = card.child(tr("Restoring your authenticated account…"));
                 } else {
-                    card=card.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Continue logging in in your web browser. Return here after authentication."))
-                .child(action("reopen-sso","Open browser again").disabled(self.sso_view.is_none()).on_click(cx.listener(|this,_,_,cx|this.reopen_sso(cx))));
+                    card=card.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(tr("Continue logging in in your web browser. Return here after authentication.")))
+                .child(action("reopen-sso",tr("Open browser again")).disabled(self.sso_view.is_none()).on_click(cx.listener(|this,_,_,cx|this.reopen_sso(cx))));
                 }
             }
             Step::Verification(method) => {
@@ -503,27 +529,33 @@ impl VaultUi {
                                 .sso_view
                                 .as_ref()
                                 .and_then(|v| v.email_hint.as_ref())
-                                .map(|hint| format!("Enter the verification code sent to {hint}."))
+                                .map(|hint| trf!("Enter the verification code sent to {hint}."))
                                 .unwrap_or_else(|| {
-                                    "Enter the verification code sent to your email.".into()
+                                    tr("Enter the verification code sent to your email.").into()
                                 }),
                             LoginStep::Yubikey => {
-                                "Insert your YubiKey, then touch its button to enter the code."
+                                tr("Insert your YubiKey, then touch its button to enter the code.")
                                     .into()
                             }
                             LoginStep::WebAuthn => {
-                                "Choose Continue, then use your security key in the Windows dialog."
+                                tr("Choose Continue, then use your security key in the Windows dialog.")
                                     .into()
                             }
-                            _ => "Enter the verification code from your authenticator app.".into(),
+                            LoginStep::Duo | LoginStep::OrganizationDuo => if busy {
+                                tr("Complete Duo two-step login in your browser, then return here.")
+                            } else {
+                                tr("Duo two-step login is required for your account. Choose Continue to open Duo in your browser.")
+                            }
+                            .into(),
+                            _ => tr("Enter the verification code from your authenticator app.").into(),
                         }),
                     )
-                    .when(method != LoginStep::WebAuthn, |card| {
-                        card.child(field("Verification code", &self.otp, busy))
+                    .when(method.takes_code(), |card| {
+                        card.child(field(tr("Verification code"), &self.otp, busy))
                     })
                     .child(
                         Checkbox::new("sso-remember")
-                            .label("Don't ask again on this device")
+                            .label(tr("Don't ask again on this device"))
                             .checked(self.login_remember)
                             .disabled(busy)
                             .on_click(cx.listener(|this, checked, _, cx| {
@@ -532,7 +564,7 @@ impl VaultUi {
                             })),
                     )
                     .child(
-                        primary_action("complete-sso", "Continue logging in")
+                        primary_action("complete-sso", tr("Continue logging in"))
                             .disabled(busy)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.submit_sso(window, cx)),
@@ -545,10 +577,12 @@ impl VaultUi {
                         }
                         let alternative = *alternative;
                         let label = match alternative {
-                            LoginStep::Email => "Email",
-                            LoginStep::Yubikey => "YubiKey OTP",
-                            LoginStep::WebAuthn => "Security key (WebAuthn)",
-                            _ => "Authenticator app",
+                            LoginStep::Email => tr("Email"),
+                            LoginStep::Yubikey => tr("YubiKey OTP"),
+                            LoginStep::WebAuthn => tr("Security key (WebAuthn)"),
+                            LoginStep::Duo => tr("Duo"),
+                            LoginStep::OrganizationDuo => tr("Duo (organization)"),
+                            _ => tr("Authenticator app"),
                         };
                         card = card.child(action(label, label).disabled(busy).on_click(
                             cx.listener(move |this, _, _, cx| {
@@ -562,11 +596,17 @@ impl VaultUi {
                     }
                 }
                 if method == LoginStep::Email {
-                    card = card.child(action("resend-sso", "Resend code").disabled(busy).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.start_job(JobKind::SsoResend, |backend| backend.resend_sso(), cx);
-                        }),
-                    ));
+                    card = card.child(
+                        action("resend-sso", tr("Resend code"))
+                            .disabled(busy)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.start_job(
+                                    JobKind::SsoResend,
+                                    |backend| backend.resend_sso(),
+                                    cx,
+                                );
+                            })),
+                    );
                 }
             }
             Step::MasterPassword => {
@@ -575,11 +615,11 @@ impl VaultUi {
                         div()
                             .text_size(px(design::FONT_BODY))
                             .text_color(rgb(MUTED))
-                            .child("Enter your master password to unlock your vault."),
+                            .child(tr("Enter your master password to unlock your vault.")),
                     )
                     .child(self.auth_password_field(false, cx))
                     .child(
-                        primary_action("unlock-sso", "Unlock")
+                        primary_action("unlock-sso", tr("Unlock"))
                             .disabled(busy)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.submit_sso(window, cx)),
@@ -587,12 +627,12 @@ impl VaultUi {
                     );
             }
             Step::DeviceApproval => {
-                card = card.child("Select an approval option below.");
+                card = card.child(tr("Select an approval option below."));
                 if let Some(view) = &self.sso_view {
                     card = card
                         .child(
                             Checkbox::new("remember-sso-device")
-                                .label("Remember this device")
+                                .label(tr("Remember this device"))
                                 .checked(
                                     view.remember_device
                                         == harbor_vault::sso::DeviceTrustChoice::ThisDevice,
@@ -615,13 +655,13 @@ impl VaultUi {
                             div()
                                 .text_size(px(design::FONT_BODY))
                                 .text_color(rgb(MUTED))
-                                .child("Uncheck if this is a public device."),
+                                .child(tr("Uncheck if this is a public device.")),
                         );
                     if view.can_approve_from_device {
                         card = card.child(
                             primary_action(
                                 "sso-approve-other-device",
-                                "Approve from your other device",
+                                tr("Approve from your other device"),
                             )
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -635,7 +675,7 @@ impl VaultUi {
                     }
                     if view.can_request_admin {
                         card = card.child(
-                            action("sso-request-admin", "Request admin approval")
+                            action("sso-request-admin", tr("Request admin approval"))
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     let commit = Arc::new(
@@ -660,7 +700,7 @@ impl VaultUi {
                     .is_some_and(|view| view.can_use_master_password)
                 {
                     card = card.child(
-                        action("sso-use-master-password", "Use master password")
+                        action("sso-use-master-password", tr("Use master password"))
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.start_job(
@@ -675,14 +715,14 @@ impl VaultUi {
             Step::TdeRegistration => {
                 use harbor_vault::sso::TdeRegistrationStep;
                 let view = self.sso_view.as_ref().expect("TDE setup has an SSO view");
-                card = card.child("Remember this device to make future logins seamless.");
+                card = card.child(tr("Remember this device to make future logins seamless."));
                 match view
                     .tde_registration
                     .unwrap_or(TdeRegistrationStep::Loading)
                 {
                     TdeRegistrationStep::Loading => {
-                        card = card.child("Loading organization…").child(
-                            primary_action("retry-tde-setup", "Retry")
+                        card = card.child(tr("Loading organization…")).child(
+                            primary_action("retry-tde-setup", tr("Retry"))
                                 .disabled(busy)
                                 .on_click(
                                     cx.listener(|this, _, window, cx| this.submit_sso(window, cx)),
@@ -693,7 +733,7 @@ impl VaultUi {
                         card = card
                             .child(
                                 Checkbox::new("remember-tde-new-device")
-                                    .label("Remember this device")
+                                    .label(tr("Remember this device"))
                                     .checked(
                                         view.remember_device
                                             == harbor_vault::sso::DeviceTrustChoice::ThisDevice,
@@ -716,10 +756,10 @@ impl VaultUi {
                                 div()
                                     .text_size(px(design::FONT_BODY))
                                     .text_color(rgb(MUTED))
-                                    .child("Uncheck if this is a public device."),
+                                    .child(tr("Uncheck if this is a public device.")),
                             )
                             .child(
-                                primary_action("continue-tde-setup", "Continue")
+                                primary_action("continue-tde-setup", tr("Continue"))
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_sso(window, cx)
@@ -727,27 +767,27 @@ impl VaultUi {
                             );
                     }
                     TdeRegistrationStep::SignInAgain => {
-                        card=card.child("Your account keys were accepted. Sign in again to finish setup; continuing here cannot replace those keys.");
+                        card=card.child(tr("Your account keys were accepted. Sign in again to finish setup; continuing here cannot replace those keys."));
                     }
                 }
             }
             Step::WaitingForDevice => {
                 if let Some(view) = &self.sso_view {
                     if let Some(request) = &view.device_request {
-                        card=card.child(if view.admin_request {"You will be notified once the request is approved"}else{"A notification has been sent to your logged-in devices. Verify this fingerprint before approving."})
-                            .child(div().font_semibold().child("Fingerprint phrase"))
+                        card=card.child(if view.admin_request {tr("You will be notified once the request is approved")}else{tr("A notification has been sent to your logged-in devices. Verify this fingerprint before approving.")})
+                            .child(div().font_semibold().child(tr("Fingerprint phrase")))
                             .child(div().p(px(design::SPACE_4)).bg(rgb(design::BACKGROUND)).rounded(px(design::PANEL_RADIUS)).child(request.fingerprint.clone()));
                         if let Some(error) = &request.connection_error {
                             card = card.child(
                                 div()
                                     .text_size(px(design::FONT_BODY))
                                     .text_color(rgb(0xa13333))
-                                    .child(error.clone()),
+                                    .child(tr_message(error)),
                             );
                         }
                         if request.can_resend {
                             card = card.child(
-                                action("resend-sso-device", "Resend notification")
+                                action("resend-sso-device", tr("Resend notification"))
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.start_job(
@@ -761,14 +801,14 @@ impl VaultUi {
                     }
                     if view.can_retry_device_unlock {
                         card = card.child(
-                            primary_action("retry-sso-device-unlock", "Continue unlocking")
+                            primary_action("retry-sso-device-unlock", tr("Continue unlocking"))
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, _, cx| this.check_sso_device(cx))),
                         );
                     }
                 }
                 card = card.child(
-                    text_link("back-sso-device", "View all log in options")
+                    text_link("back-sso-device", tr("View all log in options"))
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.start_job(
@@ -786,19 +826,19 @@ impl VaultUi {
                     .and_then(|view| view.connector_migration.as_ref())
                 {
                     if migration.leave_needs_sync {
-                        card = card.child("Your organization departure was accepted. Finish syncing to continue.")
+                        card = card.child(tr("Your organization departure was accepted. Finish syncing to continue."))
                             .child(migration.organization.clone())
-                            .child(primary_action("finish-key-connector-leave-sync", "Finish syncing").disabled(busy).on_click(cx.listener(|this,_,window,cx| this.submit_sso(window,cx))));
+                            .child(primary_action("finish-key-connector-leave-sync", tr("Finish syncing")).disabled(busy).on_click(cx.listener(|this,_,window,cx| this.submit_sso(window,cx))));
                     } else {
-                        card = card.child("Your organization is no longer using master passwords to log into Bitwarden. To continue, verify the organization and domain.")
-                            .child(div().font_weight(gpui::FontWeight::BOLD).child("Organization"))
+                        card = card.child(tr("Your organization is no longer using master passwords to log into Bitwarden. To continue, verify the organization and domain."))
+                            .child(div().font_weight(gpui::FontWeight::BOLD).child(tr("Organization")))
                             .child(migration.organization.clone())
                             .child(div().flex().items_center().gap(px(design::SPACE_1))
-                                .child(div().font_weight(gpui::FontWeight::BOLD).child("Domain"))
-                                .child(icon_button("migration-domain-info", "icons/info.svg", "This domain will store your account encryption keys, so make sure you trust it. If you're not sure, check with your admin.")))
+                                .child(div().font_weight(gpui::FontWeight::BOLD).child(tr("Domain")))
+                                .child(icon_button("migration-domain-info", "icons/info.svg", tr("This domain will store your account encryption keys, so make sure you trust it. If you're not sure, check with your admin."))))
                             .child(div().font_family("monospace").child(migration.domain.clone()))
-                            .child(primary_action("migrate-key-connector","Continue with log in").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.submit_sso(window,cx))))
-                            .child(action("decline-key-connector-migration","Do not continue").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.migration_leave_warning(true,window,cx))));
+                            .child(primary_action("migrate-key-connector",tr("Continue with log in")).disabled(busy).on_click(cx.listener(|this,_,window,cx|this.submit_sso(window,cx))))
+                            .child(action("decline-key-connector-migration",tr("Do not continue")).disabled(busy).on_click(cx.listener(|this,_,window,cx|this.migration_leave_warning(true,window,cx))));
                     }
                 }
             }
@@ -810,24 +850,26 @@ impl VaultUi {
                 {
                     if let Some(name) = &confirmation.organization_name {
                         card = card
-                            .child("To continue with log in, verify the organization and domain.")
+                            .child(tr(
+                                "To continue with log in, verify the organization and domain.",
+                            ))
                             .child(
                                 div()
                                     .font_weight(gpui::FontWeight::BOLD)
-                                    .child("Organization"),
+                                    .child(tr("Organization")),
                             )
                             .child(name.clone());
                     } else {
-                        card = card.child("To continue with log in, verify this domain.");
+                        card = card.child(tr("To continue with log in, verify this domain."));
                     }
                     card=card.child(div().flex().items_center().gap(px(design::SPACE_1))
-                        .child(div().font_weight(gpui::FontWeight::BOLD).child("Domain"))
-                        .child(icon_button("key-connector-domain-info", "icons/info.svg", "This domain will store your account encryption keys, so make sure you trust it. If you're not sure, check with your admin.")))
+                        .child(div().font_weight(gpui::FontWeight::BOLD).child(tr("Domain")))
+                        .child(icon_button("key-connector-domain-info", "icons/info.svg", tr("This domain will store your account encryption keys, so make sure you trust it. If you're not sure, check with your admin."))))
                         .child(div().font_family("monospace").child(confirmation.domain.clone()))
-                        .child(primary_action("confirm-key-connector-domain","Continue with log in").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.submit_sso(window,cx))));
+                        .child(primary_action("confirm-key-connector-domain",tr("Continue with log in")).disabled(busy).on_click(cx.listener(|this,_,window,cx|this.submit_sso(window,cx))));
                 } else {
-                    card = card.child("Connect to your organization's Key Connector to unlock this account. Network access is required.")
-                    .child(primary_action("unlock-sso-key-connector","Continue unlocking").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.submit_sso(window,cx))))
+                    card = card.child(tr("Connect to your organization's Key Connector to unlock this account. Network access is required."))
+                    .child(primary_action("unlock-sso-key-connector",tr("Continue unlocking")).disabled(busy).on_click(cx.listener(|this,_,window,cx|this.submit_sso(window,cx))))
                 }
             }
             Step::SetMasterPassword => {
@@ -859,15 +901,15 @@ impl VaultUi {
                     action(
                         "cancel-sso",
                         if step == Step::TdeRegistration {
-                            "Log out"
+                            tr("Log out")
                         } else if self
                             .sso_view
                             .as_ref()
                             .is_some_and(|view| view.connector_confirmation.is_some())
                         {
-                            "Do not continue"
+                            tr("Do not continue")
                         } else {
-                            "Cancel"
+                            tr("Cancel")
                         },
                     )
                     .on_click(cx.listener(|this, _, window, cx| this.cancel_sso_ui(window, cx))),

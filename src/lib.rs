@@ -1,5 +1,6 @@
 //! Shared native vault, protocol and desktop behavior used by both user interfaces.
 mod account_order;
+pub mod account_page;
 pub mod account_state;
 mod admin_request;
 pub mod advanced_search;
@@ -21,7 +22,9 @@ pub mod design;
 pub mod desktop;
 pub mod device_login;
 mod device_seal;
+pub mod diagnostics;
 pub mod document_date;
+pub mod duo;
 mod export_policy;
 pub mod folders;
 pub mod forwarders;
@@ -30,10 +33,14 @@ pub mod generator_history;
 pub mod generator_preferences;
 #[cfg(target_os = "windows")]
 pub mod ipc;
+pub mod item_dates;
 mod key_connector;
 pub mod launch;
+pub mod locale;
 pub mod login_challenge;
 pub mod login_prefs;
+#[cfg(feature = "gpui-preview")]
+pub mod look;
 pub mod native_messaging;
 #[cfg(feature = "gpui-preview")]
 pub mod note_markdown;
@@ -49,6 +56,7 @@ pub mod password_history;
 pub mod password_policy;
 mod password_prelogin;
 pub mod pin_unlock;
+pub mod program_import;
 pub mod protected_transfer;
 pub mod registration;
 mod remember_device;
@@ -93,6 +101,7 @@ pub mod vault_appearance;
 pub mod vault_transfer;
 mod webauthn_login;
 #[cfg(target_os = "windows")]
+pub mod website_icons;
 pub mod window_placement;
 #[cfg(target_os = "macos")]
 #[path = "window_placement_macos.rs"]

@@ -178,7 +178,14 @@ impl EncryptedKeys {
             .as_ref()
             .map(|profile| profile.subject.as_str())
     }
-    fn convert(&self, encoded: &[u8], profile: &Profile) -> Result<ConvertedKeys> {
+    /// The account's public key, derived from the private key that `encoded` unlocks.
+    pub(crate) fn public_key(&self, encoded: &[u8]) -> Result<bitwarden_crypto::PublicKey> {
+        let sdk = self.unlocked(encoded)?;
+        let context = sdk.internal.get_key_store().context();
+        Ok(context.get_public_key(PrivateKeySlotId::UserPrivateKey)?)
+    }
+
+    fn unlocked(&self, encoded: &[u8]) -> Result<Client> {
         ensure!(
             encoded.len() <= MAX_KEY,
             "Account key exceeds its size limit"
@@ -197,6 +204,11 @@ impl EncryptedKeys {
         let sdk = Client::new(None);
         sdk.internal
             .initialize_user_crypto_decrypted_key(key, state, &None)?;
+        Ok(sdk)
+    }
+
+    fn convert(&self, encoded: &[u8], profile: &Profile) -> Result<ConvertedKeys> {
+        let sdk = self.unlocked(encoded)?;
         let mut converted = Vec::with_capacity(profile.organizations.len());
         {
             let mut context = sdk.internal.get_key_store().context_mut();

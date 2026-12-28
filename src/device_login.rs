@@ -30,7 +30,7 @@ pub struct View {
 struct Verification {
     step: LoginStep,
     methods: Vec<LoginStep>,
-    webauthn: Value,
+    providers: Value,
     hint: Option<String>,
     email_sent: bool,
     expires: Instant,
@@ -188,7 +188,7 @@ impl Pending {
         self.verification = Some(Verification {
             step: LoginStep::NewDevice,
             methods: Vec::new(),
-            webauthn: Value::Null,
+            providers: Value::Null,
             hint: None,
             email_sent: false,
             expires: Instant::now() + login_challenge::LOGIN_TIMEOUT,
@@ -251,7 +251,7 @@ impl Pending {
     ) -> Result<Option<LoginGrant>> {
         self.alive()?;
         let step = self.step().context("No verification is pending")?;
-        if step == LoginStep::WebAuthn {
+        if !step.takes_code() {
             // A server challenge is single use, so request a fresh one before signing.
             self.two_factor = Zeroizing::new(String::new());
             if let Some(grant) = self.exchange()? {
@@ -262,12 +262,15 @@ impl Pending {
                 .as_ref()
                 .context("No verification is pending")?;
             ensure!(
-                verification.step == LoginStep::WebAuthn,
-                "Security key sign-in is no longer offered. Sign in again"
+                verification.step == step,
+                "This verification method is no longer offered. Sign in again"
             );
-            self.two_factor = login_challenge::security_key_token(
-                &verification.webauthn,
-                &self.endpoints.identity,
+            self.two_factor = login_challenge::external_token(
+                step,
+                &verification.providers,
+                &self.endpoints,
+                &self.control,
+                verification.expires,
             )?;
             self.remember = remember;
             return self.exchange();
@@ -364,7 +367,7 @@ impl Pending {
                 } else {
                     let providers = &token.0["TwoFactorProviders2"];
                     verification.methods = login_challenge::two_step(providers)?.1;
-                    verification.webauthn = providers["7"].clone();
+                    verification.providers = providers.clone();
                     verification.hint = match &providers["1"]["Email"] {
                         Value::Null => None,
                         Value::String(hint)

@@ -1,6 +1,8 @@
 //! Windows capture preference and its reversible visible-window confirmation.
 use super::*;
+use harbor_vault::locale::{tr, tr_message};
 use harbor_vault::screen_capture;
+use harbor_vault::trf;
 
 pub(super) struct CaptureUi {
     store: Option<screen_capture::Store>,
@@ -21,7 +23,7 @@ impl CaptureUi {
                 Ok(prevent) => (prevent, String::new()),
                 Err(error) => (
                     true,
-                    format!(
+                    trf!(
                         "Capture preference could not be read; screenshots are blocked: {error:#}"
                     ),
                 ),
@@ -34,7 +36,7 @@ impl CaptureUi {
             Err(error) => (
                 None,
                 false,
-                format!("Capture preference could not be applied: {error:#}"),
+                trf!("Capture preference could not be applied: {error:#}"),
             ),
         };
         Self {
@@ -53,12 +55,12 @@ impl VaultUi {
     pub(super) fn capture_settings(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div().flex().flex_col().gap(px(design::SPACE_2))
             .child(Checkbox::new("allow-screenshots").h(px(32.)).items_center()
-                .label("Allow screenshots").checked(!self.capture.prevent)
+                .label(tr("Allow screenshots")).checked(!self.capture.prevent)
                 .disabled(self.job.is_some() || self.capture.store.is_none() || self.capture.confirming)
                 .on_click(cx.listener(|this, allow: &bool, window, cx| this.change_capture_preference(!*allow, window, cx))))
-            .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Allow screenshots and screen recording of this app. Applies to all accounts on this device."))
+            .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(tr("Allow screenshots and screen recording of this app. Applies to all accounts on this device.")))
             .when(!self.capture.error.is_empty(), |view| {
-                view.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(0xb91c1c)).child(self.capture.error.clone()))
+                view.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(0xb91c1c)).child(tr_message(&self.capture.error)))
             })
     }
 
@@ -103,7 +105,7 @@ impl VaultUi {
                     }
                     return Err(match rollback {
                         Ok(()) => error,
-                        Err(rollback) => error.context(format!(
+                        Err(rollback) => error.context(trf!(
                             "Previous capture preference could not be restored: {rollback:#}"
                         )),
                     });
@@ -135,13 +137,13 @@ impl VaultUi {
         let focus = self.capture.focus.clone();
         window.open_dialog(cx, move |dialog, _, _| {
             let accept = weak.clone();let cancel = weak.clone();let click = weak.clone();
-            dialog.title("Can you still see this window?").keyboard(false).close_button(false).overlay_closable(false)
+            dialog.title(tr("Can you still see this window?")).keyboard(false).close_button(false).overlay_closable(false)
                 .w(px(520.)).child(div().key_context("HarborCaptureConfirmation").track_focus(&focus)
                     .flex().flex_col().gap(px(design::SPACE_4))
                     .on_action(move |_: &ConfirmCapture, window, cx| {if let Err(error)=accept.update(cx,|this,cx|this.confirm_capture_preference(window,cx)){eprintln!("Capture confirmation view closed: {error}");}})
                     .on_action(move |_: &CancelCapture, window, cx| {if let Err(error)=cancel.update(cx,|this,cx|this.cancel_capture_confirmation(window,cx)){eprintln!("Capture confirmation view closed: {error}");}})
-                    .child("Select OK within 10 seconds to keep screenshot protection. Otherwise screenshots will be allowed again.")
-                    .child(primary_action("confirm-capture-visible","OK").on_click(move |_,window,cx|{if let Err(error)=click.update(cx,|this,cx|this.confirm_capture_preference(window,cx)){eprintln!("Capture confirmation view closed: {error}");}})))
+                    .child(tr("Select OK within 10 seconds to keep screenshot protection. Otherwise screenshots will be allowed again."))
+                    .child(primary_action("confirm-capture-visible",tr("OK")).on_click(move |_,window,cx|{if let Err(error)=click.update(cx,|this,cx|this.confirm_capture_preference(window,cx)){eprintln!("Capture confirmation view closed: {error}");}})))
                 .footer(|_,_,_,_|Vec::<gpui::AnyElement>::new())
         });
         self.capture.focus.focus(window);

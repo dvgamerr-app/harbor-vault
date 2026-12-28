@@ -58,7 +58,7 @@ icu_normalizer = "=2.4.0"
 zeroize = { version = "1", features = ["derive", "serde"] }
 zxcvbn = { version = "3.1", default-features = false }
 sha2 = "0.10"
-p256 = { version = "0.13", features = ["ecdsa"] }
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
 ciborium = "0.2"
 base64 = "0.22"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "io-std", "sync", "time"] }
@@ -68,6 +68,10 @@ tungstenite = { version = "0.30", default-features = false, features = ["handsha
 rmp-serde = "1.3"
 aes = "0.8"
 cbc = { version = "0.1", features = ["alloc"] }
+chacha20 = "0.9"
+salsa20 = "0.10"
+flate2 = { version = "1", default-features = false }
+roxmltree = "0.21"
 argon2 = "0.5"
 zip = { version = "9", default-features = false, features = ["deflate-flate2", "deflate-flate2-zlib-rs"] }
 ssh-key = { version = "=0.6.7", features = ["ed25519", "p256", "p384", "p521", "rsa", "encryption"] }
@@ -75,6 +79,9 @@ rsa = { version = "0.9", features = ["sha2"] }
 p384 = "0.13"
 p521 = "0.13"
 pkcs8 = { version = "0.10", features = ["encryption", "pem"] }
+twofish = "0.7"
+sha1 = "0.10"
+curve25519-dalek = { version = "4", features = ["zeroize"] }
 
 [build-dependencies]
 embed-resource = "3"
@@ -97,7 +104,8 @@ bitwarden-shared-unlock = { path = "vendor/bitwarden-native-42c8391/crates/bitwa
 raw-window-handle = "0.6"
 windows = { version = "0.61", features = ["Foundation", "Security_Credentials", "Security_Cryptography", "Storage_Streams", "Win32_Foundation", "Win32_Security_Cryptography", "Win32_System_Com"] }
 windows-core = "0.61"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_UI_WindowsAndMessaging", "Win32_Security_Cryptography", "Win32_Security_Authorization", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }
+webview2-com = "0.38"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Globalization", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Networking_WindowsWebServices", "Win32_UI_WindowsAndMessaging", "Win32_Security_Cryptography", "Win32_Security_Authorization", "Win32_System_DataExchange", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_System_LibraryLoader", "Win32_System_Power", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

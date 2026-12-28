@@ -5,6 +5,8 @@
 use super::*;
 use gpui::{PathBuilder, Pixels, Point, point};
 use gpui_component::spinner::Spinner;
+use harbor_vault::locale::{tr, tr_message};
+use harbor_vault::trf;
 use std::f32::consts::{PI, TAU};
 
 const SIZE: f32 = 44.;
@@ -280,6 +282,19 @@ impl Toasts {
     }
 
     fn show(&mut self, key: Key, tone: Tone, text: &str, now: Instant) {
+        let source = text;
+        let text = &*tr_message(text);
+        let shown = self
+            .live(&key)
+            .is_some_and(|toast| toast.tone == tone && toast.text.as_ref() == text);
+        if !shown {
+            let level = if matches!(tone, Tone::Error) {
+                Level::Error
+            } else {
+                Level::Info
+            };
+            diagnostics::record(level, "message", source);
+        }
         let Some(toast) = self.live(&key) else {
             self.list.push(Toast::new(key, tone, text.to_owned(), now));
             return;
@@ -342,13 +357,13 @@ fn job_label(kind: JobKind) -> Option<&'static str> {
         #[cfg(target_os = "windows")]
         JobKind::SharedApply => return None,
         #[cfg(target_os = "windows")]
-        JobKind::Passkey => "Using passkey…",
-        JobKind::Sync => "Syncing…",
-        JobKind::Save | JobKind::SaveFolder | JobKind::SaveSend => "Saving…",
-        JobKind::UploadAttachment | JobKind::FileSend => "Uploading…",
-        JobKind::DownloadAttachment => "Downloading…",
-        JobKind::SwitchAccount => "Switching account…",
-        _ => "Working…",
+        JobKind::Passkey => tr("Using passkey…"),
+        JobKind::Sync => tr("Syncing…"),
+        JobKind::Save | JobKind::SaveFolder | JobKind::SaveSend => tr("Saving…"),
+        JobKind::UploadAttachment | JobKind::FileSend => tr("Uploading…"),
+        JobKind::DownloadAttachment => tr("Downloading…"),
+        JobKind::SwitchAccount => tr("Switching account…"),
+        _ => tr("Working…"),
     })
 }
 
@@ -366,12 +381,12 @@ pub(super) fn error_text(error: &anyhow::Error) -> String {
         .next()
         .is_some_and(|top| top.is::<reqwest::Error>())
     {
-        "No response from the server. Check your connection and the server address.".into()
+        tr("No response from the server. Check your connection and the server address.").into()
     } else if error.to_string().starts_with("Cannot reach") {
         error.to_string()
     } else {
         let text = error.to_string();
-        format!(
+        trf!(
             "{}. No response from the server.",
             text.trim_end_matches('.')
         )
@@ -387,7 +402,7 @@ impl VaultUi {
         self.toasts.show(
             Key::SignedOut,
             Tone::Success,
-            "Signed out. Saved account removed from this device.",
+            tr("Signed out. Saved account removed from this device."),
             Instant::now(),
         );
     }
@@ -398,7 +413,7 @@ impl VaultUi {
         let text = if self.status.is_empty() {
             label.into()
         } else {
-            self.status.clone()
+            tr_message(&self.status)
         };
         Some(
             div()
@@ -676,7 +691,9 @@ impl VaultUi {
     }
 }
 
+/// The size of a text at 100%.
 fn measure(text: &SharedString, window: &Window) -> (f32, f32) {
+    let zoom = harbor_vault::look::zoom();
     let mut run = window.text_style().to_run(text.len());
     run.font.weight = gpui::FontWeight::MEDIUM;
     let lines = match window.text_system().shape_text(
@@ -692,8 +709,8 @@ fn measure(text: &SharedString, window: &Window) -> (f32, f32) {
     lines.iter().fold((1., 0.), |(width, height), line| {
         let size = line.size(px(LINE_HEIGHT));
         (
-            f32::max(width, f32::from(size.width).ceil() + 1.),
-            height + f32::from(size.height),
+            f32::max(width, (f32::from(size.width) / zoom).ceil() + 1.),
+            height + f32::from(size.height) / zoom,
         )
     })
 }

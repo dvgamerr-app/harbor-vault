@@ -1,38 +1,9 @@
 //! Native row Copy keeps its proof continuation independent of the details drawer.
 use super::*;
+use harbor_vault::locale::tr;
 use harbor_vault::row_copy::Field as CopyField;
-use harbor_vault::vault_appearance::{CopyMode, Store};
-
-pub(super) struct Appearance {
-    store: Option<Store>,
-    mode: CopyMode,
-    error: String,
-}
-impl Appearance {
-    pub(super) fn new() -> Self {
-        match harbor_vault::window_state::application_path().and_then(Store::new) {
-            Ok(store) => {
-                let (mode, error) = match store.load() {
-                    Ok(mode) => (mode, String::new()),
-                    Err(error) => (
-                        CopyMode::Combined,
-                        format!("Appearance preference could not be loaded: {error:#}"),
-                    ),
-                };
-                Self {
-                    store: Some(store),
-                    mode,
-                    error,
-                }
-            }
-            Err(error) => Self {
-                store: None,
-                mode: CopyMode::Combined,
-                error: format!("Appearance preference is unavailable: {error:#}"),
-            },
-        }
-    }
-}
+use harbor_vault::trf;
+use harbor_vault::vault_appearance::CopyMode;
 
 pub(super) struct PendingCopy {
     pub(super) id: String,
@@ -64,7 +35,7 @@ impl VaultUi {
                         icon_button(
                             format!("row-launch-{id}"),
                             "icons/row-external-link.svg",
-                            "Launch website",
+                            tr("Launch website"),
                         )
                         .disabled(self.job.is_some())
                         .on_click(cx.listener(
@@ -102,7 +73,7 @@ impl VaultUi {
                     controls = controls.child(
                         div()
                             .text_size(px(design::FONT_CAPTION))
-                            .child(format!("Launch unavailable: {error:#}")),
+                            .child(trf!("Launch unavailable: {error:#}")),
                     );
                 }
             }
@@ -122,47 +93,28 @@ impl VaultUi {
                 Checkbox::new("show-quick-copy-actions")
                     .h(px(32.))
                     .items_center()
-                    .label("Show quick copy actions in vault")
-                    .checked(self.copy_appearance.mode == CopyMode::Quick)
-                    .disabled(self.job.is_some() || self.copy_appearance.store.is_none())
-                    .on_click(cx.listener(|this, checked, _, cx| {
+                    .label(tr("Show quick copy actions in vault"))
+                    .checked(self.appearance.preferences.copy_buttons == CopyMode::Quick)
+                    .disabled(self.job.is_some() || !self.appearance.can_save())
+                    .on_click(cx.listener(|this, checked, window, cx| {
                         if !this.opened || this.job.is_some() {
                             return;
                         }
-                        let mode = if *checked {
+                        let copy_buttons = if *checked {
                             CopyMode::Quick
                         } else {
                             CopyMode::Combined
                         };
-                        let result = this
-                            .copy_appearance
-                            .store
-                            .as_ref()
-                            .context("Appearance preference is unavailable")
-                            .and_then(|store| store.save(mode));
-                        match result {
-                            Ok(()) => {
-                                this.copy_appearance.mode = mode;
-                                this.copy_appearance.error.clear();
-                                this.invalidate_row_copy();
-                            }
-                            Err(error) => {
-                                this.copy_appearance.error =
-                                    format!("Appearance preference was not saved: {error:#}")
-                            }
-                        }
+                        this.change_appearance(
+                            |saved| saved.copy_buttons = copy_buttons,
+                            window,
+                            cx,
+                        );
+                        this.invalidate_row_copy();
                         this.notify_folder_dialog(cx);
-                        cx.notify();
                     })),
             )
-            .when(!self.copy_appearance.error.is_empty(), |el| {
-                el.child(
-                    div()
-                        .text_size(px(design::FONT_BODY))
-                        .text_color(rgb(design::BODY))
-                        .child(self.copy_appearance.error.clone()),
-                )
-            })
+            .children(self.appearance_error())
     }
     pub(super) fn invalidate_row_copy(&mut self) {
         self.row_copy_generation = self.row_copy_generation.wrapping_add(1);
@@ -253,7 +205,7 @@ impl VaultUi {
         match result {
             Ok((value, kind)) if !value.is_empty() => {
                 if self.copy_to_clipboard(value, window, cx) {
-                    self.toasts.copied("Value copied to clipboard.");
+                    self.toasts.copied(tr("Value copied to clipboard."));
                 }
                 if field.event(kind).is_some()
                     && let Some(backend) = self.backend.as_mut()
@@ -296,7 +248,7 @@ impl VaultUi {
         if item.trash || item.archived || item.kind == Kind::Passkey {
             return div().into_any_element();
         }
-        if self.copy_appearance.mode == CopyMode::Quick
+        if self.appearance.preferences.copy_buttons == CopyMode::Quick
             && matches!(item.kind, Kind::Login | Kind::Card)
         {
             return self.quick_copy_controls(item, cx);
@@ -308,7 +260,7 @@ impl VaultUi {
             .and_then(|backend| backend.row_copy_fields(&item.id));
         let (fields, notice) = match result {
             Ok(fields) => (fields, None),
-            Err(error) => (Vec::new(), Some(format!("Copy unavailable: {error:#}"))),
+            Err(error) => (Vec::new(), Some(trf!("Copy unavailable: {error:#}"))),
         };
         let id = item.id.clone();
         let account = self
@@ -319,11 +271,11 @@ impl VaultUi {
         let single = fields.len() == 1 && item.kind != Kind::Ssh;
         let tooltip = notice.unwrap_or_else(|| {
             if fields.is_empty() {
-                "No details to copy".into()
+                tr("No details to copy").into()
             } else if single {
-                fields[0].label().into()
+                tr(fields[0].label()).into()
             } else {
-                "Copy".into()
+                tr("Copy").into()
             }
         });
         let trigger = icon_button(format!("row-copy-{id}"), COPY, tooltip)
@@ -373,7 +325,7 @@ impl VaultUi {
                                         div()
                                             .p(px(design::SPACE_2))
                                             .text_size(px(design::FONT_BODY))
-                                            .child(format!("Copy unavailable: {error:#}")),
+                                            .child(trf!("Copy unavailable: {error:#}")),
                                     )
                                     .into_any_element();
                             }
@@ -389,7 +341,7 @@ impl VaultUi {
                                 )
                                 .w_full()
                                 .justify_start()
-                                .label(field.label())
+                                .label(tr(field.label()))
                                 .on_click(move |_, window, cx| {
                                     let _ = weak.update(cx, |this, cx| {
                                         this.begin_row_copy(
@@ -420,7 +372,7 @@ impl VaultUi {
                         icon_button(
                             format!("quick-copy-unavailable-{}", item.id),
                             COPY,
-                            format!("Copy unavailable: {error:#}"),
+                            trf!("Copy unavailable: {error:#}"),
                         )
                         .disabled(true),
                     )
@@ -450,11 +402,11 @@ impl VaultUi {
             let present = availability.is_some_and(|option| option.present);
             let enabled = availability.is_some_and(|option| option.present && option.permitted);
             let (icon, empty) = match field {
-                CopyField::Username => ("user", "No username"),
-                CopyField::Password => ("key", "No password"),
-                CopyField::Totp => ("clock", "No verification code"),
-                CopyField::CardNumber => ("hashtag", "No number"),
-                _ => ("key", "No security code"),
+                CopyField::Username => ("user", tr("No username")),
+                CopyField::Password => ("key", tr("No password")),
+                CopyField::Totp => ("clock", tr("No verification code")),
+                CopyField::CardNumber => ("hashtag", tr("No number")),
+                _ => ("key", tr("No security code")),
             };
             let id = item.id.clone();
             let account = account.clone();
@@ -462,7 +414,7 @@ impl VaultUi {
                 icon_button(
                     format!("row-quick-{}-{id}", field.key()),
                     format!("icons/row-{icon}.svg"),
-                    if present { field.label() } else { empty },
+                    if present { tr(field.label()) } else { empty },
                 )
                 .disabled(self.job.is_some() || !enabled)
                 .on_click(cx.listener(move |this, _, window, cx| {
