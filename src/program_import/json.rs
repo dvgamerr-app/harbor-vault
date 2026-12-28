@@ -169,6 +169,7 @@ pub(super) fn enpass(source: &Source) -> Result<Import> {
         let mut seen = HashSet::new();
         let mut at = id.clone();
         while let Some(row) = rows.get(&at)
+            && path.len() < MAX_DEPTH
             && seen.insert(at.clone())
         {
             path.push(string(&row["title"]).replace('/', "-"));
@@ -686,6 +687,7 @@ fn keeper_kind(item: &mut Draft, kind: &str, fields: &mut Value) {
             let passphrase = item.password.clone();
             if blank(&private) {
                 item.kind = SECURE_NOTE;
+                item.field("Passphrase", &passphrase, HIDDEN);
             } else {
                 item.ssh(&private, &passphrase);
             }

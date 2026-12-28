@@ -1,7 +1,7 @@
 //! Website icons from the icon service of the account's server.
 use anyhow::{Context, Result, ensure};
 use reqwest::{StatusCode, Url, blocking::Client};
-use std::{io::Read, time::Duration};
+use std::{io::Read, sync::LazyLock, time::Duration};
 
 const MAX_BYTES: u64 = 512 * 1024;
 
@@ -33,12 +33,14 @@ pub fn host(uri: &str) -> Option<String> {
 /// # Errors
 /// Reports connection failures, refusals and oversized replies.
 pub fn load(service: &str, host: &str) -> Result<Option<Vec<u8>>> {
+    static CLIENT: LazyLock<reqwest::Result<Client>> =
+        LazyLock::new(|| Client::builder().timeout(Duration::from_secs(15)).build());
     let url = format!("{service}/{host}/icon.png");
     ensure!(url.starts_with("https://"), "Icons need a secure address");
     // The service gets no account or device information.
-    let reply = Client::builder()
-        .timeout(Duration::from_secs(15))
-        .build()?
+    let reply = CLIENT
+        .as_ref()
+        .context("Cannot load a website icon")?
         .get(url)
         .send()
         .context("Cannot load a website icon")?;

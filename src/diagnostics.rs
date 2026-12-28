@@ -48,7 +48,11 @@ fn without_personal_data(message: &str) -> String {
         [
             (r"[^\s@<>()]+@[^\s@<>()]+", "<email>"),
             (r#"(?i)\b(https?|wss?)://[^\s"')]+"#, "<address>"),
-            (r"(?i)([a-z]:\\users\\|/home/|/users/)[^\\/\s:]+", "<home>"),
+            (
+                // A Windows user name can contain spaces.
+                r"(?i)[a-z]:\\users\\[^\\/:]+|(/home/|/users/)[^/\s:]+",
+                "<home>",
+            ),
             (r#""[^"]*"|“[^”]*”"#, "<name>"),
         ]
         .map(|(pattern, name)| (Regex::new(pattern).expect("Valid pattern"), name))

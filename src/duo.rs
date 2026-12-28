@@ -126,8 +126,12 @@ mod platform {
     pub(super) const MAX_LINK: usize = 16 * 1024;
     const SCHEME: &str = r"Software\Classes\bitwarden";
     const COMMAND: &str = r"Software\Classes\bitwarden\shell\open\command";
-    /// How to undo a registration: the previous command, or the first key that was added.
+    /// How to undo a registration: the previous command, that there was none, or the first key
+    /// that was added.
     const UNDO: &str = "HarborVaultUndo";
+    /// Exists while the protocol marker of the key is also this app's.
+    const UNDO_MARKER: &str = "HarborVaultUndoMarker";
+    const MARKER: &str = "URL Protocol";
 
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
@@ -211,6 +215,13 @@ mod platform {
         Ok(false)
     }
 
+    fn remove(key: &str, name: &str) -> Result<()> {
+        // SAFETY: the strings are terminated.
+        check(unsafe {
+            RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr())
+        })
+    }
+
     /// Another app may own part of the key, so only what this app added is taken away.
     pub(super) fn restore() -> Result<()> {
         let Some(undo) = read(SCHEME, UNDO)? else {
@@ -218,6 +229,8 @@ mod platform {
         };
         if let Some(command) = undo.strip_prefix("command:") {
             write(COMMAND, "", command)?;
+        } else if undo == "none" {
+            remove(COMMAND, "")?;
         } else if let Some(added) = undo.strip_prefix("added:")
             && COMMAND.starts_with(added)
             && added.starts_with(SCHEME)
@@ -227,14 +240,11 @@ mod platform {
         } else {
             anyhow::bail!("Invalid record of the previous app for bitwarden:// links");
         }
-        // SAFETY: the strings are terminated.
-        check(unsafe {
-            RegDeleteKeyValueW(
-                HKEY_CURRENT_USER,
-                wide(SCHEME).as_ptr(),
-                wide(UNDO).as_ptr(),
-            )
-        })
+        if read(SCHEME, UNDO_MARKER)?.is_some() {
+            remove(SCHEME, MARKER)?;
+            remove(SCHEME, UNDO_MARKER)?;
+        }
+        remove(SCHEME, UNDO)
     }
 
     /// What Windows uses for the links now.
@@ -275,7 +285,8 @@ mod platform {
             }
             let undo = match added {
                 Some(key) => format!("added:{key}"),
-                None => format!("command:{}", read(COMMAND, "")?.unwrap_or_default()),
+                None => read(COMMAND, "")?
+                    .map_or_else(|| "none".into(), |command| format!("command:{command}")),
             };
             write(SCHEME, UNDO, &undo)?;
             // From here on, dropping the handler undoes a partial registration.
@@ -285,8 +296,9 @@ mod platform {
                 "",
                 &format!("\"{program}\" --duo-callback {channel} \"%1\""),
             )?;
-            if read(SCHEME, "URL Protocol")?.is_none() {
-                write(SCHEME, "URL Protocol", "")?;
+            if read(SCHEME, MARKER)?.is_none() {
+                write(SCHEME, UNDO_MARKER, "")?;
+                write(SCHEME, MARKER, "")?;
             }
             Ok(handler)
         }
@@ -294,7 +306,11 @@ mod platform {
     impl Drop for Handler {
         fn drop(&mut self) {
             if let Err(error) = restore() {
-                eprintln!("{error:#}");
+                crate::diagnostics::record(
+                    crate::diagnostics::Level::Error,
+                    "duo",
+                    &format!("{error:#}"),
+                );
             }
         }
     }

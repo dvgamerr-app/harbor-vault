@@ -211,6 +211,9 @@ fn finish(mut import: Import) -> Result<Zeroizing<Vec<u8>>> {
     Ok(Zeroizing::new(serde_json::to_vec(&document.0)?))
 }
 
+/// Folder levels that are kept; every level is stored with its whole path.
+const MAX_DEPTH: usize = 64;
+
 const TEXT: u8 = 0;
 const HIDDEN: u8 = 1;
 const BOOLEAN: u8 = 2;
@@ -243,6 +246,7 @@ impl Import {
             .split('/')
             .map(|part| part.trim_matches(whitespace))
             .filter(|part| !part.is_empty())
+            .take(MAX_DEPTH)
             .collect::<Vec<_>>()
             .join("/");
         if name.is_empty() {
@@ -445,6 +449,7 @@ impl Draft {
     }
 
     /// Keeps the five newest passwords; times may be in seconds or milliseconds.
+    /// A time that no date can show becomes the nearest one, so its password is kept.
     fn password_history(&mut self, rows: &Value, password: &str, time: &str) {
         for row in list(rows) {
             let Some(at) = row[time].as_i64() else {
@@ -455,8 +460,9 @@ impl Draft {
                 let at = if at >= 1_000_000_000_000 {
                     at
                 } else {
-                    at * 1000
+                    at.saturating_mul(1000)
                 };
+                let at = at.clamp(0, 253_402_300_799_999);
                 self.history.push((value.to_string(), at));
             }
         }
@@ -622,7 +628,11 @@ fn month_year(text: &str) -> Option<(String, String)> {
         .iter()
         .find_map(|format| NaiveDate::parse_from_str(day, format).ok())
         .or_else(|| NaiveDate::parse_from_str(text, "%m/%d/%Y").ok())?;
-    Some((date.month().to_string(), date.year().to_string()))
+    let year = match date.year() {
+        year @ 0..100 => 2000 + year,
+        year => year,
+    };
+    Some((date.month().to_string(), year.to_string()))
 }
 
 /// A Unix time in seconds as text, like a browser prints it.

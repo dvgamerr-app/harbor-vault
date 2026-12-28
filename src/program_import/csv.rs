@@ -1553,6 +1553,8 @@ pub(super) fn truekey(source: &Source) -> Result<Import> {
             if let Some((month, year)) = month_year(row.get("expiryDate")) {
                 item.set("expMonth", &month);
                 item.set("expYear", &year);
+            } else {
+                item.text("Expiration date", row.get("expiryDate"));
             }
         } else if kind != "login" {
             let document = row.get("document_content");

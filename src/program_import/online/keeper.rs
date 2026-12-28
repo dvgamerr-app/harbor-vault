@@ -788,7 +788,7 @@ impl Keeper<'_> {
                 Step::Push(push) => {
                     ensure!(
                         push.kind == Push::SESSION
-                            && push.text("username") == self.email
+                            && push.text("username").eq_ignore_ascii_case(self.email)
                             && (push.text("command") == "device_verified"
                                 || (push.text("message") == "device_approved"
                                     && push.message["approved"] == true)),

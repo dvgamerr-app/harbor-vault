@@ -467,8 +467,8 @@ pub(crate) async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
         }
         if body[0] == 13
             && let Some(binding) = &binding
-            // A forwarded request signs for a session of the remote computer.
-            && !origin.forwarded
+            // Beyond a server that has the agent, the session is known only once it is bound too.
+            && !binding.forwarded
         {
             let mut payload = &body[1..];
             read_string(&mut payload).context("Missing public key")?;

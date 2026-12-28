@@ -20,11 +20,12 @@ impl Session {
 
     pub(crate) fn devices(&mut self) -> Result<Vec<Device>> {
         let reply = Json(self.request(Method::GET, "/devices", None)?);
+        let current = device_id()?;
         let mut devices = property(&reply.0, "Data")
             .as_array()
             .context("Invalid device list")?
             .iter()
-            .map(|row| Device::from_wire(row, &device_id()?))
+            .map(|row| Device::from_wire(row, &current))
             .collect::<Result<Vec<_>>>()?;
         devices.sort_by_key(Device::order);
         Ok(devices)

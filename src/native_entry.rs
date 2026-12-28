@@ -25,7 +25,11 @@ pub fn run() -> anyhow::Result<()> {
                 "Started",
             );
             if let Err(error) = harbor_vault::duo::restore_links() {
-                eprintln!("{error:#}");
+                harbor_vault::diagnostics::record(
+                    harbor_vault::diagnostics::Level::Error,
+                    "duo",
+                    &format!("{error:#}"),
+                );
             }
             desktop::run(None)
         }

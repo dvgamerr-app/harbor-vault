@@ -195,6 +195,8 @@ struct Dialog {
 
 impl Dialog {
     fn show(&self, prompt: Prompt) {
+        // An answer that crossed with an approval must not count for the next question.
+        while self.replies.try_recv().is_ok() {}
         let _ = self.events.send(Event::Ask(prompt));
     }
 

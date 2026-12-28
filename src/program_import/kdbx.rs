@@ -50,7 +50,19 @@ fn number(value: &[u8]) -> Result<u64> {
 }
 
 pub(super) fn read(source: &Source) -> Result<Import> {
-    let xml = decrypt(source)?;
+    let file = source.key_file.map(key_file).transpose()?;
+    let password = sha256(&[source.password.as_bytes()]);
+    let xml = match &file {
+        None => decrypt(source, &sha256(&[&*password])),
+        // Without a password the key file alone locks the database, or an empty password does too.
+        Some(file) if source.password.is_empty() => match decrypt(source, &sha256(&[&**file])) {
+            Err(error) if error.to_string() == WRONG => {
+                decrypt(source, &sha256(&[&*password, &**file]))
+            }
+            result => result,
+        },
+        Some(file) => decrypt(source, &sha256(&[&*password, &**file])),
+    }?;
     let text = std::str::from_utf8(&xml.text)
         .map_err(|_| anyhow::anyhow!("The KeePass database is damaged"))?;
     let document = xml::parse(text)?;
@@ -67,9 +79,12 @@ pub(super) fn read(source: &Source) -> Result<Import> {
                 .context("The KeePass database is damaged")?,
         );
         stream.apply_keystream(&mut value);
-        let value = String::from_utf8(std::mem::take(&mut *value))
-            .map_err(|_| anyhow::anyhow!("The KeePass database is damaged"))?;
-        protected.insert(node.id(), Zeroizing::new(value));
+        // Attached files can be protected too, but are not imported.
+        if node.has_tag_name("Value") {
+            let value = String::from_utf8(std::mem::take(&mut *value))
+                .map_err(|_| anyhow::anyhow!("The KeePass database is damaged"))?;
+            protected.insert(node.id(), Zeroizing::new(value));
+        }
     }
     xml::keepass(&document, &protected)
 }
@@ -79,7 +94,7 @@ struct Decrypted {
     stream: Box<dyn StreamCipher>,
 }
 
-fn decrypt(source: &Source) -> Result<Decrypted> {
+fn decrypt(source: &Source, composite: &[u8; 32]) -> Result<Decrypted> {
     let mut reader = Reader(source.bytes);
     ensure!(
         source
@@ -114,11 +129,10 @@ fn decrypt(source: &Source) -> Result<Decrypted> {
             .copied()
             .context("The KeePass database is damaged")
     };
-    let composite = composite_key(source)?;
     let transformed = if version == 4 {
-        derive(&composite, field(11)?)?
+        derive(composite, field(11)?)?
     } else {
-        aes_kdf(&composite, field(5)?, number(field(6)?)?)?
+        aes_kdf(composite, field(5)?, number(field(6)?)?)?
     };
     let seed = field(4)?;
     let key = sha256(&[seed, &*transformed]);
@@ -259,20 +273,6 @@ fn outer(body: &[u8], cipher: &[u8], key: &[u8; 32], iv: &[u8]) -> Result<Bytes>
     }
 }
 
-fn composite_key(source: &Source) -> Result<Zeroizing<[u8; 32]>> {
-    let password = sha256(&[source.password.as_bytes()]);
-    let Some(file) = source.key_file else {
-        return Ok(sha256(&[&*password]));
-    };
-    let file = key_file(file)?;
-    // Without a password the database is locked with the key file alone.
-    Ok(if source.password.is_empty() {
-        sha256(&[&*file])
-    } else {
-        sha256(&[&*password, &*file])
-    })
-}
-
 fn key_file(bytes: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
     let hex = |text: &str| -> Option<Zeroizing<[u8; 32]>> {
         let digits: Zeroizing<String> =
@@ -387,6 +387,7 @@ fn derive(key: &[u8; 32], parameters: &[u8]) -> Result<Zeroizing<[u8; 32]>> {
     ensure!(
         memory <= 2 * 1024 * 1024
             && passes <= 10_000
+            && memory * passes <= 64 * 1024 * 1024
             && lanes <= 256
             && !values.contains_key(&b"K"[..])
             && !values.contains_key(&b"A"[..]),
