@@ -191,12 +191,13 @@ impl VaultUi {
             Shortcut::Settings => self.open_tool("Settings", window, cx),
             Shortcut::Copy(field) => {
                 if self.editor.is_none()
-                    && let Some(id) = self.selected.clone().or_else(|| {
-                        // The marked row counts while the keyboard is in the list.
-                        self.item_cursor
-                            .clone()
-                            .filter(|_| self.item_list_focus.contains_focused(window, cx))
-                    })
+                    // The marked row counts while the keyboard is in the list, even when another
+                    // item is open beside it.
+                    && let Some(id) = self
+                        .item_cursor
+                        .clone()
+                        .filter(|_| self.item_list_focus.contains_focused(window, cx))
+                        .or_else(|| self.selected.clone())
                 {
                     let account = self
                         .backend

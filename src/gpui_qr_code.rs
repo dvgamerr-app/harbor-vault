@@ -91,9 +91,21 @@ impl VaultUi {
         self.error.clear();
         let executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |weak, cx| {
-            let result = match source.await {
-                Ok(Some(picture)) => executor.spawn(async move { read(picture) }).await,
+            let source = match source.await {
+                Ok(Some(picture)) => Ok(picture),
                 Ok(None) => return,
+                Err(error) => Err(error),
+            };
+            // Only the picture chosen last counts, and only while the key is left as it is.
+            let Ok((request, before)) = weak.update(cx, |this, cx| {
+                this.qr_code_request += 1;
+                let before = Zeroizing::new(target.read(cx).value().to_string());
+                (this.qr_code_request, before)
+            }) else {
+                return;
+            };
+            let result = match source {
+                Ok(picture) => executor.spawn(async move { read(picture) }).await,
                 Err(error) => Err(error),
             };
             // The window may have closed meanwhile; then nobody needs the answer.
@@ -103,7 +115,11 @@ impl VaultUi {
                     .as_ref()
                     .and_then(|editor| EditorSecret::Totp.state(editor))
                     == Some(&target);
-                if !current || !this.authenticator_editable() {
+                if !current
+                    || !this.authenticator_editable()
+                    || this.qr_code_request != request
+                    || target.read(cx).value().as_ref() != before.as_str()
+                {
                     return;
                 }
                 match result {

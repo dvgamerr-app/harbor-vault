@@ -40,7 +40,8 @@ pub fn authenticator_key(bytes: &[u8]) -> Result<Zeroizing<String>> {
     // A transparent background counts as white, as pages show it.
     let picture = picture.to_luma_alpha8();
     let (width, height) = picture.dimensions();
-    let mut found = false;
+    // Why the first code that cannot be used was refused; another one may still do.
+    let mut refused = None;
     // Dark themes draw light codes on a dark background.
     for inverted in [false, true] {
         let mut prepared =
@@ -54,23 +55,32 @@ pub fn authenticator_key(bytes: &[u8]) -> Result<Zeroizing<String>> {
             let Ok((_, text)) = grid.decode() else {
                 continue;
             };
-            found = true;
             let text = Zeroizing::new(text);
-            let lower = Zeroizing::new(text.to_lowercase());
-            ensure!(
-                !lower.starts_with("otpauth-migration:"),
-                "This QR code exports several accounts at once. Use the code that the website shows."
-            );
-            ensure!(
-                !lower.starts_with("otpauth://hotp"),
-                "Counter-based codes are not supported"
-            );
-            if lower.starts_with("otpauth://") || lower.starts_with("steam://") {
-                crate::totp::generate(&text, 0)?;
-                return Ok(text);
+            match check(&text) {
+                Ok(()) => return Ok(text),
+                Err(error) => {
+                    refused.get_or_insert(error);
+                }
             }
         }
     }
-    ensure!(!found, "This QR code is not for verification codes");
-    anyhow::bail!("No QR code was found in the picture")
+    Err(refused.unwrap_or_else(|| anyhow::anyhow!("No QR code was found in the picture")))
+}
+
+fn check(text: &str) -> Result<()> {
+    let lower = Zeroizing::new(text.to_lowercase());
+    ensure!(
+        !lower.starts_with("otpauth-migration:"),
+        "This QR code exports several accounts at once. Use the code that the website shows."
+    );
+    ensure!(
+        !lower.starts_with("otpauth://hotp"),
+        "Counter-based codes are not supported"
+    );
+    ensure!(
+        lower.starts_with("otpauth://") || lower.starts_with("steam://"),
+        "This QR code is not for verification codes"
+    );
+    crate::totp::generate(text, 0)?;
+    Ok(())
 }

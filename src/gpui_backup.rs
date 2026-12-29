@@ -70,9 +70,7 @@ impl VaultUi {
                     Ok(()) => {
                         this.error.clear();
                         this.refresh_backup_notice();
-                        if this.backup_notice.is_empty() {
-                            this.status = "Backup saved in the new folder.".into();
-                        }
+                        this.status = "Backup saved in the new folder.".into();
                     }
                     Err(error) => this.error = format!("{error:#}"),
                 }

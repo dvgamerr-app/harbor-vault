@@ -1078,6 +1078,7 @@
  "The LastPass vault is truncated or damaged": "ตู้เซฟ LastPass ไม่สมบูรณ์หรือเสียหาย",
  "The answer belongs to another sign-in. Try again": "คำตอบนี้เป็นของการเข้าสู่ระบบครั้งอื่น ลองอีกครั้ง",
  "The browser sent an invalid link": "เบราว์เซอร์ส่งลิงก์ที่ไม่ถูกต้อง",
+ "The backup folder was not changed: {1}": "ไม่ได้เปลี่ยนโฟลเดอร์สำรอง: {1}",
  "The clipboard has no picture. Take a screenshot of the QR code first.": "ไม่มีภาพในคลิปบอร์ด ถ่ายภาพหน้าจอของ QR ก่อน",
  "The code is incorrect. Start the import again": "รหัสไม่ถูกต้อง เริ่มนำเข้าใหม่อีกครั้ง",
  "The code was wrong too often. Start the import again": "ใส่รหัสผิดหลายครั้งเกินไป เริ่มนำเข้าใหม่อีกครั้ง",

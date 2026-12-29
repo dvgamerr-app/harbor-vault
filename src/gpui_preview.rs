@@ -1253,6 +1253,7 @@ struct VaultUi {
     item_scroll: gpui::UniformListScrollHandle,
     item_list_focus: gpui::FocusHandle,
     item_cursor: Option<String>,
+    qr_code_request: u64,
     item_batch: Option<ItemBatch>,
     item_batch_body: Option<Entity<ItemBatchBody>>,
     /// Read by dialogs, which are built while this view is being rendered. The library closes a
@@ -2381,6 +2382,7 @@ impl VaultUi {
             item_scroll: gpui::UniformListScrollHandle::new(),
             item_list_focus: cx.focus_handle().tab_stop(true),
             item_cursor: None,
+            qr_code_request: 0,
             item_batch: None,
             item_batch_body: None,
             job_running: Default::default(),

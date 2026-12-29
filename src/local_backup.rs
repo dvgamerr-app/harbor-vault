@@ -39,11 +39,13 @@ pub fn folder(base: &Path) -> Result<PathBuf> {
         .unwrap_or_else(|| base.with_extension("backups")))
 }
 
-/// Keeps later copies in another folder; the copies made so far stay where they are.
+/// Makes a copy in another folder and keeps later ones there; the copies made so far stay where
+/// they are.
 ///
 /// # Errors
-/// Fails when the choice cannot be saved.
-pub fn set_folder(base: &Path, folder: PathBuf) -> Result<()> {
+/// Fails when the copy or the choice cannot be saved; the folder in use then stays.
+pub(crate) fn set_folder(base: &Path, tag: &str, folder: PathBuf) -> Result<()> {
+    write_to(&folder, base, tag)?;
     let bytes = serde_json::to_vec(&Settings {
         folder: Some(folder),
     })?;
@@ -63,8 +65,11 @@ pub fn set_folder(base: &Path, folder: PathBuf) -> Result<()> {
 /// # Errors
 /// Fails when the vault cannot be copied; earlier days are then kept.
 pub(crate) fn write(base: &Path, tag: &str) -> Result<()> {
-    let folder = folder(base)?;
-    fs::create_dir_all(&folder).context("Cannot create the backup folder")?;
+    write_to(&folder(base)?, base, tag)
+}
+
+fn write_to(folder: &Path, base: &Path, tag: &str) -> Result<()> {
+    fs::create_dir_all(folder).context("Cannot create the backup folder")?;
     let bytes = fs::read(base).context("Cannot read the vault")?;
     let prefix = format!("harbor-{tag}-");
     let name = format!("{prefix}{}.vault", chrono::Local::now().format("%Y-%m-%d"));
@@ -75,7 +80,7 @@ pub(crate) fn write(base: &Path, tag: &str) -> Result<()> {
     )
     .context("Cannot write the backup")?;
     let mut copies = Vec::new();
-    for entry in fs::read_dir(&folder).context("Cannot list the backups")? {
+    for entry in fs::read_dir(folder).context("Cannot list the backups")? {
         let name = entry.context("Cannot list the backups")?.file_name();
         if let Some(name) = name.to_str()
             && let Some(date) = name

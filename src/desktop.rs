@@ -3159,17 +3159,18 @@ impl DesktopVault {
             .filter(|_| matches!(self.opened, Some(OpenVault::Local(_))))
     }
 
-    /// Chooses where backups go and makes one there.
+    /// Makes a backup in another folder and keeps later ones there.
     ///
     /// # Errors
-    /// Rejects a server account or locked vault and a choice that cannot be saved.
+    /// Rejects a server account or locked vault and a folder that cannot take the backup; the
+    /// folder in use then stays.
     pub fn set_backup_folder(&mut self, folder: PathBuf) -> Result<()> {
         let Some(OpenVault::Local(opened)) = &self.opened else {
             anyhow::bail!("Unlock the local vault first");
         };
-        let tag = opened.tag();
-        crate::local_backup::set_folder(&self.path, folder)?;
-        self.back_up(&tag);
+        crate::local_backup::set_folder(&self.path, &opened.tag(), folder)
+            .context("The backup folder was not changed")?;
+        self.backup_error = None;
         Ok(())
     }
 
