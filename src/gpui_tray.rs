@@ -28,7 +28,12 @@ impl TrayUi {
             this.options = tray::load(&path)?;
             this.path = Some(path);
             if this.options.needs_tray() {
-                this.icon = Some(Tray::start(window)?);
+                let icon = this.icon.insert(Tray::start(window)?);
+                if this.options.hotkey
+                    && let Err(error) = icon.set_hotkey(true)
+                {
+                    this.error = format!("{error:#}");
+                }
             }
             Ok(())
         })();
@@ -138,7 +143,17 @@ impl TrayUi {
         } else {
             None
         };
-        tray::save(path, options)?;
+        let icon = created.as_ref().or(self.icon.as_ref());
+        let rebind = options.hotkey != self.options.hotkey;
+        if rebind && let Some(icon) = icon {
+            icon.set_hotkey(options.hotkey)?;
+        }
+        if let Err(error) = tray::save(path, options) {
+            if rebind && let Some(icon) = icon {
+                icon.set_hotkey(self.options.hotkey)?;
+            }
+            return Err(error);
+        }
         self.options = options;
         if !options.needs_tray() {
             self.icon = None;
@@ -159,6 +174,7 @@ impl VaultUi {
             icon.hide_if_minimized();
         }
         let lock = icon.take_lock();
+        let search = icon.take_search();
         if icon.take_exit() {
             self.tray.exiting = true;
             if let Err(error) = icon.request_close() {
@@ -171,6 +187,25 @@ impl VaultUi {
         if lock && self.opened {
             self.lock_by_user(window, cx);
         }
+        if search {
+            self.run_shortcut(Shortcut::Search, window, cx);
+        }
+    }
+
+    /// The switch of the global shortcut, for the list of shortcuts.
+    pub(super) fn hotkey_setting(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        Checkbox::new("global-shortcut")
+            .h(px(32.))
+            .items_center()
+            .label(tr("Open Harbor Vault from any program with Ctrl+Alt+H"))
+            .checked(self.tray.options.hotkey)
+            .on_click(cx.listener(|this, checked: &bool, window, cx| {
+                let options = Options {
+                    hotkey: *checked,
+                    ..this.tray.options
+                };
+                this.change_tray_options(options, window, cx)
+            }))
     }
 
     fn change_tray_options(

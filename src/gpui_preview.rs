@@ -87,6 +87,13 @@ mod shortcuts_ui;
 #[path = "gpui_website_icons.rs"]
 mod website_icons_ui;
 use shortcuts_ui::Shortcut;
+#[path = "gpui_backup.rs"]
+mod backup_ui;
+#[path = "gpui_password_health.rs"]
+mod password_health_ui;
+#[path = "gpui_qr_code.rs"]
+mod qr_code_ui;
+use password_health_ui::HealthUi;
 #[path = "gpui_settings.rs"]
 mod settings_ui;
 #[path = "gpui_toast.rs"]
@@ -209,6 +216,7 @@ enum JobKind {
     Passkey,
     Import,
     Export,
+    BackupFolder,
     BackgroundSync,
     CompleteLogin,
     ResendLoginCode,
@@ -1246,6 +1254,7 @@ struct VaultUi {
     item_scroll: gpui::UniformListScrollHandle,
     item_list_focus: gpui::FocusHandle,
     item_cursor: Option<String>,
+    qr_code_request: u64,
     item_batch: Option<ItemBatch>,
     item_batch_body: Option<Entity<ItemBatchBody>>,
     /// Read by dialogs, which are built while this view is being rendered. The library closes a
@@ -1308,6 +1317,8 @@ struct VaultUi {
     prefs_loaded: bool,
     host_ready: bool,
     preference_notice: String,
+    backup_notice: String,
+    health: HealthUi,
     server_choice: &'static str,
     local_exists: bool,
     job: Option<Job>,
@@ -2214,26 +2225,15 @@ impl VaultUi {
                 this.search_debounce = None;
                 this.last_input = Instant::now();
                 if this.opened && this.page == "Vault" {
-                    let mut query = Zeroizing::new(state.read(cx).value().to_string());
+                    let query = Zeroizing::new(state.read(cx).value().to_string());
                     this.search_debounce = Some(cx.spawn(async move |weak, cx| {
                         Timer::after(Duration::from_millis(100)).await;
                         let _ = weak.update(cx, |this, cx| {
-                            if !this.opened
-                                || this.search.read(cx).value().as_ref() != query.as_str()
-                                || this.search_query == *query
+                            if this.opened
+                                && this.search.read(cx).value().as_ref() == query.as_str()
                             {
-                                return;
+                                this.apply_search(query, cx);
                             }
-                            this.search_query.zeroize();
-                            this.search_query = std::mem::take(&mut *query);
-                            this.parsed_search =
-                                harbor_vault::search::Query::new(&this.search_query);
-                            this.reconcile_selection(cx);
-                            this.revealed = false;
-                            this.revealed_fields.clear();
-                            this.revealed_custom_fields.clear();
-                            this.counted_custom_fields.clear();
-                            cx.notify();
                         });
                     }));
                 }
@@ -2275,9 +2275,11 @@ impl VaultUi {
             let _ = keyboard_view.update(cx, |this, cx| {
                 this.restore_pending = false;
                 this.last_input = Instant::now();
-                if let Some(shortcut) = shortcut
-                    && this.run_shortcut(shortcut, window, cx)
-                {
+                let done = match shortcut {
+                    Some(shortcut) => this.run_shortcut(shortcut, window, cx),
+                    None => this.run_search_key(&event.keystroke, window, cx),
+                };
+                if done {
                     cx.stop_propagation();
                 }
             });
@@ -2381,6 +2383,7 @@ impl VaultUi {
             item_scroll: gpui::UniformListScrollHandle::new(),
             item_list_focus: cx.focus_handle().tab_stop(true),
             item_cursor: None,
+            qr_code_request: 0,
             item_batch: None,
             item_batch_body: None,
             job_running: Default::default(),
@@ -2440,6 +2443,8 @@ impl VaultUi {
             prefs_loaded: prefs.is_some(),
             host_ready: server_choice == "Self-hosted" && !prefs_address.is_empty(),
             preference_notice: login_preference_notice,
+            backup_notice: String::new(),
+            health: HealthUi::default(),
             server_choice,
             local_exists,
             job: None,
@@ -2653,6 +2658,21 @@ impl VaultUi {
             )
         })
         .collect();
+    }
+
+    fn apply_search(&mut self, mut query: Zeroizing<String>, cx: &mut Context<Self>) {
+        if self.search_query == *query {
+            return;
+        }
+        self.search_query.zeroize();
+        self.search_query = std::mem::take(&mut *query);
+        self.parsed_search = harbor_vault::search::Query::new(&self.search_query);
+        self.reconcile_selection(cx);
+        self.revealed = false;
+        self.revealed_fields.clear();
+        self.revealed_custom_fields.clear();
+        self.counted_custom_fields.clear();
+        cx.notify();
     }
 
     fn reconcile_selection(&mut self, cx: &App) {
@@ -3544,6 +3564,15 @@ impl VaultUi {
             match result {
                 Ok(summary) => {
                     self.data = backend.contents();
+                    if !self.opened && backend.is_open() {
+                        // Unlocking is usually for finding something. Later steps still clear inputs.
+                        cx.defer_in(window, |this, window, cx| {
+                            if this.opened && this.page == "Vault" && !window.has_active_dialog(cx)
+                            {
+                                this.search.update(cx, |state, cx| state.focus(window, cx));
+                            }
+                        });
+                    }
                     self.opened = backend.is_open();
                     self.remote = backend.is_remote();
                     self.local_exists = self.path.exists();
@@ -3734,6 +3763,7 @@ impl VaultUi {
                         JobKind::BackgroundSync => self.status.as_str(),
                         JobKind::EmptyTrash => "Confirmed trash items permanently deleted.",
                         JobKind::SaveFolder => "Folder saved.",
+                        JobKind::BackupFolder => "Backup saved in the new folder.",
                         JobKind::VerifyBatch => "",
                         JobKind::ArchiveMany => "Selected items archived.",
                         JobKind::UnarchiveMany => "Selected items unarchived.",
@@ -3942,6 +3972,7 @@ impl VaultUi {
         }
         self.account_sessions = backend.account_sessions();
         self.backend = Some(backend);
+        self.refresh_backup_notice();
         if matches!(job.kind, JobKind::Sync | JobKind::BackgroundSync) {
             self.website_icons.retry_failed();
         }
@@ -4294,6 +4325,7 @@ impl VaultUi {
         cx: &mut Context<Self>,
     ) {
         self.reset_send_view(window, cx);
+        self.health = HealthUi::default();
         self.invalidate_row_copy();
         #[cfg(target_os = "windows")]
         self.cancel_capture_confirmation(window, cx);
@@ -5976,6 +6008,9 @@ impl VaultUi {
         texts.push(self.session_notice.clone());
         texts.extend(self.push.notices());
         texts.push(self.window_notice.clone());
+        if self.opened {
+            texts.push(self.backup_notice.clone());
+        }
         #[cfg(target_os = "windows")]
         texts.extend([self.capture.error.clone(), self.tray.error.clone()]);
         texts.retain(|text| !text.is_empty());
@@ -7336,6 +7371,7 @@ fn nav_icon(label: &str) -> gpui_component::Icon {
         "Import data" => "icons/nav-import.svg",
         "Export vault" => "icons/nav-export.svg",
         "Settings" => "icons/nav-settings.svg",
+        "Password health" => "icons/shield.svg",
         "About" => "icons/info.svg",
         _ => "icons/nav-vaults.svg",
     };
@@ -7933,6 +7969,7 @@ impl VaultUi {
                 self.regenerate(window, cx);
             }
             "Send" => self.show_send_page(window, cx),
+            "Password health" => self.show_password_health(window, cx),
             _ => self.show_settings(window, cx),
         }
         cx.notify();
@@ -11211,6 +11248,8 @@ impl Render for VaultUi {
                                     self.settings_page(cx)
                                 } else if self.page == "Send" {
                                     self.send_page(cx)
+                                } else if self.page == "Password health" {
+                                    self.password_health_page(cx)
                                 } else if self.page == "My folders" {
                                     self.folders_page(cx).into_any_element()
                                 } else {

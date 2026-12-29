@@ -19,6 +19,7 @@ The installer is not code-signed, so SmartScreen may show a warning the first ti
 | Path                                                   | Contents                                               |
 | :----------------------------------------------------- | :----------------------------------------------------- |
 | `%LOCALAPPDATA%\Programs\Harbor Vault\harbor.vault`    | The local vault, encrypted                             |
+| `%LOCALAPPDATA%\Programs\Harbor Vault\harbor.backups`  | Daily copies of the local vault, encrypted             |
 | `%LOCALAPPDATA%\Programs\Harbor Vault\harbor.accounts` | Encrypted copies of the server accounts you signed in to |
 
 A build under `target\` keeps its own files beside that executable, so it does not share a vault with the installed app.
@@ -28,8 +29,14 @@ each user of the Mac has their own vault.
 
 ## Back up
 
-Exit the app, including from the tray, and copy `harbor.vault` somewhere safe. You need the same master password to open
-the copy. To restore it, exit the app and put the file back. Server accounts sync again after you sign in.
+The app copies a local vault each time it is opened or changed. It keeps one copy per day, for the last 14 days with a
+copy, named `harbor-<vault>-<date>.vault`. They start out beside the vault; choose a folder on another drive in
+**Settings → Security → Automatic backup**. If a copy cannot be written, the app says so and the vault is still saved.
+
+To restore a copy, exit the app, including from the tray, and put the copy in the place of `harbor.vault` under that
+name. It opens with the master password it was made with.
+
+Server accounts have no backup here: they sync again after you sign in.
 
 ## Update
 
@@ -69,6 +76,7 @@ a draft and run the workflow again.
 | What you see                                           | What to do                                                                                       |
 | :----------------------------------------------------- | :----------------------------------------------------------------------------------------------- |
 | The SSH agent does not start                           | Another agent owns the Windows pipe. Stop and disable the **OpenSSH Authentication Agent** service. |
+| `Cannot use Ctrl+Alt+H; another program may have it`   | Close the program that uses it, then turn the shortcut on again in **Settings → Keyboard shortcuts**. |
 | `ssh` does not list a key while the vault is locked    | Unlock the vault once after installing, so the app can remember its public keys.                 |
 | `Harbor Vault is still running` during setup           | Exit the app from the tray and close browsers connected to it, then try again.                   |
 | `Updates are off in this copy`                         | You are running your own build. Install a published release.                                     |

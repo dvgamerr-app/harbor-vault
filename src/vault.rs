@@ -232,6 +232,15 @@ pub struct Unlocked {
     pub key: Zeroizing<[u8; 32]>,
     salt: [u8; 16],
 }
+impl Unlocked {
+    /// A name for this vault that stays the same for its lifetime and reveals nothing secret.
+    pub(crate) fn tag(&self) -> String {
+        self.salt[..4]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+}
 pub fn ephemeral(data: Contents) -> Unlocked {
     Unlocked {
         data,

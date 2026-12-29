@@ -2,18 +2,20 @@
 use super::*;
 use harbor_vault::locale::{tr, tr_message};
 
-const TABS: [(&str, &str); 6] = [
+const TABS: [(&str, &str); 7] = [
     ("Security", "icons/lock.svg"),
     ("Account preferences", "icons/nav-person.svg"),
     ("App preferences", "icons/nav-settings.svg"),
     ("Import data", "icons/nav-import.svg"),
     ("Export vault", "icons/nav-export.svg"),
+    ("Keyboard shortcuts", "icons/keyboard.svg"),
     ("About", "icons/info.svg"),
 ];
 const APP: usize = 2;
 const IMPORT: usize = 3;
 const EXPORT: usize = 4;
-const ABOUT: usize = 5;
+const SHORTCUTS: usize = 5;
+const ABOUT: usize = 6;
 
 impl VaultUi {
     pub(super) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -23,6 +25,13 @@ impl VaultUi {
         self.reset_timeout_controls(window, cx);
         self.quick.invalidate();
         self.settings_focus.focus(window);
+    }
+
+    pub(super) fn show_shortcuts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_tool("Settings", window, cx);
+        if self.page == "Settings" {
+            self.change_settings_tab(SHORTCUTS, window, cx);
+        }
     }
 
     #[cfg(target_os = "windows")]
@@ -86,6 +95,7 @@ impl VaultUi {
                             )
                             .child(match self.settings_tab {
                                 IMPORT | EXPORT => self.transfer_view(cx).into_any_element(),
+                                SHORTCUTS => self.shortcuts_panel(cx).into_any_element(),
                                 ABOUT => self.about_panel(cx).into_any_element(),
                                 _ => self.preferences_panel(cx).into_any_element(),
                             }),
@@ -158,6 +168,7 @@ impl VaultUi {
                 .child(self.timeout_settings(cx))
                 .when(self.remote, |view| view.child(self.quick_unlock_settings(cx)))
                 .child(detail(tr("STORAGE"), if self.remote { tr("Server account · encrypted local cache and HTTPS sync").into() } else { self.path.display().to_string() }))
+                .when(!self.remote, |view| view.child(self.backup_settings(cx)))
                 .when(self.remote, |view| view.child(self.account_settings(cx)))
                 .when(self.remote, |view| view.child(action("review-login-requests", tr("Review login requests"))
                     .disabled(self.job.is_some()).on_click(cx.listener(|this, _, _, cx| this.load_login_approval(cx))))),

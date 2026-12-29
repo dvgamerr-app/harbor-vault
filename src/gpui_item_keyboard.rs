@@ -73,6 +73,37 @@ impl VaultUi {
         cx.notify();
     }
 
+    /// Goes on from the search field to the results; false leaves the key to the field.
+    pub(super) fn run_search_key(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let open = match keystroke.key.as_str() {
+            "down" => false,
+            "enter" => true,
+            _ => return false,
+        };
+        if keystroke.modifiers != gpui::Modifiers::default()
+            || !self.opened
+            || self.page != "Vault"
+            || self.job.is_some()
+            || window.has_active_dialog(cx)
+            || !self.search.read(cx).focus_handle(cx).is_focused(window)
+        {
+            return false;
+        }
+        // The list follows typing with a delay; the key must act on what was typed.
+        let query = Zeroizing::new(self.search.read(cx).value().to_string());
+        self.apply_search(query, cx);
+        self.move_item_cursor(ItemMove::First, window, cx);
+        if open && self.item_cursor.is_some() {
+            self.open_item_cursor(window, cx);
+        }
+        true
+    }
+
     pub(super) fn open_item_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(rows) = self.item_keyboard_rows(window, cx) else {
             return;

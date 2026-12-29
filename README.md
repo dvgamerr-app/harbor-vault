@@ -40,14 +40,17 @@ and a separate offline vault if you do not want an account at all.
 |     | Feature                | What you get                                                                                                              |
 | :-: | :--------------------- | :------------------------------------------------------------------------------------------------------------------------ |
 | 🔑  | **Every common item**  | Logins, cards, identities, secure notes in Markdown and SSH keys, with custom fields, folders, favourites and an archive. |
-| ⏱️  | **One-time codes**     | Verification codes next to the password they belong to, worked out offline.                                               |
+| ⏱️  | **One-time codes**     | Verification codes next to the password they belong to, worked out offline. Set up from a picture of the QR code. |
 | 🖥️  | **SSH agent**          | Ed25519, RSA and ECDSA keys through the standard Windows OpenSSH pipe. Requests expire after 60 seconds.                    |
 | 🎲  | **Generator**          | Passwords of 5–128 characters, passphrases of 3–20 words, usernames and a history.                                        |
+| ⌨️  | **Keyboard first**     | Type in the search, then Enter opens the first result and Ctrl+P copies its password. F1 lists every shortcut. Ctrl+Alt+H can open the app from any program (off until you turn it on). |
+| 🩺  | **Password health**    | Lists weak and reused passwords, found on your computer. On request, checks Have I Been Pwned without sending the password.  |
 | 📦  | **Import and export**  | Import from Bitwarden and more than 60 other formats, such as Chrome, KeePass and 1Password, or sign in to 1Password, LastPass or Keeper and import directly. Export `.json`, `.csv`, password-protected `.json` and `.zip` with attachments. |
 | ✉️  | **Send**               | Share text or a file by link from a server account.                                                                       |
 | 👥  | **Organizations**      | Collections, permissions and policies from your server.                                                                   |
 | 🎨  | **Appearance**         | Light and dark themes, zoom, always on top and 64 languages. Texts without a translation stay in English.                 |
 | 📴  | **Offline unlock**     | Open the last synced copy of a server vault without a connection. Changes need a connection.                              |
+| 💾  | **Automatic backup**   | A local vault keeps an encrypted copy per day for the last 14 days, in a folder you choose.                                |
 | 🔒  | **Careful by default** | Locks after 5 idle minutes, clears copied secrets after 5 minutes and keeps them out of clipboard history.         |
 
 <details>
@@ -73,7 +76,8 @@ Screenshots use made-up data.
 
 > [!IMPORTANT]
 > A master password cannot be recovered. A local vault lives beside the app, at
-> `%LOCALAPPDATA%\Programs\Harbor Vault\harbor.vault`. Back that file up.
+> `%LOCALAPPDATA%\Programs\Harbor Vault\harbor.vault`. The daily backups are beside it, so choose a folder on another
+> drive in **Settings → Security** to be safe when this one fails.
 
 Or build it yourself with Rust 1.95 or newer and the MSVC build tools:
 

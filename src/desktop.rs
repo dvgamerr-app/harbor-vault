@@ -89,6 +89,7 @@ pub struct DesktopVault {
     account_page: Option<AccountPage>,
     signup: Option<crate::signup::Flow>,
     preference_notice: Option<String>,
+    backup_error: Option<String>,
     search_cache: std::cell::RefCell<crate::advanced_search::Cache>,
     _file_lock: File,
 }
@@ -119,6 +120,7 @@ impl DesktopVault {
             account_page: None,
             signup: None,
             preference_notice: None,
+            backup_error: None,
             search_cache: Default::default(),
             _file_lock: file,
         })
@@ -465,9 +467,11 @@ impl DesktopVault {
             vault::save(&self.path, &opened)?;
             opened
         };
+        let tag = opened.tag();
         self.set_opened(OpenVault::Local(opened))?;
         self.online_account = None;
         self.remember_opened();
+        self.back_up(&tag);
         Ok(())
     }
 
@@ -3133,9 +3137,45 @@ impl DesktopVault {
                     &mut contents,
                     chrono::Utc::now(),
                 )?;
-                Self::store_local(&self.path, opened, contents)
+                Self::store_local(&self.path, opened, contents)?;
+                let tag = opened.tag();
+                self.back_up(&tag);
+                Ok(())
             }
         }
+    }
+
+    /// Copies the local vault file. The vault itself is fine when this fails, so it only warns.
+    fn back_up(&mut self, tag: &str) {
+        self.backup_error = crate::local_backup::write(&self.path, tag)
+            .err()
+            .map(|error| format!("The local vault was not backed up: {error:#}"));
+    }
+
+    /// Why the last backup of the open local vault failed.
+    pub fn backup_error(&self) -> Option<&str> {
+        self.backup_error
+            .as_deref()
+            .filter(|_| matches!(self.opened, Some(OpenVault::Local(_))))
+    }
+
+    /// Makes a backup in another folder and keeps later ones there.
+    ///
+    /// # Errors
+    /// Rejects a server account or locked vault and a folder that cannot take the backup; the
+    /// folder in use then stays.
+    pub fn set_backup_folder(&mut self, folder: PathBuf) -> Result<()> {
+        let Some(OpenVault::Local(opened)) = &self.opened else {
+            anyhow::bail!("Unlock the local vault first");
+        };
+        let tag = opened.tag();
+        crate::local_backup::set_folder(&self.path, &tag, &folder)
+            .context("The backup folder was not changed")?;
+        // The new folder is in use now, so a leftover copy only warns.
+        self.backup_error = crate::local_backup::remove_old(&folder, &tag)
+            .err()
+            .map(|error| format!("{error:#}"));
+        Ok(())
     }
 
     /// Writes the contents as they are; a failed write keeps the old ones.

@@ -292,25 +292,27 @@ impl VaultUi {
                             .child(nav_heading(tr("STORED")))
                             .children(stored)
                             .child(nav_heading(tr("TOOLS")))
-                            .children(["Generator", "Send", "Settings"].map(|page| {
-                                let label = if page == "Settings" && self.update.available() {
-                                    tr("Settings · Update available")
-                                } else {
-                                    tr(page)
-                                };
-                                nav_item(
-                                    page,
-                                    nav_icon(page),
-                                    label,
-                                    None,
-                                    0,
-                                    self.page == page,
-                                    cx,
-                                )
-                                .on_click(cx.listener(
-                                    move |this, _, window, cx| this.open_tool(page, window, cx),
-                                ))
-                            })),
+                            .children(["Generator", "Password health", "Send", "Settings"].map(
+                                |page| {
+                                    let label = if page == "Settings" && self.update.available() {
+                                        tr("Settings · Update available")
+                                    } else {
+                                        tr(page)
+                                    };
+                                    nav_item(
+                                        page,
+                                        nav_icon(page),
+                                        label,
+                                        None,
+                                        0,
+                                        self.page == page,
+                                        cx,
+                                    )
+                                    .on_click(cx.listener(
+                                        move |this, _, window, cx| this.open_tool(page, window, cx),
+                                    ))
+                                },
+                            )),
                     )
                     .child(
                         div()

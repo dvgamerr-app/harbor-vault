@@ -23,6 +23,8 @@
 - นอก scope/เลื่อน: PAM/access request, manual key rotation, V1 → V2 auto-upgrade,
   autotype และ global shortcut ของ autotype
 - เพิ่ม 2026-12-29: import ตรงจาก 1Password/LastPass/Keeper, KeePass แบบ Twofish, รายงานวินิจฉัย
+- เพิ่ม 2026-12-29: Enter/ลูกศรจากช่องค้นหา, หน้าปุ่มลัด (F1), Ctrl+Alt+H เรียกแอปจากโปรแกรมอื่น (ปิดไว้ก่อน),
+  ตั้ง TOTP จากภาพ QR, หน้า Password health และสำรองคลังในเครื่องรายวัน (เฉพาะ local vault)
 - เจ้าของตัดออก 2026-12-29 ไม่ต้องทำและไม่ต้องเสนออีก: หน้าจอแบบขวาไปซ้าย (เช่น ภาษาอาหรับ),
   การเชื่อมกับ DuckDuckGo, import ตรงจากเบราว์เซอร์ในเครื่อง (ใช้ไฟล์ export แทน)
 - installer: NSIS แบบไม่ลงนาม ต่อผู้ใช้ (`installer/`)

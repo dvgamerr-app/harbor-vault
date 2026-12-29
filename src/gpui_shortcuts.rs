@@ -1,6 +1,53 @@
 //! Window shortcuts of the Bitwarden desktop menus.
 use super::*;
+use harbor_vault::locale::tr;
 use harbor_vault::row_copy::Field as CopyField;
+
+const MAIN: &str = if cfg!(target_os = "macos") {
+    "Cmd"
+} else {
+    "Ctrl"
+};
+
+/// What the shortcuts page lists; `Main` stands for Ctrl, or Cmd on macOS.
+const LIST: [(&str, &[(&str, &str)]); 3] = [
+    (
+        "Find and copy",
+        &[
+            ("Main+F", "Search the vault"),
+            ("↓", "Go from the search to the first item"),
+            ("Enter", "Open the first item found, or the marked one"),
+            ("Main+U", "Copy the username of the open or marked item"),
+            ("Main+P", "Copy the password of the open or marked item"),
+            (
+                "Main+T",
+                "Copy the verification code of the open or marked item",
+            ),
+            ("Space", "Select the marked item"),
+            ("Esc", "Close the open item"),
+        ],
+    ),
+    (
+        "Add an item",
+        &[
+            ("Main+N", "New login"),
+            ("Main+Shift+C", "New card"),
+            ("Main+Shift+I", "New identity"),
+            ("Main+Shift+S", "New secure note"),
+            ("Main+Shift+K", "New SSH key"),
+        ],
+    ),
+    (
+        "Application",
+        &[
+            ("Ctrl+L", "Lock now"),
+            ("Main+G", "Open the generator"),
+            ("Main+,", "Open settings"),
+            ("Main++ / Main+- / Main+0", "Zoom in, out or back"),
+            ("F1", "Show this list"),
+        ],
+    ),
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shortcut {
@@ -12,11 +59,15 @@ pub(super) enum Shortcut {
     Copy(CopyField),
     Zoom(Option<i8>),
     AlwaysOnTop,
+    Help,
 }
 
 impl Shortcut {
     pub(super) fn of(keystroke: &gpui::Keystroke) -> Option<Self> {
         let modifiers = keystroke.modifiers;
+        if keystroke.key == "f1" && modifiers == gpui::Modifiers::default() {
+            return Some(Self::Help);
+        }
         if !modifiers.secondary()
             || modifiers.alt
             || modifiers.function
@@ -122,15 +173,31 @@ impl VaultUi {
                 }
             }
             Shortcut::Search => {
-                if self.page == "Vault" || self.show_vault_page(window, cx) {
+                // Either way, typing starts a new search.
+                if self.page == "Vault" {
                     self.search.update(cx, |state, cx| state.focus(window, cx));
+                    window.dispatch_action(Box::new(gpui_component::input::SelectAll), cx);
+                } else if self.show_vault_page(window, cx) {
+                    // The field is not drawn yet, so its text cannot be selected.
+                    self.search.update(cx, |state, cx| {
+                        state.set_value("", window, cx);
+                        state.focus(window, cx);
+                    });
+                    self.apply_search(Zeroizing::new(String::new()), cx);
                 }
             }
+            Shortcut::Help => self.show_shortcuts(window, cx),
             Shortcut::Generator => self.open_tool("Generator", window, cx),
             Shortcut::Settings => self.open_tool("Settings", window, cx),
             Shortcut::Copy(field) => {
                 if self.editor.is_none()
-                    && let Some(id) = self.selected.clone()
+                    // The marked row counts while the keyboard is in the list, even when another
+                    // item is open beside it.
+                    && let Some(id) = self
+                        .item_cursor
+                        .clone()
+                        .filter(|_| self.item_list_focus.contains_focused(window, cx))
+                        .or_else(|| self.selected.clone())
                 {
                     let account = self
                         .backend
@@ -142,6 +209,53 @@ impl VaultUi {
         }
         cx.notify();
         true
+    }
+
+    /// The list of shortcuts on the settings page.
+    pub(super) fn shortcuts_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let row = |keys: String, label: &'static str| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(design::SPACE_4))
+                .child(div().flex_1().min_w_0().child(tr(label)))
+                .child(
+                    div()
+                        .flex_none()
+                        .px(px(design::SPACE_2))
+                        .py(px(design::SPACE_1))
+                        .rounded(px(design::CONTROL_RADIUS))
+                        .border_1()
+                        .border_color(rgb(LINE))
+                        .text_size(px(design::FONT_CAPTION))
+                        .child(keys),
+                )
+        };
+        let panel = div().flex().flex_col().gap(px(design::SPACE_6));
+        #[cfg(target_os = "windows")]
+        let panel = panel.child(self.hotkey_setting(cx));
+        #[cfg(not(target_os = "windows"))]
+        let _ = cx;
+        panel.children(LIST.map(|(title, keys)| {
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(design::SPACE_2))
+                .child(
+                    div()
+                        .text_size(px(design::FONT_SECTION))
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .child(tr(title)),
+                )
+                .children(
+                    keys.iter()
+                        .map(|(keys, label)| row(keys.replace("Main", MAIN), label)),
+                )
+                .when(
+                    cfg!(target_os = "windows") && title == "Application",
+                    |el| el.child(row("Ctrl+Shift+T".into(), "Keep the window on top")),
+                )
+        }))
     }
 
     fn show_vault_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {

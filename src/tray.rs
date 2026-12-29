@@ -23,11 +23,18 @@ pub struct Options {
     pub ssh_agent: bool,
     #[serde(default)]
     pub ssh_prompt: crate::agent::Prompt,
+    /// Ctrl+Alt+H opens the window from any program.
+    #[serde(default)]
+    pub hotkey: bool,
 }
 impl Options {
     /// The icon exists only while an option needs it.
     pub fn needs_tray(self) -> bool {
-        self.minimize_to_tray || self.close_to_tray || self.start_to_tray || self.ssh_agent
+        self.minimize_to_tray
+            || self.close_to_tray
+            || self.start_to_tray
+            || self.ssh_agent
+            || self.hotkey
     }
 }
 

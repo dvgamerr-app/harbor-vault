@@ -4,7 +4,7 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{
     io, ptr,
     sync::{
-        Arc,
+        Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
         mpsc::{self, Sender},
     },
@@ -20,6 +20,9 @@ use windows_sys::Win32::{
         },
     },
     UI::{
+        Input::KeyboardAndMouse::{
+            MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_H,
+        },
         Shell::{
             NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE,
             NOTIFYICONDATAW, Shell_NotifyIconW,
@@ -33,7 +36,7 @@ use windows_sys::Win32::{
             PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
             SM_CYSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow, SetWindowLongPtrW,
             ShowWindowAsync, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu, WM_APP, WM_CLOSE,
-            WM_DESTROY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+            WM_DESTROY, WM_HOTKEY, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
         },
     },
 };
@@ -43,6 +46,8 @@ const STOP: u32 = WM_APP + 1;
 const ICON_EVENT: u32 = WM_APP + 2;
 const REVEAL: u32 = WM_APP + 3;
 const REFRESH: u32 = WM_APP + 4;
+const HOTKEY: u32 = WM_APP + 5;
+const HOTKEY_ID: i32 = 1;
 const SHOW: usize = 1;
 const LOCK: usize = 2;
 const EXIT: usize = 3;
@@ -61,6 +66,9 @@ struct Shared {
     unlocked: AtomicBool,
     lock: AtomicBool,
     exit: AtomicBool,
+    search: AtomicBool,
+    /// Where the icon thread answers a [`HOTKEY`] request.
+    hotkey: Mutex<Option<Sender<io::Result<()>>>>,
 }
 impl Shared {
     fn main(&self) -> HWND {
@@ -107,6 +115,8 @@ impl Tray {
             unlocked: AtomicBool::new(false),
             lock: AtomicBool::new(false),
             exit: AtomicBool::new(false),
+            search: AtomicBool::new(false),
+            hotkey: Mutex::new(None),
         });
         let (ready, started) = mpsc::channel();
         let state = shared.clone();
@@ -140,6 +150,32 @@ impl Tray {
     /// True once per chosen Exit entry.
     pub fn take_exit(&self) -> bool {
         self.shared.exit.swap(false, Ordering::Relaxed)
+    }
+
+    /// True once per use of the global shortcut.
+    pub fn take_search(&self) -> bool {
+        self.shared.search.swap(false, Ordering::Relaxed)
+    }
+
+    /// Turns the global shortcut Ctrl+Alt+H on or off.
+    ///
+    /// # Errors
+    /// Fails when another program already uses the shortcut.
+    pub fn set_hotkey(&self, enabled: bool) -> Result<()> {
+        let (answer, answered) = mpsc::channel();
+        *self
+            .shared
+            .hotkey
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(answer);
+        // SAFETY: posting to a window handle is valid from any thread.
+        if unsafe { PostMessageW(self.window as HWND, HOTKEY, usize::from(enabled), 0) } == 0 {
+            return Err(io::Error::last_os_error()).context("Cannot reach the tray thread");
+        }
+        answered
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .context("The tray thread did not answer")?
+            .context("Cannot use Ctrl+Alt+H; another program may have it")
     }
 
     /// Hides the window, unless there is no icon to bring it back; true when hidden.
@@ -351,6 +387,40 @@ unsafe extern "system" fn procedure(
         }
         if message == REVEAL {
             state.shared.reveal();
+            return 0;
+        }
+        if message == WM_HOTKEY {
+            state.shared.search.store(true, Ordering::Relaxed);
+            state.shared.reveal();
+            return 0;
+        }
+        if message == HOTKEY {
+            // SAFETY: called on the thread that owns the window; Windows drops the shortcut with it.
+            let done = unsafe {
+                if wparam == 0 {
+                    // Fails only when it was never registered, such as when another program had it.
+                    UnregisterHotKey(hwnd, HOTKEY_ID);
+                    1
+                } else {
+                    let keys = MOD_CONTROL | MOD_ALT | MOD_NOREPEAT;
+                    RegisterHotKey(hwnd, HOTKEY_ID, keys, u32::from(VK_H))
+                }
+            };
+            let result = if done == 0 {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(())
+            };
+            if let Some(answer) = state
+                .shared
+                .hotkey
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .take()
+            {
+                // The owner stops waiting only when this thread was stuck.
+                let _ = answer.send(result);
+            }
             return 0;
         }
         if message == REFRESH {

@@ -15,7 +15,10 @@ use bitwarden_core::key_management::{
     account_cryptographic_state::WrappedAccountCryptographicState,
 };
 use bitwarden_crypto::Kdf;
-pub use preflight::{Settings, VerificationLink, password_breaches, validate_password_form};
+pub use preflight::{
+    Settings, VerificationLink, breach_client, password_breaches, password_breaches_with,
+    validate_password_form,
+};
 use reqwest::blocking::{Client, Response};
 use serde_json::{Value, json};
 use std::{fmt, io::Read, sync::OnceLock};
