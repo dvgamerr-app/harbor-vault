@@ -23,7 +23,8 @@
 - นอก scope/เลื่อน: PAM/access request, manual key rotation, V1 → V2 auto-upgrade,
   autotype และ global shortcut ของ autotype
 - เพิ่ม 2026-12-29: import ตรงจาก 1Password/LastPass/Keeper, KeePass แบบ Twofish, รายงานวินิจฉัย
-- ยังไม่ทำ: import ตรงจากเบราว์เซอร์ที่ติดตั้งในเครื่อง (ต้นแบบใช้ helper สิทธิ์สูงถอดรหัสของ Chromium), DuckDuckGo (macOS)
+- เจ้าของตัดออก 2026-12-29 ไม่ต้องทำและไม่ต้องเสนออีก: หน้าจอแบบขวาไปซ้าย (เช่น ภาษาอาหรับ),
+  การเชื่อมกับ DuckDuckGo, import ตรงจากเบราว์เซอร์ในเครื่อง (ใช้ไฟล์ export แทน)
 - installer: NSIS แบบไม่ลงนาม ต่อผู้ใช้ (`installer/`)
 - รอเจ้าของ: signing certificate, ชื่อแอป, website passkey provider, ทดสอบ macOS, บัญชีทดสอบ
   Bitwarden cloud และ SSO

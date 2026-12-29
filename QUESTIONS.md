@@ -58,7 +58,6 @@
 - ใบรับรอง code signing ของ Windows; มี updater ผ่าน GitHub Releases และ installer แบบไม่ลงนามแล้ว ([installer/build.ps1](installer/build.ps1)) (tray บน Windows มีแล้ว; autotype และ global shortcut ของมันอยู่หลัง flag ที่ต้นแบบปิดไว้ จึงเลื่อน)
 - OS secure memory และ security review
 - ตรวจกับ Bitwarden cloud, SSO จริง และ official clients; ทดสอบ macOS จริงและเทียบ runtime ต้นทาง
-- import ตรงจากเบราว์เซอร์ในเครื่องแบบต้นแบบ: ต้องใช้ helper สิทธิ์สูง รอเจ้าของตัดสินใจ
 
 ยังไม่ควรย้ายข้อมูลจริงทั้งหมดเข้ารุ่นนี้ เก็บสำรองข้อมูลเดิมไว้ก่อน
 
