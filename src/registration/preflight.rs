@@ -246,6 +246,22 @@ impl VerificationLink {
 /// # Errors
 /// Reports HTTP, transport, overlong or malformed replies; failure never means "not exposed".
 pub fn password_breaches(password: &str) -> Result<u64> {
+    password_breaches_with(&Session::client()?, password)
+}
+
+/// The client for [`password_breaches_with`].
+///
+/// # Errors
+/// Fails when the system cannot provide TLS.
+pub fn breach_client() -> Result<reqwest::blocking::Client> {
+    Session::client()
+}
+
+/// [`password_breaches`] over one client, for checking many passwords.
+///
+/// # Errors
+/// As [`password_breaches`].
+pub fn password_breaches_with(client: &reqwest::blocking::Client, password: &str) -> Result<u64> {
     ensure!(
         !password.is_empty() && password.len() <= 4096,
         "Invalid password length for breach check"
@@ -258,11 +274,11 @@ pub fn password_breaches(password: &str) -> Result<u64> {
             .map(|byte| format!("{byte:02X}"))
             .collect::<String>(),
     );
-    let response = Session::client()?
+    let response = client
         .get(format!("{BREACH_URL}{}", &hash[..5]))
         .header("Add-Padding", "true")
         .send()
-        .context("Cannot check master password exposure")?;
+        .context("Cannot check password exposure")?;
     ensure!(
         response.status().is_success(),
         "Password exposure check failed (HTTP {})",

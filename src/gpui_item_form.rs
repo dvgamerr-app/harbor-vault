@@ -312,6 +312,7 @@ impl VaultUi {
                 None,
                 cx,
             ))
+            .child(self.qr_code_actions(cx))
             .when(totp_unavailable, |el| {
                 el.child(hint(tr(
                     "Sync to load older authenticator fields. Restricted keys stay unchanged.",
