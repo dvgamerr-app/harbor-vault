@@ -657,6 +657,7 @@
  "Master password confirmation is required.": "ต้องยืนยันรหัสผ่านหลัก",
  "Master password hint (optional)": "คำใบ้รหัสผ่านหลัก (ไม่บังคับ)",
  "Master password is incorrect": "รหัสผ่านหลักไม่ถูกต้อง",
+ "Master password is incorrect or the saved vault was modified": "รหัสผ่านหลักไม่ถูกต้อง หรือตู้เซฟที่บันทึกไว้ถูกแก้ไข",
  "Match detection": "การตรวจจับการจับคู่",
  "Maximum access count (optional)": "จำนวนการเข้าถึงสูงสุด (ไม่บังคับ)",
  "May": "พฤษภาคม",

@@ -14,6 +14,7 @@ egui reference ไม่ได้ features ชุดนี้.
 | Session timeout (`src/session_timeout.rs`, `src/system_events.rs`) | Never, on restart, idle, sleep, lock, action Lock/Log out และ organization policy รวมบัญชี server; ไม่ได้สั่ง sleep/lock จริง; maximum-timeout policy ตรวจด้วยการ inject ผ่าน proxy เท่านั้น |
 | Two-step | WebAuthn (`src/webauthn_login.rs`) ใน password, SSO และ device login ตรวจด้วย software key เท่านั้น ไม่มี key จริงหรือ Windows dialog; Duo (`src/duo.rs`) ตรวจเฉพาะการรับลิงก์ `bitwarden://` กลับ ไม่เคยลองกับ Duo จริง และใช้ไม่ได้ขณะแอป Bitwarden จาก Store ถือลิงก์นี้อยู่; login ด้วย passkey (`src/sso/passkey.rs`) ยังไม่เคยลองกับ server หรือ passkey จริง |
 | TLS / device login | ใช้ OS trust roots ร่วมกับ bundled roots; Login with device ผ่าน end to end |
+| หน้าบัญชี (`src/server/account.rs`, `src/password_change.rs`, 2026-12-29) | ผ่าน live ทั้ง core และหน้าต่างแอปจริง: เปลี่ยน master password (PBKDF2; Argon2id เฉพาะ core), อุปกรณ์, fingerprint, ลบบัญชี; web vault 2026.11.5 ล็อกอินด้วยรหัสที่แอปเปลี่ยนให้ได้และ fingerprint ตรงกัน; เจ้าขององค์กรถูกปฏิเสธการลบ; ยังไม่ตรวจการลบบัญชีที่ใช้รหัสจากอีเมล |
 | Generator | email forwarders 6 services (`src/forwarders.rs`) กับ mock server เท่านั้น; organization generator policy |
 | Push (`src/notifications.rs`) | ผ่าน live; offline write queue ไม่มีในต้นแบบ จึงไม่นับเป็นงานค้าง |
 | Transfer | import เข้าบัญชี server (`src/server/import.rs`), ZIP พร้อม attachments, account-restricted export; ยังไม่ตรวจกับ official clients |

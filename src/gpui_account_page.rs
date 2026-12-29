@@ -268,7 +268,7 @@ impl VaultUi {
                 )
             })
             .children(self.account_page.secret.as_ref().map(|secret| {
-                div().w_full().child(field(
+                div().w_full().flex().flex_col().child(field(
                     if has_password {
                         tr("Master password")
                     } else {
