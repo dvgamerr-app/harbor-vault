@@ -60,18 +60,16 @@ impl VaultUi {
             };
             // The window may have closed meanwhile; then nobody needs the answer.
             let _ = weak.update(cx, |this, cx| {
-                let result = result.and_then(|folder| {
-                    this.backend
-                        .as_mut()
-                        .context("The vault is busy. Try again.")?
-                        .set_backup_folder(folder)
-                });
                 match result {
-                    Ok(()) => {
-                        this.error.clear();
-                        this.refresh_backup_notice();
-                        this.status = "Backup saved in the new folder.".into();
+                    Ok(_) if this.job.is_some() => {
+                        this.error = "The vault is busy. Try again.".into();
                     }
+                    // The folder may be on a slow drive or network share.
+                    Ok(folder) => this.start_job(
+                        JobKind::BackupFolder,
+                        move |backend| backend.set_backup_folder(folder),
+                        cx,
+                    ),
                     Err(error) => this.error = format!("{error:#}"),
                 }
                 cx.notify();

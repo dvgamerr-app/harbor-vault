@@ -359,7 +359,9 @@ fn job_label(kind: JobKind) -> Option<&'static str> {
         #[cfg(target_os = "windows")]
         JobKind::Passkey => tr("Using passkey…"),
         JobKind::Sync => tr("Syncing…"),
-        JobKind::Save | JobKind::SaveFolder | JobKind::SaveSend => tr("Saving…"),
+        JobKind::Save | JobKind::SaveFolder | JobKind::SaveSend | JobKind::BackupFolder => {
+            tr("Saving…")
+        }
         JobKind::UploadAttachment | JobKind::FileSend => tr("Uploading…"),
         JobKind::DownloadAttachment => tr("Downloading…"),
         JobKind::SwitchAccount => tr("Switching account…"),

@@ -95,6 +95,8 @@ impl VaultUi {
         self.health.task = Some(cx.spawn_in(window, async move |weak, cx| {
             let result: Result<()> = async {
                 let client = executor.spawn(async { breach_client() }).await?;
+                let mut failed = 0;
+                let mut reason = None;
                 for (batch, passwords) in passwords.chunks(PARALLEL).enumerate() {
                     let requests: Vec<_> = passwords
                         .iter()
@@ -104,19 +106,37 @@ impl VaultUi {
                                 .spawn(async move { password_breaches_with(&client, &password) })
                         })
                         .collect();
+                    let mut answered = false;
                     for (offset, request) in requests.into_iter().enumerate() {
-                        let count = request.await?;
+                        let count = match request.await {
+                            Ok(count) => Some(count),
+                            Err(error) => {
+                                failed += 1;
+                                reason.get_or_insert(error);
+                                None
+                            }
+                        };
+                        answered |= count.is_some();
                         let index = batch * PARALLEL + offset;
                         weak.update(cx, |this, cx| {
-                            if let Some(group) = this.health.groups.get_mut(index) {
+                            if let (Some(group), Some(count)) =
+                                (this.health.groups.get_mut(index), count)
+                            {
                                 group.breaches = Some(count);
                             }
                             this.health.progress = Some(index + 1);
                             cx.notify();
                         })?;
                     }
+                    // Without any answer the service is out of reach, so the rest would fail too.
+                    if !answered {
+                        break;
+                    }
                 }
-                Ok(())
+                match reason {
+                    Some(error) => Err(error.context(format!("{failed} lookups failed"))),
+                    None => Ok(()),
+                }
             }
             .await;
             // The window may have closed meanwhile; then nobody needs the answer.

@@ -3168,9 +3168,13 @@ impl DesktopVault {
         let Some(OpenVault::Local(opened)) = &self.opened else {
             anyhow::bail!("Unlock the local vault first");
         };
-        crate::local_backup::set_folder(&self.path, &opened.tag(), folder)
+        let tag = opened.tag();
+        crate::local_backup::set_folder(&self.path, &tag, &folder)
             .context("The backup folder was not changed")?;
-        self.backup_error = None;
+        // The new folder is in use now, so a leftover copy only warns.
+        self.backup_error = crate::local_backup::remove_old(&folder, &tag)
+            .err()
+            .map(|error| format!("{error:#}"));
         Ok(())
     }
 

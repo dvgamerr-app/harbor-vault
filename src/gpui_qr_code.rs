@@ -30,6 +30,8 @@ impl VaultUi {
     }
 
     fn paste_qr_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // Even without a picture, this replaces one that is still being read.
+        self.qr_code_request += 1;
         let picture = cx.read_from_clipboard().and_then(|item| {
             item.into_entries().find_map(|entry| match entry {
                 gpui::ClipboardEntry::Image(image) => Some(Zeroizing::new(image.bytes)),

@@ -40,14 +40,14 @@ pub fn folder(base: &Path) -> Result<PathBuf> {
 }
 
 /// Makes a copy in another folder and keeps later ones there; the copies made so far stay where
-/// they are.
+/// they are. Nothing is removed, so a failure costs no copies; call [`remove_old`] afterwards.
 ///
 /// # Errors
 /// Fails when the copy or the choice cannot be saved; the folder in use then stays.
-pub(crate) fn set_folder(base: &Path, tag: &str, folder: PathBuf) -> Result<()> {
-    write_to(&folder, base, tag)?;
+pub(crate) fn set_folder(base: &Path, tag: &str, folder: &Path) -> Result<()> {
+    write_to(folder, base, tag)?;
     let bytes = serde_json::to_vec(&Settings {
-        folder: Some(folder),
+        folder: Some(folder.to_owned()),
     })?;
     crate::atomic_file::replace(
         &base.with_extension("backup-settings.pending"),
@@ -65,20 +65,32 @@ pub(crate) fn set_folder(base: &Path, tag: &str, folder: PathBuf) -> Result<()> 
 /// # Errors
 /// Fails when the vault cannot be copied; earlier days are then kept.
 pub(crate) fn write(base: &Path, tag: &str) -> Result<()> {
-    write_to(&folder(base)?, base, tag)
+    let folder = folder(base)?;
+    write_to(&folder, base, tag)?;
+    remove_old(&folder, tag)
 }
 
 fn write_to(folder: &Path, base: &Path, tag: &str) -> Result<()> {
     fs::create_dir_all(folder).context("Cannot create the backup folder")?;
     let bytes = fs::read(base).context("Cannot read the vault")?;
-    let prefix = format!("harbor-{tag}-");
-    let name = format!("{prefix}{}.vault", chrono::Local::now().format("%Y-%m-%d"));
+    let name = format!(
+        "harbor-{tag}-{}.vault",
+        chrono::Local::now().format("%Y-%m-%d")
+    );
     crate::atomic_file::replace(
         &folder.join(format!("{name}.pending")),
         &folder.join(name),
         &bytes,
     )
-    .context("Cannot write the backup")?;
+    .context("Cannot write the backup")
+}
+
+/// Removes the copies of one vault that are past the days to keep.
+///
+/// # Errors
+/// Fails when the folder cannot be listed or a copy cannot be removed.
+pub(crate) fn remove_old(folder: &Path, tag: &str) -> Result<()> {
+    let prefix = format!("harbor-{tag}-");
     let mut copies = Vec::new();
     for entry in fs::read_dir(folder).context("Cannot list the backups")? {
         let name = entry.context("Cannot list the backups")?.file_name();

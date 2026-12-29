@@ -262,10 +262,7 @@ pub fn breach_client() -> Result<reqwest::blocking::Client> {
 /// # Errors
 /// As [`password_breaches`].
 pub fn password_breaches_with(client: &reqwest::blocking::Client, password: &str) -> Result<u64> {
-    ensure!(
-        !password.is_empty() && password.len() <= 4096,
-        "Invalid password length for breach check"
-    );
+    ensure!(!password.is_empty(), "There is no password to check");
     let digest = ring::digest::digest(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY, password.as_bytes());
     let hash = Zeroizing::new(
         digest
