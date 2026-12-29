@@ -303,7 +303,8 @@ impl Header {
         };
         let key = if let Some(master) = &unlock.master {
             let derived = crate::server::derive_unlock(password, &master.salt, &master.kdf)?;
-            crate::server::decrypt(&master.wrapped, &crate::server::stretch(&*derived))?
+            crate::server::decrypt(&master.wrapped, &crate::server::stretch(&*derived))
+                .map_err(|_| anyhow::anyhow!(WRONG_PASSWORD))?
         } else {
             let derived = self.derive_master(password)?;
             crate::server::decrypt(
@@ -312,7 +313,8 @@ impl Header {
                     .as_deref()
                     .context("Missing cached encrypted account key")?,
                 &crate::server::stretch(&*derived),
-            )?
+            )
+            .map_err(|_| anyhow::anyhow!(WRONG_PASSWORD))?
         };
         let cache_key = user_encryption_key(&key);
         Ok(OpenedKey {
@@ -321,6 +323,8 @@ impl Header {
         })
     }
 }
+
+const WRONG_PASSWORD: &str = "Master password is incorrect or the saved vault was modified";
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -735,8 +739,8 @@ impl Cache {
         ring::pbkdf2::derive(
             ring::pbkdf2::PBKDF2_HMAC_SHA256,
             std::num::NonZeroU32::MIN,
-            &*master,
             password.as_bytes(),
+            &*master,
             &mut *hash,
         );
         Ok(Zeroizing::new(
@@ -1081,9 +1085,7 @@ impl Cache {
                 aead::Aad::from(serde_json::to_vec(&cache.header)?),
                 &mut plaintext,
             )
-            .map_err(|_| {
-                anyhow::anyhow!("Master password is incorrect or the saved vault was modified")
-            })?;
+            .map_err(|_| anyhow::anyhow!(WRONG_PASSWORD))?;
         let mut snapshot: Snapshot =
             serde_json::from_slice(opened).context("Invalid decrypted account cache")?;
         ensure!(
