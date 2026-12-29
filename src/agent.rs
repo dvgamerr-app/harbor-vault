@@ -1,4 +1,4 @@
-use crate::session::verify as verify_binding;
+use crate::session::{Binding, verify as verify_binding};
 use crate::ssh_keys;
 use crate::vault::{Contents, Item, Kind};
 use anyhow::{Context, Result, bail, ensure};
@@ -20,12 +20,63 @@ const MAX_FRAME: usize = 256 * 1024;
 pub const APPROVAL_SECONDS: u64 = 60;
 const UNLOCK_SECONDS: u64 = 60;
 const MAX_KNOWN_BYTES: u64 = 256 * 1024;
+
+/// When a request to sign has to be approved.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Prompt {
+    #[default]
+    Always,
+    Never,
+    RememberUntilLock,
+}
+
+/// What is known about the program and server behind a request.
+#[derive(Clone, Debug, Default)]
+struct Origin {
+    application: Option<String>,
+    host: Option<String>,
+    forwarded: bool,
+    /// The connection named a server that could not be verified.
+    unverified: bool,
+}
+impl Origin {
+    fn bind(&mut self, binding: &Binding) {
+        self.host = Some(binding.host.clone());
+        // A later binding cannot turn a forwarded connection into a local one.
+        self.forwarded |= binding.forwarded;
+    }
+    /// What an approval covers until the vault locks; `None` asks every time.
+    fn scope(&self) -> Option<String> {
+        if self.unverified {
+            return None;
+        }
+        let kind = if self.forwarded { "forwarded" } else { "local" };
+        match &self.host {
+            Some(host) => Some(format!("{kind}:{host}")),
+            None if self.forwarded => None,
+            None => Some(kind.into()),
+        }
+    }
+    fn server(&self) -> String {
+        match &self.host {
+            _ if self.unverified => "Could not be verified".into(),
+            Some(host) => host.clone(),
+            None => "None; signing on this computer".into(),
+        }
+    }
+}
+
 pub struct Approval {
     pub name: String,
     pub fingerprint: String,
     pub digest: String,
     pub host: String,
-    /// Approving also covers later sign-ins with this key to this verified host.
+    /// The connecting program's file name, when the system reports it.
+    pub application: Option<String>,
+    /// The request came from a server this agent was forwarded to.
+    pub forwarded: bool,
+    /// Approving also covers later requests of the same origin with this key.
     pub remembers: bool,
     pub generation: u64,
     pub created: std::time::Instant,
@@ -41,7 +92,8 @@ pub struct State {
     pub asks_unlock: bool,
     /// A request started waiting for an unlock; the owner clears it.
     pub unlock_requested: bool,
-    /// Approved key and host fingerprints. The owner clears them when the vault locks.
+    pub prompt: Prompt,
+    /// Approved key fingerprints and origins. The owner clears them when the vault locks.
     pub remembered: HashSet<(String, String)>,
     /// Public keys of the vault that was open last. While it is locked they answer key listings,
     /// so only a request to sign with one of them asks for an unlock.
@@ -313,8 +365,11 @@ async fn listen(shared: Shared, approvals: mpsc::Sender<Approval>) -> Result<()>
             let stream = std::mem::replace(&mut server, next);
             let s = shared.clone();
             let a = approvals.clone();
+            let application = crate::native_messaging::client_program(&stream)
+                .ok()
+                .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()));
             tokio::spawn(async move {
-                if let Err(e) = connection(stream, s.clone(), a).await {
+                if let Err(e) = connection(stream, application, s.clone(), a).await {
                     s.lock().expect("Agent state poisoned").status =
                         format!("SSH connection ended: {e}");
                 }
@@ -360,7 +415,7 @@ async fn listen(shared: Shared, approvals: mpsc::Sender<Approval>) -> Result<()>
             let s = shared.clone();
             let a = approvals.clone();
             tokio::spawn(async move {
-                if let Err(e) = connection(stream, s.clone(), a).await {
+                if let Err(e) = connection(stream, None, s.clone(), a).await {
                     s.lock().expect("Agent state poisoned").status =
                         format!("SSH connection ended: {e}");
                 }
@@ -370,11 +425,15 @@ async fn listen(shared: Shared, approvals: mpsc::Sender<Approval>) -> Result<()>
 }
 pub(crate) async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: S,
+    application: Option<String>,
     shared: Shared,
     approvals: mpsc::Sender<Approval>,
 ) -> Result<()> {
-    let mut binding: Option<(Vec<u8>, String)> = None;
-    let mut bound = false;
+    let mut binding: Option<Binding> = None;
+    let mut origin = Origin {
+        application,
+        ..Default::default()
+    };
     loop {
         let length = match timeout(Duration::from_secs(120), stream.read_u32()).await {
             Ok(Ok(n)) => n as usize,
@@ -387,34 +446,35 @@ pub(crate) async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
         let mut body = vec![0; length];
         timeout(Duration::from_secs(10), stream.read_exact(&mut body)).await??;
         if body[0] == 27 {
-            let result = if bound {
-                Err(anyhow::anyhow!("Repeated session binding is not supported"))
-            } else {
-                verify_binding(&body[1..])
-            };
-            bound = true;
+            // A forwarded connection is bound once for every server on the way.
+            let result = verify_binding(&body[1..]);
             let reply = if result.is_ok() { 6 } else { 5 };
-            // Without a verified host every signature on this connection needs its own approval.
-            binding = match result {
-                Ok(value) => Some(value),
+            match result {
+                Ok(value) => {
+                    origin.bind(&value);
+                    binding = Some(value);
+                }
+                // Every signature on this connection now needs its own approval.
                 Err(error) => {
                     shared.lock().expect("Agent state poisoned").status =
                         format!("SSH server not verified: {error}");
-                    None
+                    origin.unverified = true;
                 }
-            };
+            }
             stream.write_u32(1).await?;
             stream.write_all(&[reply]).await?;
             continue;
         }
         if body[0] == 13
-            && let Some((session, _)) = &binding
+            && let Some(binding) = &binding
+            // Beyond a server that has the agent, the session is known only once it is bound too.
+            && !binding.forwarded
         {
             let mut payload = &body[1..];
             read_string(&mut payload).context("Missing public key")?;
             let mut signed = read_string(&mut payload).context("Missing data")?;
             ensure!(
-                read_string(&mut signed) == Some(session.as_slice()),
+                read_string(&mut signed) == Some(binding.session.as_slice()),
                 "Signing session does not match verified host binding"
             );
         }
@@ -425,12 +485,7 @@ pub(crate) async fn connection<S: AsyncRead + AsyncWrite + Unpin>(
         {
             wait_unlocked(&shared).await;
         }
-        let handled = handle_with_host(
-            &body,
-            &shared,
-            &approvals,
-            binding.as_ref().map(|(_, host)| host.as_str()),
-        );
+        let handled = handle_from(&body, &shared, &approvals, &origin);
         let handled = tokio::select! {
             handled = handled => handled,
             // A client that gave up must not leave its approval request on screen.
@@ -453,13 +508,13 @@ pub async fn handle(
     shared: &Shared,
     approvals: &mpsc::Sender<Approval>,
 ) -> Result<Vec<u8>> {
-    handle_with_host(body, shared, approvals, None).await
+    handle_from(body, shared, approvals, &Origin::default()).await
 }
-async fn handle_with_host(
+async fn handle_from(
     body: &[u8],
     shared: &Shared,
     approvals: &mpsc::Sender<Approval>,
-    host: Option<&str>,
+    origin: &Origin,
 ) -> Result<Vec<u8>> {
     let Some((&kind, mut rest)) = body.split_first() else {
         bail!("Empty SSH message")
@@ -498,9 +553,8 @@ async fn handle_with_host(
         },
         "Unsupported signing flags"
     );
-    // Only a verified host is remembered: without one, an approval would cover any server.
-    let grant = host.map(|host| (fingerprint(blob), host.to_owned()));
-    let (id, name, generation, approved) = {
+    let grant = origin.scope().map(|scope| (fingerprint(blob), scope));
+    let (id, name, generation, approved, remembers) = {
         let state = shared.lock().expect("Agent state poisoned");
         ensure!(state.enabled, "SSH agent disabled");
         let data = state.data.as_ref().context("Unlock your vault to sign")?;
@@ -518,9 +572,14 @@ async fn handle_with_host(
             item.id.clone(),
             item.name.clone(),
             state.generation,
-            grant
-                .as_ref()
-                .is_some_and(|grant| state.remembered.contains(grant)),
+            match state.prompt {
+                Prompt::Always => false,
+                Prompt::Never => !origin.unverified,
+                Prompt::RememberUntilLock => grant
+                    .as_ref()
+                    .is_some_and(|grant| state.remembered.contains(grant)),
+            },
+            state.prompt == Prompt::RememberUntilLock && grant.is_some(),
         )
     };
     if !approved {
@@ -530,8 +589,10 @@ async fn handle_with_host(
                 name,
                 fingerprint: fingerprint(blob),
                 digest: STANDARD.encode(Sha256::digest(message)),
-                host: host.unwrap_or("Unbound local request").to_string(),
-                remembers: grant.is_some(),
+                host: origin.server(),
+                application: origin.application.clone(),
+                forwarded: origin.forwarded,
+                remembers,
                 generation,
                 created: std::time::Instant::now(),
                 reply,
@@ -547,7 +608,7 @@ async fn handle_with_host(
         state.enabled && state.generation == generation,
         "Vault changed while awaiting approval"
     );
-    if let Some(grant) = grant {
+    if let Some(grant) = grant.filter(|_| remembers) {
         state.remembered.insert(grant);
     }
     let item = state

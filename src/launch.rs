@@ -39,7 +39,14 @@ pub enum Command {
     App,
     Signup(SignupLaunch),
     Preview(PreviewOptions),
-    SelfTest { pipe: PipeCheck },
+    SelfTest {
+        pipe: PipeCheck,
+    },
+    /// A link that the browser opened after Duo, with the channel of the waiting instance.
+    DuoCallback {
+        channel: String,
+        link: Zeroizing<String>,
+    },
     Help,
 }
 pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command> {
@@ -52,6 +59,17 @@ pub fn parse(arguments: impl IntoIterator<Item = OsString>) -> Result<Command> {
     let mut signup_server = None;
     while let Some(argument) = arguments.next() {
         match argument.to_str() {
+            Some("--duo-callback") => {
+                let mut text = || {
+                    arguments
+                        .next()
+                        .and_then(|text| text.into_string().ok())
+                        .context("Invalid sign-in link")
+                };
+                let (channel, link) = (text()?, Zeroizing::new(text()?));
+                ensure!(arguments.next().is_none(), "Invalid sign-in link");
+                return Ok(Command::DuoCallback { channel, link });
+            }
             Some("--signup-link") => {
                 ensure!(signup_link.is_none(), "Repeated --signup-link");
                 let text = arguments

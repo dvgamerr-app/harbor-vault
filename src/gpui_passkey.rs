@@ -1,5 +1,7 @@
 //! The approval page for passkey requests that the operating system passes to this application.
 use super::*;
+use harbor_vault::locale::tr;
+use harbor_vault::trf;
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 use harbor_vault::{
     passkey::{Operation, Passkey},
@@ -185,7 +187,7 @@ impl VaultUi {
             Operation::Create => {
                 self.passkey.choices = std::iter::once(Choice {
                     item: None,
-                    name: "New item".into(),
+                    name: tr("New item").into(),
                     account: question.account.clone(),
                 })
                 .chain(
@@ -207,7 +209,7 @@ impl VaultUi {
                     })
                     .then_some((
                         Reply::Excluded,
-                        "This vault already has a passkey for that account.",
+                        tr("This vault already has a passkey for that account."),
                     ))
             }
             Operation::SignIn => {
@@ -222,7 +224,7 @@ impl VaultUi {
                     .collect();
                 self.passkey.choices.is_empty().then_some((
                     Reply::NotFound,
-                    "This vault has no passkey for that website. To create one, register on the website.",
+                    tr("This vault has no passkey for that website. To create one, register on the website."),
                 ))
             }
         };
@@ -386,33 +388,33 @@ impl VaultUi {
             .as_ref()
             .filter(|_| self.passkey.open)?;
         let question = &request.question;
-        let mut details = vec![("Website", question.site.clone())];
+        let mut details = vec![(tr("Website"), question.site.clone())];
         let (title, heading, account) = match question.operation {
-            Operation::Create => ("Create a passkey?", "Save in", &question.account),
+            Operation::Create => (tr("Create a passkey?"), tr("Save in"), &question.account),
             Operation::SignIn => (
-                "Sign in with a passkey?",
-                "Passkey",
+                tr("Sign in with a passkey?"),
+                tr("Passkey"),
                 &self.passkey.choices.first()?.account,
             ),
         };
         let choose = self.passkey.choices.len() > 1;
         if !account.is_empty() && (!choose || question.operation == Operation::Create) {
-            details.push(("Account", account.clone()));
+            details.push((tr("Account"), account.clone()));
         }
         let choices = choose.then(|| self.passkey_choices(heading, cx).into_any_element());
         Some(
             self.approval_page(
                 gpui_component::Icon::default().path("icons/row-key.svg"),
                 title,
-                format!("Requested through {SYSTEM}"),
+                trf!("Requested through {SYSTEM}"),
                 details,
                 choices,
                 if self.passkey_reprompts() {
-                    format!(
+                    trf!(
                         "This item also asks for {CONFIRM}. Decline if you did not just start this."
                     )
                 } else {
-                    "Decline if you did not just start this.".into()
+                    tr("Decline if you did not just start this.").into()
                 },
                 Self::answer_passkey,
                 cx,

@@ -1,5 +1,7 @@
 use super::*;
 use harbor_vault::creation::MigrationInfo;
+use harbor_vault::locale::{tr, tr_message};
+use harbor_vault::trf;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
@@ -143,7 +145,7 @@ impl VaultUi {
             Ok((account, Some(info))) => (account, info),
             Err(error) => {
                 self.preference_notice
-                    .push_str(&format!("\nOrganization transfer: {error:#}"));
+                    .push_str(&trf!("\nOrganization transfer: {error:#}"));
                 cx.notify();
                 return;
             }
@@ -175,7 +177,7 @@ impl VaultUi {
             info,
             stage: Stage::Transfer,
             requires_password,
-            password: input(window, cx, "Master password", true),
+            password: input(window, cx, tr("Master password"), true),
             focus: focus.clone(),
             review: false,
         });
@@ -192,12 +194,12 @@ impl VaultUi {
             return;
         };
         let title = if confirmation.stage == Stage::Transfer {
-            format!(
+            trf!(
                 "Transfer your items to {}",
                 confirmation.info.organization_name
             )
         } else {
-            "Are you sure you want to leave?".into()
+            tr("Are you sure you want to leave?").into()
         };
         let body = body.clone();
         window.open_dialog(cx, move |dialog, _, _| {
@@ -237,7 +239,7 @@ impl VaultUi {
                 return;
             }
             confirmation.stage = stage;
-            confirmation.password = input(window, cx, "Master password", true);
+            confirmation.password = input(window, cx, tr("Master password"), true);
             confirmation.focus.focus(window);
             self.ownership.generation = self.ownership.generation.wrapping_add(1);
         }
@@ -289,7 +291,7 @@ impl VaultUi {
             .confirmation
             .as_mut()
             .expect("Open confirmation")
-            .password = input(window, cx, "Master password", true);
+            .password = input(window, cx, tr("Master password"), true);
         window.blur();
         self.ownership.generation = self.ownership.generation.wrapping_add(1);
         let control = std::sync::Arc::new(vault_transfer::TransferControl::default());
@@ -350,7 +352,7 @@ impl VaultUi {
         }
         if let Some(c) = self.ownership.confirmation.as_mut() {
             c.review = committed;
-            c.password = input(window, cx, "Master password", true);
+            c.password = input(window, cx, tr("Master password"), true);
             if c.requires_password && c.stage == Stage::Transfer && !committed {
                 c.password.update(cx, |state, cx| state.focus(window, cx));
             } else {
@@ -373,17 +375,17 @@ impl VaultUi {
         let review = submit.clone();
         div().track_focus(&c.focus).key_context("HarborOwnership").on_action(|_:&CloseDetails,_,cx|cx.stop_propagation()).flex().flex_col().gap(px(design::SPACE_3))
             .child(gpui_component::Icon::new(gpui_component::IconName::TriangleAlert).size_6())
-            .child(if leaving{"By declining, your personal items will stay in your account, but you'll lose access to shared items and organization features.".to_owned()}
-                else{format!("{} now requires all member items to be owned by the organization. Your personal items will move to a folder called My items that only you can see.",c.info.organization_name)})
-            .when(leaving,|el|el.child(format!("Leave {}? Contact your admin to regain access.",c.info.organization_name)))
-            .child(text_link("ownership-help", if leaving{"How do I manage my vault?"}else{"Learn more"}).on_click(|_,_,cx|cx.open_url("https://bitwarden.com/help/transfer-ownership/")))
-            .when(!leaving&&c.requires_password&&!c.review,|el|el.child(field_with_input("Master password",&c.password,text_input(&c.password).disabled(busy))))
-            .when(!self.error.is_empty(),|el|el.child(div().text_color(rgb(0xB91C1C)).child(self.error.clone())))
-            .when(busy,|el|el.child("Working…"))
-            .when(c.review,|el|el.child(primary_action("ownership-review", "Sync and review").disabled(busy).on_click(move|_,window,cx|{if let Err(error)=review.update(cx,|this,cx|this.review_ownership(generation,window,cx)){eprintln!("Ownership view closed: {error}");}})))
+            .child(if leaving{tr("By declining, your personal items will stay in your account, but you'll lose access to shared items and organization features.").to_owned()}
+                else{trf!("{} now requires all member items to be owned by the organization. Your personal items will move to a folder called My items that only you can see.",c.info.organization_name)})
+            .when(leaving,|el|el.child(trf!("Leave {}? Contact your admin to regain access.",c.info.organization_name)))
+            .child(text_link("ownership-help", if leaving{tr("How do I manage my vault?")}else{tr("Learn more")}).on_click(|_,_,cx|cx.open_url("https://bitwarden.com/help/transfer-ownership/")))
+            .when(!leaving&&c.requires_password&&!c.review,|el|el.child(field_with_input(tr("Master password"),&c.password,text_input(&c.password).disabled(busy))))
+            .when(!self.error.is_empty(),|el|el.child(div().text_color(rgb(0xb91c1c)).child(tr_message(&self.error))))
+            .when(busy,|el|el.child(tr("Working…")))
+            .when(c.review,|el|el.child(primary_action("ownership-review", tr("Sync and review")).disabled(busy).on_click(move|_,window,cx|{if let Err(error)=review.update(cx,|this,cx|this.review_ownership(generation,window,cx)){eprintln!("Ownership view closed: {error}");}})))
             .when(!c.review,|el|el.child(div().flex().flex_wrap().gap(px(design::SPACE_2))
-                .child(confirm_action("ownership-submit", if leaving{"Leave organization"}else{"Accept transfer"}, leaving).disabled(busy).on_click(move|_,window,cx|{if let Err(error)=submit.update(cx,|this,cx|this.submit_ownership(generation,if leaving{Stage::Leave}else{Stage::Transfer},window,cx)){eprintln!("Ownership view closed: {error}");}}))
-                .child(AppButton::new("ownership-back", if leaving{Look::Secondary}else{Look::DangerOutline}).label(if leaving{"Go back"}else{"Decline and leave"}).disabled(busy).on_click(move|_,window,cx|{if let Err(error)=change.update(cx,|this,cx|this.ownership_stage(generation,if leaving{Stage::Transfer}else{Stage::Leave},window,cx)){eprintln!("Ownership view closed: {error}");}}))))
+                .child(confirm_action("ownership-submit", if leaving{tr("Leave organization")}else{tr("Accept transfer")}, leaving).disabled(busy).on_click(move|_,window,cx|{if let Err(error)=submit.update(cx,|this,cx|this.submit_ownership(generation,if leaving{Stage::Leave}else{Stage::Transfer},window,cx)){eprintln!("Ownership view closed: {error}");}}))
+                .child(AppButton::new("ownership-back", if leaving{Look::Secondary}else{Look::DangerOutline}).label(if leaving{tr("Go back")}else{tr("Decline and leave")}).disabled(busy).on_click(move|_,window,cx|{if let Err(error)=change.update(cx,|this,cx|this.ownership_stage(generation,if leaving{Stage::Transfer}else{Stage::Leave},window,cx)){eprintln!("Ownership view closed: {error}");}}))))
             .into_any_element()
     }
 }

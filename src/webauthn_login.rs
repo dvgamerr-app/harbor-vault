@@ -1,8 +1,10 @@
-//! FIDO2 WebAuthn two-step sign-in (provider 7) through the Windows security key dialog.
+//! Sign-in with a passkey, and FIDO2 WebAuthn two-step sign-in (provider 7), through the
+//! Windows security key dialog.
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::Url;
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 /// A server assertion challenge, already checked against the server the user signs in to.
 pub(crate) struct Request {
@@ -19,6 +21,9 @@ pub(crate) struct Assertion {
     pub authenticator_data: Vec<u8>,
     pub signature: Vec<u8>,
     pub used_app_id: bool,
+    pub user_id: Vec<u8>,
+    /// The secret that the passkey derived from the salt, when it can.
+    pub secret: Option<Zeroizing<Vec<u8>>>,
 }
 
 /// The web vault origin, which the server requires in `clientDataJSON`.
@@ -43,6 +48,16 @@ impl Request {
     /// Rejects malformed options and relying parties that do not belong to the sign-in server,
     /// because Windows does not check them for native applications.
     pub(crate) fn new(options: &Value, identity: &str) -> Result<Self> {
+        let request = Self::login(options, identity)?;
+        ensure!(
+            !request.allow.is_empty(),
+            "No security key is registered for this account"
+        );
+        Ok(request)
+    }
+
+    /// Like [`Self::new`], but the user may choose any passkey of the server.
+    pub(crate) fn login(options: &Value, identity: &str) -> Result<Self> {
         let origin = web_origin(identity)?;
         let host = origin.host_str().context("Missing server host")?;
         let origin = origin.origin().ascii_serialization();
@@ -63,9 +78,8 @@ impl Request {
         let challenge = URL_SAFE_NO_PAD.encode(decode(&options["challenge"])?);
         let allow = options["allowCredentials"]
             .as_array()
-            .filter(|list| !list.is_empty())
-            .context("No security key is registered for this account")?
-            .iter()
+            .into_iter()
+            .flatten()
             .map(|entry| decode(&entry["id"]))
             .collect::<Result<_>>()?;
         Ok(Self {
@@ -112,12 +126,40 @@ impl Request {
     }
 }
 
+impl Request {
+    /// The `deviceResponse` value of a passkey sign-in; the passkey's secret never leaves the app.
+    pub(crate) fn login_token(&self, assertion: &Assertion) -> String {
+        let id = URL_SAFE_NO_PAD.encode(&assertion.credential_id);
+        json!({
+            "id": id,
+            "rawId": id,
+            "type": "public-key",
+            "extensions": {},
+            "response": {
+                "authenticatorData": URL_SAFE_NO_PAD.encode(&assertion.authenticator_data),
+                "signature": URL_SAFE_NO_PAD.encode(&assertion.signature),
+                "clientDataJSON": URL_SAFE_NO_PAD.encode(&self.client_data),
+                "userHandle": URL_SAFE_NO_PAD.encode(&assertion.user_id),
+            },
+        })
+        .to_string()
+    }
+}
+
+/// The salt that gives a passkey's vault key, the same in every Bitwarden app.
+pub(crate) fn login_salt() -> [u8; 32] {
+    ring::digest::digest(&ring::digest::SHA256, b"passwordless-login")
+        .as_ref()
+        .try_into()
+        .expect("SHA-256 size")
+}
+
 /// Shows the Windows security key dialog over the foreground window and blocks until it closes.
 ///
 /// # Errors
 /// Returns cancellation, timeout and authenticator failures.
 #[cfg(target_os = "windows")]
-pub(crate) fn assert(request: &Request) -> Result<Assertion> {
+pub(crate) fn assert(request: &Request, salt: Option<&[u8; 32]>) -> Result<Assertion> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
         Networking::WindowsWebServices::*, UI::WindowsAndMessaging::GetForegroundWindow,
@@ -143,10 +185,28 @@ pub(crate) fn assert(request: &Request) -> Result<Assertion> {
         pbClientDataJSON: client_data.as_mut_ptr(),
         pwszHashAlgId: WEBAUTHN_HASH_ALGORITHM_SHA_256,
     };
+    // Windows applies the WebAuthn PRF hash to the salt; older versions cannot use one.
+    // SAFETY: the function takes no arguments.
+    let salt = salt.filter(|_| unsafe { WebAuthNGetApiVersionNumber() } >= 4);
+    let mut salt = salt.copied();
+    let mut salt = salt.as_mut().map(|salt| WEBAUTHN_HMAC_SECRET_SALT {
+        cbFirst: salt.len() as u32,
+        pbFirst: salt.as_mut_ptr(),
+        ..Default::default()
+    });
+    let mut salts = salt.as_mut().map(|salt| WEBAUTHN_HMAC_SECRET_SALT_VALUES {
+        pGlobalHmacSalt: salt,
+        ..Default::default()
+    });
     let mut used_app_id = 0;
     let options = WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS {
         // Version 2 is the first with the legacy U2F application identifier.
-        dwVersion: WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS_VERSION_2,
+        dwVersion: if salts.is_some() {
+            WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS_VERSION_6
+        } else {
+            WEBAUTHN_AUTHENTICATOR_GET_ASSERTION_OPTIONS_VERSION_2
+        },
+        pHmacSecretSaltValues: salts.as_mut().map_or(null_mut(), |salts| salts),
         dwTimeoutMilliseconds: request.timeout_ms,
         CredentialList: WEBAUTHN_CREDENTIALS {
             cCredentials: credentials.len() as u32,
@@ -191,7 +251,18 @@ pub(crate) fn assert(request: &Request) -> Result<Assertion> {
     };
     // SAFETY: a successful call returned a valid assertion, freed exactly once below.
     let found = unsafe { &*result };
+    let secret = if found.dwVersion >= WEBAUTHN_ASSERTION_VERSION_3 {
+        // SAFETY: version 3 added the secret, which Windows keeps until the assertion is freed.
+        unsafe { found.pHmacSecret.as_ref() }
+    } else {
+        None
+    };
+    let secret = secret
+        .map(|secret| Zeroizing::new(copy(secret.pbFirst, secret.cbFirst)))
+        .filter(|secret| !secret.is_empty());
     let assertion = Assertion {
+        user_id: copy(found.pbUserId, found.cbUserId),
+        secret,
         credential_id: copy(found.Credential.pbId, found.Credential.cbId),
         authenticator_data: copy(found.pbAuthenticatorData, found.cbAuthenticatorData),
         signature: copy(found.pbSignature, found.cbSignature),
@@ -205,6 +276,6 @@ pub(crate) fn assert(request: &Request) -> Result<Assertion> {
 /// # Errors
 /// Always: only the Windows security key dialog is supported.
 #[cfg(not(target_os = "windows"))]
-pub(crate) fn assert(_request: &Request) -> Result<Assertion> {
+pub(crate) fn assert(_request: &Request, _salt: Option<&[u8; 32]>) -> Result<Assertion> {
     anyhow::bail!("Security key (FIDO2 WebAuthn) sign-in is supported only on Windows")
 }

@@ -76,8 +76,16 @@ pub enum LoginStep {
     Yubikey,
     /// FIDO2 WebAuthn; `complete` shows the Windows security key dialog and ignores the code.
     WebAuthn,
+    /// Duo in the browser; `complete` opens it and ignores the code.
+    Duo,
+    /// Duo that the user's organization requires.
+    OrganizationDuo,
 }
 impl LoginStep {
+    /// Whether the user types a code; the other methods have their own window.
+    pub fn takes_code(self) -> bool {
+        !matches!(self, Self::WebAuthn | Self::Duo | Self::OrganizationDuo)
+    }
     pub(crate) fn provider(self) -> Option<&'static str> {
         match self {
             Self::NewDevice => None,
@@ -85,6 +93,8 @@ impl LoginStep {
             Self::Email => Some("1"),
             Self::Yubikey => Some("3"),
             Self::WebAuthn => Some("7"),
+            Self::Duo => Some("2"),
+            Self::OrganizationDuo => Some("6"),
         }
     }
 }
@@ -184,9 +194,11 @@ pub(crate) fn two_step(providers: &Value) -> Result<(LoginStep, Vec<LoginStep>)>
         LoginStep::Authenticator,
         LoginStep::Yubikey,
         LoginStep::WebAuthn,
+        LoginStep::Duo,
+        LoginStep::OrganizationDuo,
     ]
     .into_iter()
-    .filter(|method| *method != LoginStep::WebAuthn || cfg!(target_os = "windows"))
+    .filter(|method| method.takes_code() || cfg!(target_os = "windows"))
     .filter(|method| {
         method
             .provider()
@@ -194,8 +206,10 @@ pub(crate) fn two_step(providers: &Value) -> Result<(LoginStep, Vec<LoginStep>)>
     })
     .collect();
     let preferred = [
+        LoginStep::OrganizationDuo,
         LoginStep::WebAuthn,
         LoginStep::Yubikey,
+        LoginStep::Duo,
         LoginStep::Authenticator,
         LoginStep::Email,
     ]
@@ -205,25 +219,32 @@ pub(crate) fn two_step(providers: &Value) -> Result<(LoginStep, Vec<LoginStep>)>
     Ok((preferred, methods))
 }
 
-/// Signs the server's provider-7 challenge with the Windows security key dialog.
+/// Gets the proof of a method without a code: from the Windows security key dialog or Duo.
 ///
 /// # Errors
-/// Rejects foreign challenges; cancellation and authenticator failures can be retried.
-pub(crate) fn security_key_token(options: &Value, identity: &str) -> Result<Zeroizing<String>> {
-    let request = crate::webauthn_login::Request::new(options, identity)?;
-    let assertion = crate::webauthn_login::assert(&request).context(LoginRejected(
+/// Rejects foreign challenges; cancellation and failed verification can be retried.
+pub(crate) fn external_token(
+    step: LoginStep,
+    providers: &Value,
+    endpoints: &Endpoints,
+    control: &LoginControl,
+    expires: Instant,
+) -> Result<Zeroizing<String>> {
+    let options = &providers[step.provider().context("This method needs a code")?];
+    if step != LoginStep::WebAuthn {
+        return crate::duo::token(options, endpoints, control, expires)
+            .map_err(|error| LoginRejected(format!("{error:#}")).into());
+    }
+    let request = crate::webauthn_login::Request::new(options, &endpoints.identity)?;
+    let assertion = crate::webauthn_login::assert(&request, None).context(LoginRejected(
         "Security key verification failed or was cancelled".into(),
     ))?;
     Ok(Zeroizing::new(request.token(&assertion)))
 }
 
 fn unsupported_providers(providers: &Value) -> &'static str {
-    if providers.get("6").is_some() {
-        "This organization requires Duo two-step sign-in, which is not supported: Duo returns \
-         its result through a bitwarden:// link that this app does not register"
-    } else if providers.get("2").is_some() {
-        "This account uses Duo two-step sign-in, which is not supported: Duo returns its result \
-         through a bitwarden:// link that this app does not register"
+    if providers.get("6").is_some() || providers.get("2").is_some() {
+        "Duo two-step sign-in is supported only on Windows"
     } else if providers.get("7").is_some() {
         "Security key (FIDO2 WebAuthn) two-step sign-in is supported only on Windows"
     } else {
@@ -291,7 +312,7 @@ pub struct PendingLogin {
     device: String,
     step: LoginStep,
     methods: Vec<LoginStep>,
-    webauthn: Value,
+    providers: Value,
     email_hint: Option<String>,
     email_sent: bool,
     required_policy: Option<crate::password_policy::Policy>,
@@ -416,7 +437,7 @@ impl PendingLogin {
             device: device.to_owned(),
             step: LoginStep::NewDevice,
             methods: Vec::new(),
-            webauthn: Value::Null,
+            providers: Value::Null,
             email_hint: None,
             email_sent: false,
             required_policy: None,
@@ -482,7 +503,7 @@ impl PendingLogin {
         remember: RememberChoice,
     ) -> Result<Option<LoginGrant>> {
         self.ensure_alive()?;
-        if code.is_empty() && self.step != LoginStep::WebAuthn {
+        if code.is_empty() && self.step.takes_code() {
             return Err(LoginRejected("Enter a verification code".into()).into());
         }
         self.remember_choice = if self.step == LoginStep::NewDevice {
@@ -495,17 +516,23 @@ impl PendingLogin {
             LoginStep::Authenticator | LoginStep::Email | LoginStep::Yubikey => {
                 self.two_factor = Zeroizing::new(code.trim().to_owned());
             }
-            LoginStep::WebAuthn => {
+            step @ (LoginStep::WebAuthn | LoginStep::Duo | LoginStep::OrganizationDuo) => {
                 // A server challenge is single use, so request a fresh one before signing.
                 self.two_factor = Zeroizing::new(String::new());
                 if let Some(grant) = self.exchange()? {
                     return Ok(Some(grant));
                 }
                 ensure!(
-                    self.step == LoginStep::WebAuthn,
-                    "Security key sign-in is no longer offered. Sign in again"
+                    self.step == step,
+                    "This verification method is no longer offered. Sign in again"
                 );
-                self.two_factor = security_key_token(&self.webauthn, &self.endpoints.identity)?;
+                self.two_factor = external_token(
+                    step,
+                    &self.providers,
+                    &self.endpoints,
+                    &self.control,
+                    self.expires,
+                )?;
             }
         }
         self.exchange()
@@ -594,7 +621,7 @@ impl PendingLogin {
                         }
                         _ => anyhow::bail!("Invalid two-step email destination"),
                     };
-                    self.webauthn = providers["7"].clone();
+                    self.providers = providers.clone();
                     if !self.methods.contains(&self.step) {
                         self.step = step;
                         self.two_factor = Zeroizing::new(String::new());

@@ -1,5 +1,7 @@
 //! Update check, notice and installation from the About page.
 use super::*;
+use harbor_vault::locale::{tr, tr_message};
+use harbor_vault::trf;
 use harbor_vault::updater::{self, Release, Source};
 
 #[derive(Default)]
@@ -102,39 +104,39 @@ impl VaultUi {
     pub(super) fn update_section(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let note = match &self.update.step {
             _ if self.update.source.is_none() => {
-                "Updates are off in this copy. Install a published release to get them.".into()
+                tr("Updates are off in this copy. Install a published release to get them.").into()
             }
-            Step::Idle => "Updates come from this project's GitHub releases.".into(),
-            Step::Checking => "Checking for updates…".into(),
-            Step::Current => "You have the latest version.".into(),
-            Step::Available(release) => format!(
+            Step::Idle => tr("Updates come from this project's GitHub releases.").into(),
+            Step::Checking => tr("Checking for updates…").into(),
+            Step::Current => tr("You have the latest version.").into(),
+            Step::Available(release) => trf!(
                 "Version {} is available. Harbor Vault closes, updates and opens again. Your vault files are kept.",
                 release.version
             ),
-            Step::Downloading => "Downloading the update…".into(),
+            Step::Downloading => tr("Downloading the update…").into(),
         };
         div()
             .flex()
             .flex_col()
             .items_start()
             .gap(px(design::SPACE_3))
-            .child(format!("Version {}", env!("CARGO_PKG_VERSION")))
+            .child(trf!("Version {}", env!("CARGO_PKG_VERSION")))
             .child(div().text_color(rgb(MUTED)).child(note))
             .when(!self.update.error.is_empty(), |el| {
                 el.child(
                     div()
                         .text_color(rgb(0xa13333))
-                        .child(self.update.error.clone()),
+                        .child(tr_message(&self.update.error)),
                 )
             })
             .when(self.update.source.is_some(), |el| match self.update.step {
                 Step::Available(_) => el.child(
-                    primary_action("update-install", "Install and restart").on_click(
+                    primary_action("update-install", tr("Install and restart")).on_click(
                         cx.listener(|this, _, window, cx| this.install_update(window, cx)),
                     ),
                 ),
                 Step::Idle | Step::Current => el
-                    .child(action("update-check", "Check for updates").on_click(
+                    .child(action("update-check", tr("Check for updates")).on_click(
                         cx.listener(|this, _, window, cx| this.check_update(window, cx)),
                     )),
                 Step::Checking | Step::Downloading => el,

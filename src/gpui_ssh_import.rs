@@ -1,5 +1,6 @@
 //! SSH private key import into the item draft, with a passphrase prompt for encrypted keys.
 use super::*;
+use harbor_vault::locale::tr;
 use harbor_vault::ssh_keys::{self, PassphraseError};
 
 /// An encrypted key waiting for its passphrase; it lives and dies with the draft.
@@ -54,7 +55,7 @@ impl VaultUi {
             Err(error)
                 if error.downcast_ref::<PassphraseError>() == Some(&PassphraseError::Required) =>
             {
-                let passphrase = input(window, cx, "Passphrase", true);
+                let passphrase = input(window, cx, tr("Passphrase"), true);
                 passphrase.update(cx, |state, cx| state.focus(window, cx));
                 if let Some(editor) = &mut self.editor {
                     editor.ssh_import = Some(SshImport {
@@ -156,7 +157,7 @@ impl VaultUi {
             .flex()
             .flex_col()
             .gap(px(design::SPACE_2))
-            .child(field("Key passphrase", &pending.passphrase, busy))
+            .child(field(tr("Key passphrase"), &pending.passphrase, busy))
             .child(
                 div()
                     .flex()
@@ -164,7 +165,11 @@ impl VaultUi {
                     .child(
                         action(
                             "unlock-ssh-import",
-                            if busy { "Working…" } else { "Unlock key" },
+                            if busy {
+                                tr("Working…")
+                            } else {
+                                tr("Unlock key")
+                            },
                         )
                         .disabled(busy || !self.ssh_editable())
                         .on_click(
@@ -172,7 +177,7 @@ impl VaultUi {
                         ),
                     )
                     .child(
-                        action("cancel-ssh-import", "Cancel import").on_click(cx.listener(
+                        action("cancel-ssh-import", tr("Cancel import")).on_click(cx.listener(
                             |this, _, _, cx| {
                                 if let Some(editor) = &mut this.editor {
                                     editor.ssh_import = None;

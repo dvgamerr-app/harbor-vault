@@ -2,7 +2,17 @@ use crate::agent::{fingerprint, read_string};
 use anyhow::{Context, Result, bail, ensure};
 use ring::signature;
 
-pub fn verify(payload: &[u8]) -> Result<(Vec<u8>, String)> {
+/// A verified `session-bind@openssh.com` extension.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Binding {
+    pub session: Vec<u8>,
+    /// Fingerprint of the server's host key.
+    pub host: String,
+    /// The agent was forwarded to this server, so later requests come from it.
+    pub forwarded: bool,
+}
+
+pub fn verify(payload: &[u8]) -> Result<Binding> {
     let mut rest = payload;
     ensure!(
         read_string(&mut rest) == Some(b"session-bind@openssh.com".as_slice()),
@@ -15,10 +25,10 @@ pub fn verify(payload: &[u8]) -> Result<(Vec<u8>, String)> {
         "Invalid session identifier"
     );
     let mut sig = read_string(&mut rest).context("Missing host signature")?;
-    ensure!(
-        rest == [0],
-        "Forwarded requests are not supported in this build"
-    );
+    // RFC 4251: every nonzero boolean means true.
+    let [forwarded] = *rest else {
+        bail!("Invalid binding forwarding flag");
+    };
     let algorithm = read_string(&mut sig).context("Missing signature algorithm")?;
     let raw = read_string(&mut sig).context("Missing signature")?;
     ensure!(sig.is_empty(), "Trailing signature data");
@@ -82,7 +92,11 @@ pub fn verify(payload: &[u8]) -> Result<(Vec<u8>, String)> {
         _ => bail!("Unsupported host key or host certificate"),
     }
     ensure!(key.is_empty(), "Trailing host key data");
-    Ok((session.to_vec(), fingerprint(host)))
+    Ok(Binding {
+        session: session.to_vec(),
+        host: fingerprint(host),
+        forwarded: forwarded != 0,
+    })
 }
 fn positive(bytes: &[u8]) -> Result<&[u8]> {
     ensure!(

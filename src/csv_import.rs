@@ -29,7 +29,7 @@ fn normalized(input: &str) -> Zeroizing<String> {
 fn delimiter(input: &str) -> u8 {
     let mut best: Option<(usize, f64, u8)> = None;
     for candidate in [b',', b'\t', b'|', b';', 0x1e, 0x1f] {
-        let Ok(rows) = tokenize(input, candidate, 10) else {
+        let Ok(rows) = tokenize(input, candidate, None, 10) else {
             continue;
         };
         if rows.is_empty() {
@@ -51,7 +51,7 @@ fn delimiter(input: &str) -> u8 {
     best.map_or(b',', |(_, _, delimiter)| delimiter)
 }
 
-fn tokenize(input: &str, delimiter: u8, limit: usize) -> Result<Vec<Row>> {
+fn tokenize(input: &str, delimiter: u8, escape: Option<u8>, limit: usize) -> Result<Vec<Row>> {
     if input.is_empty() {
         return Ok(Vec::new());
     }
@@ -69,6 +69,11 @@ fn tokenize(input: &str, delimiter: u8, limit: usize) -> Result<Vec<Row>> {
                     anyhow::bail!("Unclosed quoted CSV field");
                 };
                 cursor += 1;
+                if Some(byte) == escape && bytes.get(cursor) == Some(&b'"') {
+                    cell.push(b'"');
+                    cursor += 1;
+                    continue;
+                }
                 if byte != b'"' {
                     cell.push(byte);
                     continue;
@@ -130,20 +135,30 @@ fn tokenize(input: &str, delimiter: u8, limit: usize) -> Result<Vec<Row>> {
 }
 
 pub(crate) fn rows(bytes: &[u8]) -> Result<Vec<Row>> {
+    rows_with(bytes, None, None)
+}
+
+/// Reads rows with a known separator or a character that also escapes quotes.
+pub(crate) fn rows_with(
+    bytes: &[u8],
+    separator: Option<u8>,
+    escape: Option<u8>,
+) -> Result<Vec<Row>> {
     ensure!(
         bytes.len() <= crate::vault_transfer::MAX_BYTES,
         "Import exceeds the supported size"
     );
     let input = std::str::from_utf8(bytes).map_err(|_| anyhow::anyhow!("CSV file is not UTF-8"))?;
     let normalized = normalized(input);
-    let rows = tokenize(&normalized, delimiter(&normalized), MAX_ROWS + 2)?;
+    let separator = separator.unwrap_or_else(|| delimiter(&normalized));
+    let rows = tokenize(&normalized, separator, escape, MAX_ROWS + 2)?;
     ensure!(rows.len() <= MAX_ROWS + 1, "CSV exceeds 100000 items");
     Ok(rows)
 }
 
 pub(crate) fn first_row(input: &str) -> Result<Row> {
     let normalized = normalized(input);
-    Ok(tokenize(&normalized, delimiter(&normalized), 1)?
+    Ok(tokenize(&normalized, delimiter(&normalized), None, 1)?
         .into_iter()
         .next()
         .unwrap_or_default())

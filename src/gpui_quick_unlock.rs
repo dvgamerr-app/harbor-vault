@@ -1,5 +1,7 @@
 //! PIN and Windows Hello unlock of saved server accounts: settings and lock screen.
 use super::*;
+use harbor_vault::locale::tr;
+use harbor_vault::trf;
 use harbor_vault::{
     biometric_unlock,
     pin_unlock::{MIN_PIN_LENGTH, UnlockMode, UnlockStatus},
@@ -43,7 +45,7 @@ fn unlock_input(
     window: &mut Window,
     cx: &mut Context<VaultUi>,
 ) -> (Entity<InputState>, Subscription) {
-    let state = pin_input("PIN", window, cx);
+    let state = pin_input(tr("PIN"), window, cx);
     let subscription = cx.subscribe_in(&state, window, |this, _, event, window, cx| {
         if matches!(event, InputEvent::PressEnter { .. }) {
             this.unlock_with_pin(window, cx);
@@ -71,8 +73,8 @@ impl QuickUnlockUi {
             hello_available: None,
             availability: Some(availability),
             unlock_pin,
-            new_pin: pin_input("New PIN", window, cx),
-            confirm_pin: pin_input("Confirm PIN", window, cx),
+            new_pin: pin_input(tr("New PIN"), window, cx),
+            confirm_pin: pin_input(tr("Confirm PIN"), window, cx),
             pin_after_restart_needs_master: true,
             hello_after_restart_needs_master: true,
             _subscription: subscription,
@@ -83,8 +85,8 @@ impl QuickUnlockUi {
     pub(super) fn clear_inputs(&mut self, window: &mut Window, cx: &mut Context<VaultUi>) {
         (self.unlock_pin, self._subscription) = unlock_input(window, cx);
         self.focus_pending = true;
-        self.new_pin = pin_input("New PIN", window, cx);
-        self.confirm_pin = pin_input("Confirm PIN", window, cx);
+        self.new_pin = pin_input(tr("New PIN"), window, cx);
+        self.confirm_pin = pin_input(tr("Confirm PIN"), window, cx);
     }
 
     pub(super) fn invalidate(&mut self) {
@@ -307,11 +309,11 @@ impl VaultUi {
         }
         let busy = self.job.is_some();
         let hello_label = if self.lock_waits() {
-            "Please wait…"
+            tr("Please wait…")
         } else if busy && !pin {
-            "Waiting for Windows Hello…"
+            tr("Waiting for Windows Hello…")
         } else {
-            "Unlock with Windows Hello"
+            tr("Unlock with Windows Hello")
         };
         let hello_button = if pin {
             action("unlock-hello", hello_label)
@@ -324,7 +326,7 @@ impl VaultUi {
                 .flex_col()
                 .gap(px(design::SPACE_3))
                 .when(pin, |view| {
-                    view.child(field("PIN", &self.quick.unlock_pin, busy))
+                    view.child(field(tr("PIN"), &self.quick.unlock_pin, busy))
                         .child(
                             primary_action("unlock-pin", self.unlock_label())
                                 .disabled(busy)
@@ -348,11 +350,11 @@ impl VaultUi {
 
     fn unlock_label(&self) -> &'static str {
         if self.lock_waits() {
-            "Please wait…"
+            tr("Please wait…")
         } else if self.job.is_some() {
-            "Unlocking…"
+            tr("Unlocking…")
         } else {
-            "Unlock"
+            tr("Unlock")
         }
     }
 
@@ -365,13 +367,13 @@ impl VaultUi {
         let hello = self.quick.hello_available == Some(true);
         for (name, shown, status) in [
             ("your PIN", true, &self.quick.pin),
-            ("Windows Hello", hello, &self.quick.hello),
+            (tr("Windows Hello"), hello, &self.quick.hello),
         ] {
             match status {
-                Ok(UnlockStatus::NeedsMasterPassword(_)) if shown => notes.push(note(format!(
+                Ok(UnlockStatus::NeedsMasterPassword(_)) if shown => notes.push(note(trf!(
                     "Enter your master password once to use {name} again after the restart."
                 ))),
-                Err(error) => notes.push(warning(format!(
+                Err(error) => notes.push(warning(trf!(
                     "Cannot use {name}: {error}. Unlock with your master password, then turn it off in Settings > Security."
                 ))),
                 _ => {}
@@ -402,7 +404,7 @@ impl VaultUi {
                         .track_scroll(&self.auth_scroll)
                         .overflow_y_scroll()
                         .p(px(design::SPACE_8))
-                        .bg(rgb(0xffffff))
+                        .bg(surface())
                         .border_1()
                         .border_color(rgb(LINE))
                         .rounded(px(design::PANEL_RADIUS))
@@ -423,7 +425,7 @@ impl VaultUi {
                         .children(self.quick_unlock_notes())
                         .when(busy && !self.lock_waits(), |el| {
                             el.child(div().flex().justify_center().child(
-                                text_link("cancel-job", "Cancel").on_click(
+                                text_link("cancel-job", tr("Cancel")).on_click(
                                     cx.listener(|this, _, window, cx| {
                                         this.lock_by_user(window, cx)
                                     }),
@@ -453,9 +455,9 @@ impl VaultUi {
             .gap_x(px(design::SPACE_4))
             .when(has_quick, |el| {
                 let label = if with_password {
-                    "Use PIN or Windows Hello"
+                    tr("Use PIN or Windows Hello")
                 } else {
-                    "Use master password"
+                    tr("Use master password")
                 };
                 el.child(text_link("unlock-method", label).on_click(cx.listener(
                     |this, _, window, cx| {
@@ -469,9 +471,9 @@ impl VaultUi {
                 text_link(
                     "auth-options",
                     if self.auth_options_open {
-                        "Fewer options"
+                        tr("Fewer options")
                     } else {
-                        "More options"
+                        tr("More options")
                     },
                 )
                 .on_click(cx.listener(|this, _, _, cx| {
@@ -487,8 +489,8 @@ impl VaultUi {
             .gap_x(px(design::SPACE_4))
             .when(self.server_mode, |el| {
                 el.child(
-                    text_link("online-account", "Sign in online instead").on_click(cx.listener(
-                        |this, _, window, cx| {
+                    text_link("online-account", tr("Sign in online instead")).on_click(
+                        cx.listener(|this, _, window, cx| {
                             if this.job.is_none() {
                                 this.restore_pending = false;
                                 this.saved_mode = false;
@@ -498,18 +500,18 @@ impl VaultUi {
                                 this.status.clear();
                             }
                             cx.notify();
-                        },
-                    )),
+                        }),
+                    ),
                 )
             })
             .child(
-                text_link("another-account", "Use another account").on_click(
+                text_link("another-account", tr("Use another account")).on_click(
                     cx.listener(|this, _, window, cx| this.switch_to_account(None, window, cx)),
                 ),
             )
             .when(agent_on, |el| {
                 el.child(
-                    text_link("disable-locked-ssh", "Turn off SSH agent").on_click(
+                    text_link("disable-locked-ssh", tr("Turn off SSH agent")).on_click(
                         cx.listener(|this, _, window, cx| {
                             this.set_agent_enabled(false, window, cx)
                         }),
@@ -526,11 +528,11 @@ impl VaultUi {
         let pin = Zeroizing::new(self.quick.new_pin.read(cx).value().to_string());
         let confirmation = Zeroizing::new(self.quick.confirm_pin.read(cx).value().to_string());
         let problem = if pin.chars().count() < MIN_PIN_LENGTH {
-            Some(format!(
+            Some(trf!(
                 "Use at least {MIN_PIN_LENGTH} characters for your PIN."
             ))
         } else if *pin != *confirmation {
-            Some("PINs do not match.".into())
+            Some(tr("PINs do not match.").into())
         } else {
             None
         };
@@ -578,22 +580,22 @@ impl VaultUi {
             Checkbox::new(id)
                 .min_h(px(32.))
                 .items_center()
-                .label("Require master password after restart")
+                .label(tr("Require master password after restart"))
                 .checked(checked)
                 .disabled(busy)
         };
         let turn_off_pin = || {
-            action("disable-pin", "Turn off PIN unlock")
+            action("disable-pin", tr("Turn off PIN unlock"))
                 .disabled(busy)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_quick_unlock(|backend| backend.disable_pin(), cx)
                 }))
         };
-        let view = view.child(heading("Unlock with PIN"));
+        let view = view.child(heading(tr("Unlock with PIN")));
         let view = match &self.quick.pin {
             Ok(UnlockStatus::Disabled) => view
-                .child(field("New PIN", &self.quick.new_pin, busy))
-                .child(field("Confirm PIN", &self.quick.confirm_pin, busy))
+                .child(field(tr("New PIN"), &self.quick.new_pin, busy))
+                .child(field(tr("Confirm PIN"), &self.quick.confirm_pin, busy))
                 .child(
                     restart("pin-restart", self.quick.pin_after_restart_needs_master).on_click(
                         cx.listener(|this, checked, _, cx| {
@@ -605,20 +607,20 @@ impl VaultUi {
                 )
                 .when(!self.quick.pin_after_restart_needs_master, |view| {
                     view.child(warning(
-                        "Someone with access to this Windows account can copy the saved PIN data and guess a short PIN offline.",
+                        tr("Someone with access to this Windows account can copy the saved PIN data and guess a short PIN offline."),
                     ))
                 })
                 .child(
-                    action("enable-pin", "Turn on PIN unlock")
+                    action("enable-pin", tr("Turn on PIN unlock"))
                         .disabled(busy)
                         .on_click(
                             cx.listener(|this, _, window, cx| this.enable_pin(window, cx)),
                         ),
                 ),
             Ok(UnlockStatus::BlockedByPolicy) => view
-                .child(action("enable-pin", "Turn on PIN unlock").disabled(true))
-                .child(note("Your organization does not allow unlocking with a PIN.")),
-            Ok(_) => view.child(note("PIN unlock is on.")).child(turn_off_pin()),
+                .child(action("enable-pin", tr("Turn on PIN unlock")).disabled(true))
+                .child(note(tr("Your organization does not allow unlocking with a PIN."))),
+            Ok(_) => view.child(note(tr("PIN unlock is on."))).child(turn_off_pin()),
             Err(error) => view.child(warning(error.clone())).child(turn_off_pin()),
         };
         let available = self.quick.hello_available == Some(true);
@@ -627,13 +629,13 @@ impl VaultUi {
             return view;
         }
         let turn_off_hello = || {
-            action("disable-hello", "Turn off Windows Hello unlock")
+            action("disable-hello", tr("Turn off Windows Hello unlock"))
                 .disabled(busy)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.change_quick_unlock(|backend| backend.disable_hello(), cx)
                 }))
         };
-        let view = view.child(heading("Unlock with Windows Hello"));
+        let view = view.child(heading(tr("Unlock with Windows Hello")));
         match &self.quick.hello {
             Ok(UnlockStatus::Disabled) => view
                 .child(
@@ -646,7 +648,7 @@ impl VaultUi {
                     ),
                 )
                 .child(
-                    action("enable-hello", "Turn on Windows Hello unlock")
+                    action("enable-hello", tr("Turn on Windows Hello unlock"))
                         .disabled(busy)
                         .on_click(cx.listener(|this, _, _, cx| {
                             let mode = mode(this.quick.hello_after_restart_needs_master);
@@ -654,10 +656,12 @@ impl VaultUi {
                         })),
                 ),
             Ok(UnlockStatus::BlockedByPolicy) => view
-                .child(action("enable-hello", "Turn on Windows Hello unlock").disabled(true))
-                .child(note("Your organization does not allow this unlock method.")),
+                .child(action("enable-hello", tr("Turn on Windows Hello unlock")).disabled(true))
+                .child(note(tr(
+                    "Your organization does not allow this unlock method.",
+                ))),
             Ok(_) => view
-                .child(note("Windows Hello unlock is on."))
+                .child(note(tr("Windows Hello unlock is on.")))
                 .child(turn_off_hello()),
             Err(error) => view.child(warning(error.clone())).child(turn_off_hello()),
         }

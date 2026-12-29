@@ -21,6 +21,8 @@ pub struct Options {
     /// The SSH agent is on: it starts with the app and closing the window keeps it running.
     #[serde(default)]
     pub ssh_agent: bool,
+    #[serde(default)]
+    pub ssh_prompt: crate::agent::Prompt,
 }
 impl Options {
     /// The icon exists only while an option needs it.

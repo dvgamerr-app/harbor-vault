@@ -1,5 +1,7 @@
 use super::*;
 use chrono::TimeZone;
+use harbor_vault::locale::tr;
+use harbor_vault::trf;
 use std::io::Read;
 
 fn choice(
@@ -160,9 +162,9 @@ impl VaultUi {
                     });
             let initial_auth: SharedString = access(original_auth).into();
             let authentication = [
-                ("none", "Anyone with the link"),
-                ("password", "Password"),
-                ("email", "Specific people"),
+                ("none", tr("Anyone with the link")),
+                ("password", tr("Password")),
+                ("email", tr("Specific people")),
             ]
             .into_iter()
             .filter(|(value, _)| {
@@ -192,12 +194,12 @@ impl VaultUi {
                 ("h:72", "3 days"),
                 ("h:168", "7 days"),
                 ("h:720", "30 days"),
-                ("custom", "Custom date and time"),
+                ("custom", tr("Custom date and time")),
             ];
             let policy_key = policy.deletion_hours.map(|hours| format!("h:{hours}"));
             let policy_label = policy
                 .deletion_hours
-                .map(|hours| format!("Policy: {hours} hours"));
+                .map(|hours| trf!("Policy: {hours} hours"));
             if let (Some(key), Some(label)) = (&policy_key, &policy_label)
                 && !presets.iter().any(|(value, _)| *value == key)
             {
@@ -378,9 +380,9 @@ impl VaultUi {
             let accept = owner.clone();
             let decline = owner.clone();
             dialog
-                .title("Discard unsaved Send changes?")
-                .child("Your changes have not been saved.")
-                .ask("Discard", "Keep editing", true)
+                .title(tr("Discard unsaved Send changes?"))
+                .child(tr("Your changes have not been saved."))
+                .ask(tr("Discard"), tr("Keep editing"), true)
                 .on_ok(move |_, window, cx| {
                     let _ = accept.update(cx, |this, cx| {
                         if this.send.generation == generation {
@@ -419,7 +421,7 @@ impl VaultUi {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose a file to Send".into()),
+            prompt: Some(tr("Choose a file to Send").into()),
         });
         let executor = cx.background_executor().clone();
         self.send.picker = Some(cx.spawn_in(window, async move |weak, cx| {
@@ -633,10 +635,10 @@ impl VaultUi {
             .flex_col()
             .gap(px(design::SPACE_4))
             .when(form.kind != 2, |el| {
-                el.child(field("Send name", &form.fields[0], disabled))
+                el.child(field(tr("Send name"), &form.fields[0], disabled))
             });
         fields = match form.kind {
-            0 => fields.child(field("Text", &form.fields[1], disabled)),
+            0 => fields.child(field(tr("Text"), &form.fields[1], disabled)),
             1 => fields.child(
                 div()
                     .p(px(design::SPACE_3))
@@ -650,13 +652,13 @@ impl VaultUi {
                                 if form.id.is_some() {
                                     form.fields[1].read(cx).value().to_string()
                                 } else {
-                                    "No file chosen".into()
+                                    tr("No file chosen").into()
                                 }
                             }),
                     )
                     .when(form.editing && form.id.is_none(), |el| {
                         el.child(
-                            action("choose-send-file", "Choose file")
+                            action("choose-send-file", tr("Choose file"))
                                 .disabled(busy || self.send.picker.is_some())
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if this.send.generation == generation {
@@ -669,7 +671,7 @@ impl VaultUi {
             _ => fields.child(
                 div()
                     .text_color(rgb(MUTED))
-                    .child("Shared item · existing encrypted content is retained."),
+                    .child(tr("Shared item · existing encrypted content is retained.")),
             ),
         };
         fields = fields
@@ -678,7 +680,7 @@ impl VaultUi {
                     .flex()
                     .flex_col()
                     .gap(px(design::SPACE_2))
-                    .child(field_label("Deletion date"))
+                    .child(field_label(tr("Deletion date")))
                     .child(
                         select_input(&form.date).w_full().disabled(
                             disabled || policy.is_some_and(|p| p.deletion_hours.is_some()),
@@ -687,7 +689,7 @@ impl VaultUi {
             )
             .when(selected(&form.date, cx) == "custom", |el| {
                 el.child(field(
-                    "Local date and time · YYYY-MM-DD HH:mm",
+                    tr("Local date and time · YYYY-MM-DD HH:mm"),
                     &form.fields[6],
                     disabled || policy.is_some_and(|p| p.deletion_hours.is_some()),
                 ))
@@ -697,22 +699,25 @@ impl VaultUi {
                     .flex()
                     .flex_col()
                     .gap(px(design::SPACE_2))
-                    .child(field_label("Who can access this Send?"))
+                    .child(field_label(tr("Who can access this Send?")))
                     .child(select_input(&form.auth).w_full().disabled(disabled)),
             )
             .when(auth == "email", |el| {
                 el.child(field(
-                    "Recipient emails (comma separated)",
+                    tr("Recipient emails (comma separated)"),
                     &form.fields[4],
                     disabled,
                 ))
             })
             .when(auth == "password", |el| {
                 if form.password_present {
-                    return el.child(detail("PASSWORD", "Password protection is enabled.".into()));
+                    return el.child(detail(
+                        tr("PASSWORD"),
+                        tr("Password protection is enabled.").into(),
+                    ));
                 }
                 el.child(field_with_input(
-                    "Password",
+                    tr("Password"),
                     &form.fields[5],
                     text_input(&form.fields[5])
                         .disabled(disabled || form.password_present)
@@ -721,7 +726,7 @@ impl VaultUi {
                                 "send-password-visibility".into(),
                                 form.password_visible,
                                 disabled || form.password_present,
-                                "Toggle password visibility".into(),
+                                tr("Toggle password visibility").into(),
                             )
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {
@@ -739,7 +744,7 @@ impl VaultUi {
                         ),
                 ))
                 .child(
-                    action("generate-send-password", "Generate password")
+                    action("generate-send-password", tr("Generate password"))
                         .disabled(disabled || form.password_present)
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if this.send.generation != generation {
@@ -760,7 +765,7 @@ impl VaultUi {
                 )
             })
             .child(field(
-                "Maximum access count (optional)",
+                tr("Maximum access count (optional)"),
                 &form.fields[3],
                 disabled,
             ))
@@ -768,13 +773,13 @@ impl VaultUi {
                 div()
                     .text_size(px(design::FONT_BODY))
                     .text_color(rgb(MUTED))
-                    .child(format!("Current access count: {}", form.accesses)),
+                    .child(trf!("Current access count: {}", form.accesses)),
             )
-            .child(field("Private notes", &form.fields[2], disabled));
+            .child(field(tr("Private notes"), &form.fields[2], disabled));
         for (index, label) in [
-            (0, "Hide text by default"),
-            (1, "Deactivate this Send"),
-            (2, "Hide my email address from recipients"),
+            (0, tr("Hide text by default")),
+            (1, tr("Deactivate this Send")),
+            (2, tr("Hide my email address from recipients")),
         ] {
             if index == 0 && form.kind != 0 {
                 continue;
@@ -802,7 +807,7 @@ impl VaultUi {
             .and_then(|job| job.transfer.as_ref())
             .and_then(|control| control.upload_progress())
         {
-            fields = fields.child(div().child(format!("Uploading encrypted file… {progress}%")));
+            fields = fields.child(div().child(trf!("Uploading encrypted file… {progress}%")));
         }
         let target = form.target.clone();
         let owner = cx.entity().downgrade();
@@ -835,14 +840,14 @@ impl VaultUi {
                     .border_b_1()
                     .border_color(rgb(LINE))
                     .child(if form.id.is_none() {
-                        "New Send"
+                        tr("New Send")
                     } else if form.editing {
-                        "Edit Send"
+                        tr("Edit Send")
                     } else {
-                        "Send details"
+                        tr("Send details")
                     })
                     .child(
-                        toolbar_icon("close-send", "icons/close.svg", "Close").on_click(
+                        toolbar_icon("close-send", "icons/close.svg", tr("Close")).on_click(
                             cx.listener(move |this, _, window, cx| {
                                 if this.send.generation == generation {
                                     this.cancel_send_form(window, cx);
@@ -865,11 +870,11 @@ impl VaultUi {
                             primary_action(
                                 "save-send",
                                 if busy {
-                                    "Saving…"
+                                    tr("Saving…")
                                 } else if form.id.is_none() {
-                                    "Create Send"
+                                    tr("Create Send")
                                 } else {
-                                    "Save changes"
+                                    tr("Save changes")
                                 },
                             )
                             .disabled(busy || self.send.picker.is_some())
@@ -884,7 +889,7 @@ impl VaultUi {
                     })
                     .when(!form.editing, |el| {
                         el.child(
-                            primary_action("edit-send", "Edit")
+                            primary_action("edit-send", tr("Edit"))
                                 .disabled(busy || policy.is_none_or(|p| p.disabled))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     if this.send.generation == generation && this.job.is_none() {
@@ -913,7 +918,7 @@ impl VaultUi {
                                         == harbor_vault::send_policy::Authentication::Any
                             });
                         el.child(
-                            toolbar_icon("copy-send-link", COPY, "Copy link")
+                            toolbar_icon("copy-send-link", COPY, tr("Copy link"))
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.copy_send_link(&copy_target, &copy_id, window, cx)
@@ -923,7 +928,7 @@ impl VaultUi {
                             toolbar_icon(
                                 "send-detail-actions",
                                 "icons/row-menu-more-vertical.svg",
-                                "Send actions",
+                                tr("Send actions"),
                             )
                             .disabled(busy)
                             .dropdown_menu(move |mut menu, _, _| {
@@ -932,7 +937,7 @@ impl VaultUi {
                                     let id = menu_id.clone();
                                     let target = menu_target.clone();
                                     menu = menu.item(
-                                        PopupMenuItem::new("Remove authentication").on_click(
+                                        PopupMenuItem::new(tr("Remove authentication")).on_click(
                                             move |_, window, cx| {
                                                 let _ = weak.update(cx, |this, cx| {
                                                     this.confirm_send_change(
@@ -946,7 +951,7 @@ impl VaultUi {
                                 let weak = menu_owner.clone();
                                 let id = menu_id.clone();
                                 let target = menu_target.clone();
-                                menu.item(PopupMenuItem::new("Delete Send").on_click(
+                                menu.item(PopupMenuItem::new(tr("Delete Send")).on_click(
                                     move |_, window, cx| {
                                         let _ = weak.update(cx, |this, cx| {
                                             this.confirm_send_change(&target, &id, true, window, cx)
@@ -960,7 +965,11 @@ impl VaultUi {
                         el.child(
                             action(
                                 "cancel-send",
-                                if busy { "Cancel operation" } else { "Cancel" },
+                                if busy {
+                                    tr("Cancel operation")
+                                } else {
+                                    tr("Cancel")
+                                },
                             )
                             .on_click(move |_, window, cx| {
                                 let _ = owner.update(cx, |this, cx| {

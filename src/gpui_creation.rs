@@ -3,6 +3,8 @@ use super::item_form_ui::{icon_tile, kind_icon, kind_noun};
 use super::*;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use harbor_vault::creation::{Destination, Options};
+use harbor_vault::locale::tr;
+use harbor_vault::trf;
 
 pub(super) struct CreationUi {
     options: Options,
@@ -83,7 +85,7 @@ impl CreationUi {
         if options.personal_allowed {
             choices.push(FormChoice {
                 value: "personal".into(),
-                label: "My vault".into(),
+                label: tr("My vault").into(),
             });
         }
         choices.extend(options.organizations.iter().map(|org| FormChoice {
@@ -146,14 +148,14 @@ impl CreationUi {
 /// One row of the add menu: icon, name and what the kind is for.
 fn kind_choice(kind: Kind, allowed: bool) -> impl IntoElement {
     let purpose = if !allowed {
-        "Restricted by your organization"
+        tr("Restricted by your organization")
     } else {
         match kind {
-            Kind::Login => "Username, password and websites",
-            Kind::Note => "Private text in Markdown",
-            Kind::Card => "Card number, expiry and code",
-            Kind::Identity => "Name, address and documents",
-            Kind::Ssh => "Key pair for servers and Git",
+            Kind::Login => tr("Username, password and websites"),
+            Kind::Note => tr("Private text in Markdown"),
+            Kind::Card => tr("Card number, expiry and code"),
+            Kind::Identity => tr("Name, address and documents"),
+            Kind::Ssh => tr("Key pair for servers and Git"),
             _ => "",
         }
     };
@@ -173,7 +175,7 @@ fn kind_choice(kind: Kind, allowed: bool) -> impl IntoElement {
                         .text_size(px(design::FONT_BODY))
                         .font_weight(gpui::FontWeight::MEDIUM)
                         .text_color(rgb(design::HEADING))
-                        .child(kind.label()),
+                        .child(tr(kind.label())),
                 )
                 .child(
                     div()
@@ -211,18 +213,18 @@ impl VaultUi {
             .child(
                 primary_action(
                     "add",
-                    format!("Add {}", kind_noun(kind.unwrap_or(Kind::Login))),
+                    trf!("Add {}", kind_noun(kind.unwrap_or(Kind::Login))),
                 )
                 .icon("icons/plus.svg")
                 .rounded_r(px(0.))
                 .disabled(busy || kind.is_none())
                 .when(kind.is_none(), |button| {
                     button.tooltip(if self.creation_options.ready {
-                        "Your organization policy restricts every item type."
+                        tr("Your organization policy restricts every item type.")
                     } else {
                         self.creation_options
                             .notice
-                            .unwrap_or("Sync to load creation permissions.")
+                            .unwrap_or(tr("Sync to load creation permissions."))
                     })
                 })
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -362,7 +364,7 @@ impl VaultUi {
                     .flex_col()
                     .gap(px(design::SPACE_2))
                     .child(
-                        field_label("Owner").on_mouse_down(gpui::MouseButton::Left, {
+                        field_label(tr("Owner")).on_mouse_down(gpui::MouseButton::Left, {
                             let owner = creation.owner.clone();
                             move |_, window, cx| {
                                 owner.update(cx, |state, cx| state.focus(window, cx))
@@ -377,7 +379,7 @@ impl VaultUi {
                         .flex()
                         .flex_col()
                         .gap(px(design::SPACE_2))
-                        .child(field_label("Collections"))
+                        .child(field_label(tr("Collections")))
                         .child(
                             Popover::new("creation-collections")
                                 .open(creation.collections_open)
@@ -388,7 +390,7 @@ impl VaultUi {
                                     action(
                                         "creation-collections-trigger",
                                         if creation.selected.is_empty() {
-                                            "Select collections".into()
+                                            tr("Select collections").into()
                                         } else {
                                             format!("{} selected", creation.selected.len())
                                         },
@@ -433,7 +435,7 @@ impl VaultUi {
                                         .flex_col()
                                         .gap(px(design::SPACE_2))
                                         .when(options.is_empty(), |el| {
-                                            el.child("No editable collections are available.")
+                                            el.child(tr("No editable collections are available."))
                                         })
                                         .children(options.into_iter().map(|collection| {
                                             let weak = view.downgrade();

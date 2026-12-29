@@ -239,25 +239,39 @@ pub fn configure_egui(ctx: &eframe::egui::Context) {
 
 #[cfg(feature = "gpui-preview")]
 pub fn configure_gpui(cx: &mut gpui::App) -> anyhow::Result<()> {
-    use gpui::{px, rgb};
-    use gpui_component::{Theme, ThemeMode};
     cx.text_system()
         .add_fonts(vec![std::borrow::Cow::Borrowed(INTER)])?;
-    Theme::change(ThemeMode::Light, None, cx);
+    apply_theme(cx);
+    Ok(())
+}
+
+/// Gives the component library the zoom and colors of [`crate::look`].
+#[cfg(feature = "gpui-preview")]
+pub fn apply_theme(cx: &mut gpui::App) {
+    use crate::look::{fill, is_dark, px, rgb, surface};
+    use gpui_component::{Theme, ThemeMode};
+    let mode = if is_dark() {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    Theme::change(mode, None, cx);
     let theme = Theme::global_mut(cx);
     theme.font_family = "Inter".into();
     theme.font_size = px(FONT_BODY);
     theme.radius = px(CONTROL_RADIUS);
     theme.radius_lg = px(PANEL_RADIUS);
-    theme.colors.background = rgb(0xffffff).into();
+    theme.colors.background = surface().into();
+    theme.colors.popover = surface().into();
+    theme.colors.popover_foreground = rgb(BODY).into();
     theme.colors.foreground = rgb(BODY).into();
     theme.colors.border = rgb(BORDER).into();
     theme.colors.input = rgb(BORDER).into();
-    theme.colors.primary = rgb(BRAND).into();
-    theme.colors.primary_hover = rgb(0x0d43af).into();
-    theme.colors.primary_active = rgb(NAV).into();
+    theme.colors.primary = fill(BRAND).into();
+    theme.colors.primary_hover = fill(NAV_SELECTED).into();
+    theme.colors.primary_active = fill(NAV).into();
     theme.colors.primary_foreground = rgb(0xffffff).into();
-    theme.colors.danger = rgb(DANGER).into();
+    theme.colors.danger = fill(DANGER).into();
     theme.colors.danger_hover = rgb(0xa91f1f).into();
     theme.colors.danger_active = rgb(0x8c1919).into();
     theme.colors.danger_foreground = rgb(0xffffff).into();
@@ -271,5 +285,4 @@ pub fn configure_gpui(cx: &mut gpui::App) -> anyhow::Result<()> {
     // One translucent slate reads as quiet on the dark navigation and on white.
     theme.colors.scrollbar_thumb = gpui::rgba((DISABLED << 8) | 0x73).into();
     theme.colors.scrollbar_thumb_hover = gpui::rgba((DISABLED << 8) | 0xcc).into();
-    Ok(())
 }

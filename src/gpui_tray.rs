@@ -1,5 +1,6 @@
 //! Tray preferences in App preferences and what the tray menu does.
 use super::*;
+use harbor_vault::locale::{tr, tr_message};
 use harbor_vault::tray::{self, Options, Tray};
 
 pub(super) struct TrayUi {
@@ -96,6 +97,18 @@ impl TrayUi {
     pub(super) fn keep_agent(&mut self, enabled: bool, window: &Window) -> Result<()> {
         let options = Options {
             ssh_agent: enabled,
+            ..self.options
+        };
+        self.change(options, window)
+    }
+
+    pub(super) fn ssh_prompt(&self) -> agent::Prompt {
+        self.options.ssh_prompt
+    }
+
+    pub(super) fn keep_ssh_prompt(&mut self, prompt: agent::Prompt, window: &Window) -> Result<()> {
+        let options = Options {
+            ssh_prompt: prompt,
             ..self.options
         };
         self.change(options, window)
@@ -202,7 +215,7 @@ impl VaultUi {
             .child(
                 checkbox(
                     "minimize-to-tray",
-                    "Minimize to tray",
+                    tr("Minimize to tray"),
                     options.minimize_to_tray,
                 )
                 .on_click(cx.listener(move |this, checked: &bool, window, cx| {
@@ -214,7 +227,7 @@ impl VaultUi {
                 })),
             )
             .child(
-                checkbox("close-to-tray", "Close to tray", options.close_to_tray).on_click(
+                checkbox("close-to-tray", tr("Close to tray"), options.close_to_tray).on_click(
                     cx.listener(move |this, checked: &bool, window, cx| {
                         let options = Options {
                             close_to_tray: *checked,
@@ -225,7 +238,7 @@ impl VaultUi {
                 ),
             )
             .child(
-                checkbox("start-to-tray", "Start to tray", options.start_to_tray).on_click(
+                checkbox("start-to-tray", tr("Start to tray"), options.start_to_tray).on_click(
                     cx.listener(move |this, checked: &bool, window, cx| {
                         let options = Options {
                             start_to_tray: *checked,
@@ -238,7 +251,7 @@ impl VaultUi {
             .child(
                 checkbox(
                     "start-at-login",
-                    "Start automatically on login",
+                    tr("Start automatically on login"),
                     self.tray.start_at_login,
                 )
                 .on_click(cx.listener(|this, checked: &bool, _, cx| {
@@ -249,14 +262,14 @@ impl VaultUi {
                 div()
                     .text_size(px(design::FONT_BODY))
                     .text_color(rgb(MUTED))
-                    .child("Applies to all accounts on this device."),
+                    .child(tr("Applies to all accounts on this device.")),
             )
             .when(!self.tray.error.is_empty(), |view| {
                 view.child(
                     div()
                         .text_size(px(design::FONT_BODY))
                         .text_color(rgb(0xb91c1c))
-                        .child(self.tray.error.clone()),
+                        .child(tr_message(&self.tray.error)),
                 )
             })
     }

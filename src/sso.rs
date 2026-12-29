@@ -4,6 +4,7 @@ mod connector;
 mod device;
 mod initial_password;
 mod migration;
+mod passkey;
 mod refresh;
 #[cfg(target_os = "windows")]
 mod shared_unlock;
@@ -87,7 +88,7 @@ impl View {
 struct Challenge {
     step: LoginStep,
     methods: Vec<LoginStep>,
-    webauthn: Value,
+    providers: Value,
     hint: Option<String>,
     email: String,
     email_token: Zeroizing<String>,
@@ -500,7 +501,7 @@ impl Pending {
             anyhow::bail!("No SSO verification is pending");
         };
         let step = challenge.step;
-        if step != LoginStep::WebAuthn {
+        if step.takes_code() {
             ensure!(
                 !code.trim().is_empty()
                     && code.len() <= 4096
@@ -515,11 +516,16 @@ impl Pending {
             return Ok(());
         };
         ensure!(
-            challenge.step == LoginStep::WebAuthn,
-            "Security key sign-in is no longer offered. Sign in again"
+            challenge.step == step,
+            "This verification method is no longer offered. Sign in again"
         );
-        let token =
-            login_challenge::security_key_token(&challenge.webauthn, &self.endpoints.identity)?;
+        let token = login_challenge::external_token(
+            step,
+            &challenge.providers,
+            &self.endpoints,
+            &self.control,
+            self.expires,
+        )?;
         self.verify(Some((step, &token)), remember)
     }
     fn verify(
@@ -676,7 +682,7 @@ impl Pending {
             return Ok(Exchange::Challenge(Challenge {
                 step,
                 methods,
-                webauthn: providers["7"].clone(),
+                providers: providers.clone(),
                 hint,
                 email,
                 email_token,
@@ -687,6 +693,10 @@ impl Pending {
             status == StatusCode::OK,
             "Server rejected SSO sign-in. Check your verification code or start sign-in again"
         );
+        self.authenticated(token).map(Exchange::Grant)
+    }
+    /// Identifies the account of an accepted sign-in, which stays locked.
+    fn authenticated(&self, token: Json) -> Result<Box<Grant>> {
         ensure!(
             token.0["token_type"]
                 .as_str()
@@ -733,7 +743,7 @@ impl Pending {
         let (step, has_master_password) = unlock_method(&token.0)?;
         ensure!(expires > Instant::now(), "SSO grant expired");
         self.control.token_received();
-        Ok(Exchange::Grant(Box::new(Grant {
+        Ok(Box::new(Grant {
             token,
             subject,
             email,
@@ -750,7 +760,7 @@ impl Pending {
             admin_from_login: false,
             trust_choice: None,
             device_notice: None,
-        })))
+        }))
     }
     pub(crate) fn use_master_password(&mut self, base: &std::path::Path) -> Result<()> {
         self.alive()?;

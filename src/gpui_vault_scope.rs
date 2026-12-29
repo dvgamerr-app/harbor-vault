@@ -1,5 +1,6 @@
 //! Account-local vault and direct collection navigation.
 use super::{vault_panes_ui::nav_item, *};
+use harbor_vault::locale::tr;
 
 impl VaultUi {
     pub(super) fn choose_vault_scope(
@@ -22,8 +23,8 @@ impl VaultUi {
     }
     pub(super) fn vault_scope_navigation(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mut rows = vec![
-            (VaultScope::All, "All vaults".to_owned(), 0),
-            (VaultScope::Personal, "My vault".to_owned(), 0),
+            (VaultScope::All, tr("All vaults").to_owned(), 0),
+            (VaultScope::Personal, tr("My vault").to_owned(), 0),
         ];
         let mut organizations = self
             .vault_directory

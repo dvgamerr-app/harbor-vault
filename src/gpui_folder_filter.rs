@@ -1,6 +1,8 @@
 //! Folder filter rendering and source tree keyboard/focus behavior.
 use super::*;
 use harbor_vault::folders::FolderFilterRow;
+use harbor_vault::locale::tr;
+use harbor_vault::trf;
 use std::collections::HashMap;
 
 #[derive(Clone)]
@@ -86,7 +88,7 @@ impl VaultUi {
             {
                 rows.push(FolderFilterRow {
                     id: selected.clone(),
-                    label: "Unavailable folder".into(),
+                    label: tr("Unavailable folder").into(),
                     depth: 0,
                     expandable: false,
                     expanded: false,
@@ -317,9 +319,9 @@ impl VaultUi {
     pub(super) fn folder_filter(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
         let label = if self.selected_folders.is_empty() {
-            "Filter by folder".to_owned()
+            tr("Filter by folder").to_owned()
         } else {
-            format!(
+            trf!(
                 "Filter by folder ({} selected)",
                 self.selected_folders.len()
             )
@@ -354,7 +356,7 @@ impl VaultUi {
                             return div()
                                 .p(px(design::SPACE_4))
                                 .text_color(rgb(0xa13333))
-                                .child(format!("Search failed: {error:#}"))
+                                .child(trf!("Search failed: {error:#}"))
                                 .into_any_element();
                         }
                     };
@@ -392,7 +394,7 @@ impl VaultUi {
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("My folders"),
+                            .child(tr("My folders")),
                     )
                     .child(
                         div()
@@ -405,7 +407,7 @@ impl VaultUi {
                             .flex_col()
                             .gap(px(design::SPACE_1))
                             .when(options.is_empty(), |el| {
-                                el.child(div().p(px(design::SPACE_4)).child("No results found"))
+                                el.child(div().p(px(design::SPACE_4)).child(tr("No results found")))
                             })
                             .children(options.into_iter().enumerate().map(|(index, option)| {
                                 let row_view = view.clone();
@@ -417,9 +419,9 @@ impl VaultUi {
                                 let key = format!("{:?}", option.id);
                                 let active = option.selection != FolderSelection::Off;
                                 let (mark, state) = match option.selection {
-                                    FolderSelection::Off => ("", "not selected"),
+                                    FolderSelection::Off => ("", tr("not selected")),
                                     FolderSelection::On => ("✓", "selected"),
-                                    FolderSelection::Mixed => ("−", "partially selected"),
+                                    FolderSelection::Mixed => ("−", tr("partially selected")),
                                 };
                                 let expandable = option.expandable;
                                 div()
@@ -461,9 +463,9 @@ impl VaultUi {
                                             format!(
                                                 "{} {}",
                                                 if option.expanded {
-                                                    "Collapse"
+                                                    tr("Collapse")
                                                 } else {
-                                                    "Expand"
+                                                    tr("Expand")
                                                 },
                                                 option.label
                                             ),
@@ -508,11 +510,11 @@ impl VaultUi {
                                                         } else {
                                                             MUTED
                                                         }))
-                                                        .bg(rgb(if active {
-                                                            design::BRAND
+                                                        .bg(if active {
+                                                            fill(design::BRAND)
                                                         } else {
-                                                            0xffffff
-                                                        }))
+                                                            surface()
+                                                        })
                                                         .text_color(rgb(0xffffff))
                                                         .flex()
                                                         .items_center()
@@ -554,7 +556,7 @@ impl VaultUi {
                     )
                     .when(!selected.is_empty(), |view| {
                         view.child(
-                            text_link("clear-folders", "Clear selection")
+                            text_link("clear-folders", tr("Clear selection"))
                                 .disabled(disabled || selected.is_empty())
                                 .on_click(move |_, window, cx| {
                                     clear_view.update(cx, |this, cx| {

@@ -5,19 +5,21 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use std::{io, mem, path::Path, ptr};
 use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, RECT},
+    Graphics::Dwm::{DWMWA_USE_IMMERSIVE_DARK_MODE, DwmSetWindowAttribute},
     Graphics::Gdi::{
         EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITOR_DEFAULTTONEAREST, MONITORINFO,
         MONITORINFOEXW, MonitorFromWindow,
     },
     UI::HiDpi::GetDpiForWindow,
     UI::WindowsAndMessaging::{
-        GWL_STYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW, GetWindowPlacement,
-        GetWindowRect, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic, IsWindowVisible,
-        IsZoomed, MONITORINFOF_PRIMARY, SW_HIDE, SW_SHOW, SW_SHOWMAXIMIZED, SW_SHOWMINIMIZED,
-        SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE,
-        SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow, SetWindowLongPtrW,
-        SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED,
-        WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU, WS_THICKFRAME,
+        GWL_EXSTYLE, GWL_STYLE, GetClientRect, GetForegroundWindow, GetWindowLongPtrW,
+        GetWindowPlacement, GetWindowRect, HWND_BOTTOM, HWND_NOTOPMOST, HWND_TOPMOST, IsIconic,
+        IsWindowVisible, IsZoomed, MONITORINFOF_PRIMARY, SW_HIDE, SW_SHOW, SW_SHOWMAXIMIZED,
+        SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE, SW_SHOWNORMAL, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+        SWP_NOMOVE, SWP_NOSENDCHANGING, SWP_NOSIZE, SWP_NOZORDER, SetForegroundWindow,
+        SetWindowLongPtrW, SetWindowPlacement, SetWindowPos, ShowWindow, WINDOWPLACEMENT,
+        WPF_RESTORETOMAXIMIZED, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_SYSMENU,
+        WS_THICKFRAME,
     },
 };
 
@@ -60,6 +62,45 @@ pub fn native_handle(window: &impl HasWindowHandle) -> Result<*mut std::ffi::c_v
     Ok(handle.hwnd.get() as *mut std::ffi::c_void)
 }
 
+fn is_on_top(hwnd: HWND) -> bool {
+    // SAFETY: the call tolerates a stale handle.
+    unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 }
+}
+
+/// Keeps the window above the others, or stops that. It sends messages to the window, so the
+/// thread of the window must not be handling one.
+///
+/// # Errors
+/// Fails when Windows refuses the change.
+pub fn keep_on_top(window: usize, on: bool) -> Result<()> {
+    let order = if on { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+    // SAFETY: the call tolerates a stale handle.
+    if unsafe { SetWindowPos(window as HWND, order, 0, 0, 0, 0, flags) } == 0 {
+        return Err(io::Error::last_os_error()).context("Cannot change the window order");
+    }
+    Ok(())
+}
+
+/// Draws the title bar in the theme of the app.
+///
+/// # Errors
+/// Fails when Windows refuses the change.
+pub fn darken_title_bar(window: usize, dark: bool) -> Result<()> {
+    let value = i32::from(dark);
+    // SAFETY: the value is a live BOOL of the stated size, and a stale handle is tolerated.
+    let result = unsafe {
+        DwmSetWindowAttribute(
+            window as HWND,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            (&raw const value).cast(),
+            mem::size_of::<i32>() as u32,
+        )
+    };
+    ensure!(result >= 0, "Cannot change the title bar: {result:#x}");
+    Ok(())
+}
+
 /// The buttons in the title bar and the frame that resizes the window.
 const CONTROLS: u32 = WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME;
 
@@ -72,6 +113,7 @@ pub struct Docked {
     hidden: bool,
     rect: RECT,
     placement: WINDOWPLACEMENT,
+    on_top: bool,
 }
 impl Docked {
     /// Notes where the window is, without changing it.
@@ -97,6 +139,7 @@ impl Docked {
                 hidden: IsWindowVisible(hwnd) == 0,
                 rect,
                 placement,
+                on_top: is_on_top(hwnd),
             })
         }
     }
@@ -187,7 +230,13 @@ impl Docked {
                 ShowWindow(hwnd, SW_SHOWNORMAL);
             }
             set_controls(hwnd, true);
-            let order = if covered { HWND_BOTTOM } else { HWND_NOTOPMOST };
+            let order = if self.on_top {
+                HWND_TOPMOST
+            } else if covered {
+                HWND_BOTTOM
+            } else {
+                HWND_NOTOPMOST
+            };
             let RECT {
                 left,
                 top,

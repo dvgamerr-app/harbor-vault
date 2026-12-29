@@ -1,6 +1,8 @@
 use super::*;
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use harbor_vault::locale::{tr, tr_message};
 use harbor_vault::row_actions::Action;
+use harbor_vault::trf;
 
 #[derive(Clone)]
 struct Target {
@@ -68,7 +70,7 @@ fn popup(
         .any(|item| item.id == target.id && item.favorite);
     let actions = match backend.row_actions(&target.id) {
         Ok(actions) => actions,
-        Err(error) => return menu.label(format!("Actions unavailable: {error:#}")),
+        Err(error) => return menu.label(trf!("Actions unavailable: {error:#}")),
     };
     menu = menu.min_w(px(200.));
     for action in actions {
@@ -79,7 +81,7 @@ fn popup(
         let owner = owner.clone();
         let target = target.clone();
         let label = if action == Action::Archive && !backend.has_archive_entitlement() {
-            "Archive · Premium"
+            tr("Archive · Premium")
         } else {
             action.label(favorite)
         };
@@ -155,7 +157,7 @@ impl VaultUi {
         icon_button(
             format!("row-more-{}", item.id),
             "icons/row-menu-more-vertical.svg",
-            "More options",
+            tr("More options"),
         )
         .disabled(self.job.is_some() || !available)
         .dropdown_menu_with_anchor(gpui::Corner::TopRight, move |menu, _, cx| {
@@ -186,7 +188,7 @@ impl VaultUi {
             .filter(|action| listed.contains(action))
             .map(|action| {
                 let label = if action == Action::Archive && !backend.has_archive_entitlement() {
-                    "Archive · Premium"
+                    tr("Archive · Premium")
                 } else {
                     action.label(item.favorite)
                 };
@@ -361,7 +363,7 @@ impl VaultUi {
         let busy = self.job_running.clone();
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
-                .title("Attachments")
+                .title(tr("Attachments"))
                 .keyboard(!busy.get())
                 // Without an answer the library closes the dialog on Enter.
                 .on_ok(|_, _, _| false)
@@ -416,10 +418,10 @@ impl VaultUi {
         self.row_menu.premium = true;
         window.open_dialog(cx, move |dialog, _, _| {
             dialog
-                .title("Upgrade to Premium")
+                .title(tr("Upgrade to Premium"))
                 .w(px(480.))
-            .child("Premium includes file attachments and item archive. Manage your subscription in the web vault.")
-                .ask("Upgrade to Premium", "Cancel", false).on_ok({let owner = owner.clone();
+            .child(tr("Premium includes file attachments and item archive. Manage your subscription in the web vault."))
+                .ask(tr("Upgrade to Premium"), tr("Cancel"), false).on_ok({let owner = owner.clone();
                     let target = target.clone();
                     let url = url.clone();
                     move |_, _, cx| {
@@ -483,10 +485,12 @@ impl Render for AttachmentBody {
                     backend.item_access(&item.id) == server::ItemAccess::PasswordRequired
                 }) {
                     content = content
-                        .child("Confirm your master password to access these attachments.")
+                        .child(tr(
+                            "Confirm your master password to access these attachments.",
+                        ))
                         .child(
-                            action("verify-row-attachments", "Confirm master password").on_click(
-                                cx.listener(move |this, _, window, cx| {
+                            action("verify-row-attachments", tr("Confirm master password"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
                                     this.close_row_attachments(window, cx);
                                     this.row_menu.pending = Some(Pending {
                                         target: Target {
@@ -496,26 +500,29 @@ impl Render for AttachmentBody {
                                         action: Action::Attachments,
                                     });
                                     this.queue_reprompt(window, cx);
-                                }),
-                            ),
+                                })),
                         );
                 } else {
                     content = content.child(this.attachment_details(&item, cx));
                 }
             } else {
                 content = content.child(if this.job.is_some() {
-                    "Working…"
+                    tr("Working…")
                 } else {
-                    "This item is no longer available."
+                    tr("This item is no longer available.")
                 });
             }
             let _ = window;
             content
                 .when(!this.error.is_empty(), |el| {
-                    el.child(div().text_color(rgb(0xa13333)).child(this.error.clone()))
+                    el.child(
+                        div()
+                            .text_color(rgb(0xa13333))
+                            .child(tr_message(&this.error)),
+                    )
                 })
                 .child(
-                    action("close-row-attachments", "Close")
+                    action("close-row-attachments", tr("Close"))
                         .disabled(this.job.is_some())
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.close_row_attachments(window, cx)

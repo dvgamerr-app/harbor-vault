@@ -3,7 +3,7 @@ use chrono::Datelike;
 use gpui::{
     App, Application, Bounds, ClipboardItem, Context, Entity, Focusable, IntoElement, KeyBinding,
     Render, SharedString, Subscription, Task, Timer, TitlebarOptions, Window, WindowBounds,
-    WindowOptions, actions, div, prelude::*, px, rgb, size,
+    WindowOptions, actions, div, prelude::*, size,
 };
 use gpui_component::{
     Disableable, Root, WindowExt,
@@ -17,6 +17,10 @@ use gpui_component::{
     select::{SearchableVec, Select, SelectItem, SelectState},
     tab::{Tab, TabBar},
 };
+use harbor_vault::diagnostics::{self, Level};
+use harbor_vault::locale::{tr, tr_message};
+use harbor_vault::look::{fill, px, rgb, surface};
+use harbor_vault::trf;
 use harbor_vault::{
     account_state::{self, ActiveAccount},
     agent, clipboard, design,
@@ -56,10 +60,16 @@ use buttons_ui::{
     AppButton, Ask, Look, action, confirm_action, danger_action, danger_outline, icon_button,
     primary_action, segment, segments, text_link, toolbar_icon, visibility_button,
 };
+#[path = "gpui_account_page.rs"]
+mod account_page_ui;
+#[path = "gpui_appearance.rs"]
+mod appearance_ui;
 #[path = "gpui_creation.rs"]
 mod creation_ui;
 #[path = "gpui_device_login.rs"]
 mod device_login_ui;
+#[path = "gpui_diagnostics.rs"]
+mod diagnostics_ui;
 #[path = "gpui_events.rs"]
 mod events_ui;
 #[path = "gpui_folder_filter.rs"]
@@ -72,6 +82,11 @@ mod row_copy_ui;
 mod row_menu_ui;
 #[path = "gpui_send.rs"]
 mod send_ui;
+#[path = "gpui_shortcuts.rs"]
+mod shortcuts_ui;
+#[path = "gpui_website_icons.rs"]
+mod website_icons_ui;
+use shortcuts_ui::Shortcut;
 #[path = "gpui_settings.rs"]
 mod settings_ui;
 #[path = "gpui_toast.rs"]
@@ -92,11 +107,14 @@ use item_keyboard_ui::ItemMove;
 #[cfg(target_os = "windows")]
 #[path = "gpui_screen_capture.rs"]
 mod capture_ui;
+#[path = "gpui_online_import.rs"]
+mod online_import_ui;
 #[path = "gpui_ssh_import.rs"]
 mod ssh_import_ui;
+use online_import_ui::OnlineImport;
 #[path = "gpui_transfer.rs"]
 mod transfer_ui;
-use transfer_ui::{FileChoice, TransferChoice};
+use transfer_ui::{FileChoice, TransferChoices};
 #[path = "gpui_approval.rs"]
 mod approval_ui;
 #[path = "gpui_passkey.rs"]
@@ -183,7 +201,7 @@ const FILTERS: [(Filter, &str); 13] = [
     (Filter::Trash, "Trash"),
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum JobKind {
     #[cfg(target_os = "windows")]
     SharedApply,
@@ -207,6 +225,11 @@ enum JobKind {
     ChangeConfirm,
     ChangeBack,
     ChangeLogout,
+    ChangeStart,
+    ChangeCancel,
+    AccountPage,
+    DeleteAccountCode,
+    DeleteAccount,
     SsoStart,
     DeviceStart,
     DeviceCheck,
@@ -223,6 +246,7 @@ enum JobKind {
     SsoDeviceBack,
     SsoResend,
     SsoUnlock,
+    PasskeyLogin,
     LoadLoginApproval,
     AnswerLoginApproval,
     Open,
@@ -285,30 +309,30 @@ enum BatchAction {
 impl BatchAction {
     fn label(self) -> &'static str {
         match self {
-            Self::Move => "Add to folder",
-            Self::Assign => "Assign to Collections",
-            Self::Archive => "Archive",
-            Self::Unarchive => "Unarchive",
-            Self::Lifecycle(server::BatchLifecycle::Trash) => "Move to Trash",
-            Self::Lifecycle(server::BatchLifecycle::Restore) => "Restore",
-            Self::Lifecycle(server::BatchLifecycle::Delete) => "Permanently delete",
+            Self::Move => tr("Add to folder"),
+            Self::Assign => tr("Assign to Collections"),
+            Self::Archive => tr("Archive"),
+            Self::Unarchive => tr("Unarchive"),
+            Self::Lifecycle(server::BatchLifecycle::Trash) => tr("Move to Trash"),
+            Self::Lifecycle(server::BatchLifecycle::Restore) => tr("Restore"),
+            Self::Lifecycle(server::BatchLifecycle::Delete) => tr("Permanently delete"),
         }
     }
     /// Icon and name for the narrow bar under the item list.
     fn short(self) -> (&'static str, &'static str) {
         match self {
-            Self::Move => ("icons/folder.svg", "Folder"),
-            Self::Assign => ("icons/row-menu-collection.svg", "Collections"),
-            Self::Archive => ("icons/row-menu-archive.svg", "Archive"),
-            Self::Unarchive => ("icons/row-menu-unarchive.svg", "Unarchive"),
+            Self::Move => ("icons/folder.svg", tr("Folder")),
+            Self::Assign => ("icons/row-menu-collection.svg", tr("Collections")),
+            Self::Archive => ("icons/row-menu-archive.svg", tr("Archive")),
+            Self::Unarchive => ("icons/row-menu-unarchive.svg", tr("Unarchive")),
             Self::Lifecycle(server::BatchLifecycle::Trash) => {
-                ("icons/row-menu-delete.svg", "Trash")
+                ("icons/row-menu-delete.svg", tr("Trash"))
             }
             Self::Lifecycle(server::BatchLifecycle::Restore) => {
-                ("icons/row-menu-undo.svg", "Restore")
+                ("icons/row-menu-undo.svg", tr("Restore"))
             }
             Self::Lifecycle(server::BatchLifecycle::Delete) => {
-                ("icons/row-menu-delete.svg", "Delete")
+                ("icons/row-menu-delete.svg", tr("Delete"))
             }
         }
     }
@@ -326,19 +350,19 @@ impl BatchAction {
     }
     fn description(self) -> &'static str {
         match self {
-            Self::Assign => "Choose the organization's collections for these items.",
-            Self::Move => {
-                "Choose a folder for all selected items. No folder removes their current folder assignment."
-            }
-            Self::Archive => {
-                "These items will be hidden from active lists. Find them in Archive to unarchive them."
-            }
+            Self::Assign => tr("Choose the organization's collections for these items."),
+            Self::Move => tr(
+                "Choose a folder for all selected items. No folder removes their current folder assignment.",
+            ),
+            Self::Archive => tr(
+                "These items will be hidden from active lists. Find them in Archive to unarchive them.",
+            ),
             Self::Lifecycle(server::BatchLifecycle::Trash) => {
-                "These items will move to Trash. You can restore them from Trash."
+                tr("These items will move to Trash. You can restore them from Trash.")
             }
-            Self::Lifecycle(server::BatchLifecycle::Delete) => {
-                "These selected items will be permanently deleted. This action cannot be undone. Unselected Trash items will remain."
-            }
+            Self::Lifecycle(server::BatchLifecycle::Delete) => tr(
+                "These selected items will be permanently deleted. This action cannot be undone. Unselected Trash items will remain.",
+            ),
             _ => "",
         }
     }
@@ -444,23 +468,23 @@ impl Render for ItemBatchBody {
             .flex_col()
             .gap(px(design::SPACE_3))
             .child(if verifying {
-                "Verify your master password".to_string()
+                tr("Verify your master password").to_string()
             } else if matches!(batch.action, BatchAction::Move) {
-                format!("{} selected item(s) will be moved.", batch.ids.len())
+                trf!("{} selected item(s) will be moved.", batch.ids.len())
             } else {
+                let count = batch.ids.len();
                 format!(
-                    "{} {} selected {}?",
+                    "{} {}",
                     batch.action.label(),
-                    batch.ids.len(),
-                    if batch.ids.len() == 1 {
-                        "item"
+                    if count == 1 {
+                        trf!("{} selected item?", count)
                     } else {
-                        "items"
+                        trf!("{} selected items?", count)
                     }
                 )
             })
             .when(verifying, |el| {
-                el.child(field("Master password", &this.batch_password, busy))
+                el.child(field(tr("Master password"), &this.batch_password, busy))
             })
             .when(!verifying, |el| {
                 el.child(batch.action.description()).when(
@@ -486,16 +510,15 @@ impl Render for ItemBatchBody {
             })
             .when(!verifying, |el| {
                 if let Some(folder) = &batch.folder {
-                    el.child(
-                        div()
-                            .child("Select folder")
-                            .on_mouse_down(gpui::MouseButton::Left, {
-                                let folder = folder.clone();
-                                move |_, window, cx| {
-                                    folder.update(cx, |state, cx| state.focus(window, cx))
-                                }
-                            }),
-                    )
+                    el.child(div().child(tr("Select folder")).on_mouse_down(
+                        gpui::MouseButton::Left,
+                        {
+                            let folder = folder.clone();
+                            move |_, window, cx| {
+                                folder.update(cx, |state, cx| state.focus(window, cx))
+                            }
+                        },
+                    ))
                     .child(div().flex_none().child(select_input(folder).disabled(busy)))
                 } else {
                     el
@@ -509,16 +532,20 @@ impl Render for ItemBatchBody {
                 }
             })
             .when(!this.error.is_empty(), |el| {
-                el.child(div().text_color(rgb(0xa13333)).child(this.error.clone()))
+                el.child(
+                    div()
+                        .text_color(rgb(0xa13333))
+                        .child(tr_message(&this.error)),
+                )
             })
-            .when(busy, |el| el.child("Working…"))
+            .when(busy, |el| el.child(tr("Working…")))
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap(px(design::SPACE_2))
                     .child(
-                        action("cancel-archive-batch", "Cancel")
+                        action("cancel-archive-batch", tr("Cancel"))
                             .disabled(busy)
                             .on_click(move |_, window, cx| {
                                 let _ = cancel
@@ -529,9 +556,9 @@ impl Render for ItemBatchBody {
                         confirm_action(
                             "submit-item-batch",
                             if verifying {
-                                "Verify"
+                                tr("Verify")
                             } else if matches!(batch.action, BatchAction::Move) {
-                                "Save"
+                                tr("Save")
                             } else if let Some(assignment) = &batch.assignment {
                                 assignment.submit_label()
                             } else {
@@ -574,20 +601,20 @@ impl Render for FolderDialogBody {
         let (deleting, body) = match &this.folder_dialog {
             Some(FolderDialog::Edit(editor)) => (false,
                 div().flex().flex_col().gap(px(design::SPACE_4))
-                    .child(field("Folder name", &editor.name, busy))
+                    .child(field(tr("Folder name"), &editor.name, busy))
                     .child(div().flex().flex_col().gap(px(design::SPACE_2))
-                        .child(field_label("Nest folder under").on_mouse_down(gpui::MouseButton::Left, {
+                        .child(field_label(tr("Nest folder under")).on_mouse_down(gpui::MouseButton::Left, {
                             let parent=editor.parent.clone();
                             move |_,window,cx|parent.update(cx,|state,cx|state.focus(window,cx))
                         }))
                         .child(select_input(&editor.parent).disabled(busy)))
-                    .child(div().text_color(rgb(MUTED)).child("Renaming this folder does not rename nested folders."))),
+                    .child(div().text_color(rgb(MUTED)).child(tr("Renaming this folder does not rename nested folders.")))),
             Some(FolderDialog::Delete { folders }) => (true,
                 div().flex().flex_col().gap(px(design::SPACE_3))
-                    .child(if folders.len()==1 {folders[0].1.clone()} else {format!("Delete {} selected folders?",folders.len())})
+                    .child(if folders.len()==1 {folders[0].1.clone()} else {trf!("Delete {} selected folders?",folders.len())})
                     .child(div().id("folder-delete-names").max_h(px(180.)).overflow_y_scroll()
                         .when(folders.len()>1,|el|el.children(folders.iter().map(|(_,name)|div().child(name.clone())))))
-                    .child("Items in the selected folders will move to No folder. Your items and unselected nested folders will not be deleted.")),
+                    .child(tr("Items in the selected folders will move to No folder. Your items and unselected nested folders will not be deleted."))),
             None => return div().into_any_element(),
         };
         let error = this.error.clone();
@@ -600,7 +627,7 @@ impl Render for FolderDialogBody {
             .gap(px(design::SPACE_4))
             .child(body)
             .when(!error.is_empty(), |el| {
-                el.child(div().text_color(rgb(0xa13333)).child(error))
+                el.child(div().text_color(rgb(0xa13333)).child(tr_message(&error)))
             })
             .when(busy, |el| el.child(div().child(status)))
             .child(
@@ -608,23 +635,25 @@ impl Render for FolderDialogBody {
                     .flex()
                     .justify_end()
                     .gap(px(design::SPACE_2))
-                    .child(action("folder-cancel", "Cancel").disabled(busy).on_click(
-                        move |_, window, cx| {
-                            let _ = cancel.update(cx, |this, cx| {
-                                if this.job.is_none() {
-                                    this.folder_dialog = None;
-                                    this.folder_dialog_body = None;
-                                    this.error.clear();
-                                    window.close_dialog(cx);
-                                    cx.notify();
-                                }
-                            });
-                        },
-                    ))
+                    .child(
+                        action("folder-cancel", tr("Cancel"))
+                            .disabled(busy)
+                            .on_click(move |_, window, cx| {
+                                let _ = cancel.update(cx, |this, cx| {
+                                    if this.job.is_none() {
+                                        this.folder_dialog = None;
+                                        this.folder_dialog_body = None;
+                                        this.error.clear();
+                                        window.close_dialog(cx);
+                                        cx.notify();
+                                    }
+                                });
+                            }),
+                    )
                     .child(
                         confirm_action(
                             "folder-submit",
-                            if deleting { "Delete" } else { "Save" },
+                            if deleting { tr("Delete") } else { tr("Save") },
                             deleting,
                         )
                         .disabled(busy)
@@ -677,6 +706,7 @@ enum TransferMode {
 struct TransferPasswords {
     master: Zeroizing<String>,
     file: Zeroizing<String>,
+    key_file: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -771,10 +801,10 @@ impl Render for CustomFieldDialogBody {
             };
             let kind = dialog.kind.read(cx).selected_value().map(|value| value.as_ref());
             let hint = match kind {
-                Some("1") => "Use hidden fields for sensitive data like a password",
-                Some("2") => "Use checkboxes if you'd like to autofill a form's checkbox, like a remember email",
-                Some("3") => "Use a linked field when you are experiencing autofill issues for a specific website.",
-                _ => "Use text fields for data like security questions",
+                Some("1") => tr("Use hidden fields for sensitive data like a password"),
+                Some("2") => tr("Use checkboxes if you'd like to autofill a form's checkbox, like a remember email"),
+                Some("3") => tr("Use a linked field when you are experiencing autofill issues for a specific website."),
+                _ => tr("Use text fields for data like security questions"),
             };
             div()
                 .key_context("HarborCustomField")
@@ -792,19 +822,19 @@ impl Render for CustomFieldDialogBody {
                             .flex()
                             .flex_col()
                             .gap(px(design::SPACE_2))
-                            .child(field_label("Field type"))
+                            .child(field_label(tr("Field type")))
                             .child(select_input(&dialog.kind).w_full())
                             .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(0x64748b)).child(hint)),
                     )
                 })
-                .child(field("Field label", &dialog.label, false))
+                .child(field(tr("Field label"), &dialog.label, false))
                 .when(dialog.index.is_none() && kind == Some("3"), |el| {
                     el.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(0x64748b)).child(
-                        "Enter the field's HTML id, name, aria-label, or placeholder.",
+                        tr("Enter the field's HTML id, name, aria-label, or placeholder."),
                     ))
                 })
                 .when(!dialog.error.is_empty(), |el| {
-                    el.child(div().text_color(rgb(0xa13333)).child(dialog.error.clone()))
+                    el.child(div().text_color(rgb(0xa13333)).child(tr_message(&dialog.error)))
                 })
                 .child(
                     div()
@@ -812,18 +842,18 @@ impl Render for CustomFieldDialogBody {
                         .flex_wrap()
                         .gap(px(design::SPACE_2))
                         .child(
-                            primary_action("custom-submit", if dialog.index.is_some() {"Save"} else {"Add"})
+                            primary_action("custom-submit", if dialog.index.is_some() {tr("Save")} else {tr("Add")})
                                 .disabled(dialog.label.read(cx).value().is_empty())
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.submit_custom_field(false, window, cx)
                                 })),
                         )
-                        .child(action("custom-cancel", "Cancel").on_click(
+                        .child(action("custom-cancel", tr("Cancel")).on_click(
                             cx.listener(|this, _, window, cx| this.close_custom_field(window, cx)),
                         ))
                         .when(dialog.index.is_some(), |el| {
                             el.child(
-                                danger_action("custom-delete", "Delete field")
+                                danger_action("custom-delete", tr("Delete field"))
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.submit_custom_field(true, window, cx)
                                     })),
@@ -925,8 +955,8 @@ impl DateInput {
             state.set_selected_value(&SharedString::from(draft.parts.month.clone()), window, cx);
             state
         });
-        let day = input(window, cx, "Day", false);
-        let year = input(window, cx, "Year", false);
+        let day = input(window, cx, tr("Day"), false);
+        let year = input(window, cx, tr("Year"), false);
         day.update(cx, |state, cx| {
             state.set_value(draft.parts.day.clone(), window, cx)
         });
@@ -1068,7 +1098,7 @@ struct ClipboardChoice(clipboard::Delay);
 impl SelectItem for ClipboardChoice {
     type Value = clipboard::Delay;
     fn title(&self) -> SharedString {
-        self.0.label().into()
+        tr(self.0.label()).into()
     }
     fn value(&self) -> &Self::Value {
         &self.0
@@ -1297,7 +1327,8 @@ struct VaultUi {
     ownership: ownership_ui::OwnershipUi,
     transfer_generation: u64,
     transfer_path: Option<PathBuf>,
-    transfer_format: Entity<SelectState<Vec<TransferChoice>>>,
+    transfer_key_path: Option<PathBuf>,
+    transfer_format: Entity<SelectState<TransferChoices>>,
     _transfer_format_subscription: Subscription,
     transfer_password: Entity<InputState>,
     transfer_password_visible: bool,
@@ -1306,6 +1337,7 @@ struct VaultUi {
     transfer_file_password: Entity<InputState>,
     transfer_file_confirm: Entity<InputState>,
     transfer_file_visible: bool,
+    online_import: OnlineImport,
     generated: Zeroizing<String>,
     generator: GeneratorUi,
     forwarder: ForwarderUi,
@@ -1366,7 +1398,9 @@ struct VaultUi {
     send: send_ui::State,
     row_copy_menu: Option<String>,
     row_copy_generation: u64,
-    copy_appearance: row_copy_ui::Appearance,
+    appearance: appearance_ui::AppearanceUi,
+    account_page: account_page_ui::AccountPageUi,
+    website_icons: website_icons_ui::WebsiteIcons,
     status: String,
     error: String,
     confirm_sign_out: bool,
@@ -1522,8 +1556,8 @@ impl Render for GeneratorDialogBody {
             let focus = draft.focus.clone();
             let target = draft.target;
             let label = match this.generator.mode {
-                GeneratorMode::Password => "Use this password",
-                GeneratorMode::Passphrase => "Use this passphrase",
+                GeneratorMode::Password => tr("Use this password"),
+                GeneratorMode::Passphrase => tr("Use this passphrase"),
                 GeneratorMode::Username
                     if this
                         .generator
@@ -1532,9 +1566,9 @@ impl Render for GeneratorDialogBody {
                         .selected_value()
                         .is_some_and(|v| v.as_ref() != "word") =>
                 {
-                    "Use this email"
+                    tr("Use this email")
                 }
-                GeneratorMode::Username => "Use this username",
+                GeneratorMode::Username => tr("Use this username"),
             };
             div()
                 .key_context("HarborGenerator")
@@ -1571,9 +1605,11 @@ impl Render for GeneratorDialogBody {
                                     })),
                             )
                         })
-                        .child(action("cancel-generator", "Cancel").on_click(cx.listener(
-                            |this, _, window, cx| this.close_draft_generator(window, cx),
-                        ))),
+                        .child(
+                            action("cancel-generator", tr("Cancel")).on_click(cx.listener(
+                                |this, _, window, cx| this.close_draft_generator(window, cx),
+                            )),
+                        ),
                 )
                 .into_any_element()
         })
@@ -1607,32 +1643,42 @@ impl GeneratorUi {
             mode: Self::preferred_mode(options),
             password: options.password,
             passphrase: options.passphrase.clone(),
-            length: value("Length", &options.password.length.to_string(), window, cx),
+            length: value(
+                tr("Length"),
+                &options.password.length.to_string(),
+                window,
+                cx,
+            ),
             min_numbers: value(
-                "Minimum numbers",
+                tr("Minimum numbers"),
                 &options.password.min_numbers.to_string(),
                 window,
                 cx,
             ),
             min_special: value(
-                "Minimum special characters",
+                tr("Minimum special characters"),
                 &options.password.min_special.to_string(),
                 window,
                 cx,
             ),
             words: value(
-                "Number of words",
+                tr("Number of words"),
                 &options.passphrase.words.to_string(),
                 window,
                 cx,
             ),
-            separator: value("Word separator", &options.passphrase.separator, window, cx),
+            separator: value(
+                tr("Word separator"),
+                &options.passphrase.separator,
+                window,
+                cx,
+            ),
             username_type: cx.new(|cx| {
                 let choices = [
-                    ("word", "Random word"),
-                    ("plus", "Plus addressed email"),
-                    ("catchall", "Catch-all email"),
-                    ("forwarder", "Forwarded email alias"),
+                    ("word", tr("Random word")),
+                    ("plus", tr("Plus addressed email")),
+                    ("catchall", tr("Catch-all email")),
+                    ("forwarder", tr("Forwarded email alias")),
                 ]
                 .into_iter()
                 .map(|(value, label)| FormChoice {
@@ -1648,8 +1694,8 @@ impl GeneratorUi {
                 );
                 state
             }),
-            email: value("Email", &options.username.email, window, cx),
-            domain: value("Domain name", &options.username.domain, window, cx),
+            email: value(tr("Email"), &options.username.email, window, cx),
+            domain: value(tr("Domain name"), &options.username.domain, window, cx),
             word_capitalize: options.username.word_capitalize,
             word_include_number: options.username.word_include_number,
             catchall_website: options.username.catchall_website,
@@ -1717,7 +1763,7 @@ impl VaultUi {
                 {
                     choices.push(FormChoice {
                         value: selected.clone().into(),
-                        label: "Unavailable linked field (keep current)".into(),
+                        label: tr("Unavailable linked field (keep current)").into(),
                     });
                 }
                 let state = cx.new(|cx| {
@@ -1739,7 +1785,7 @@ impl VaultUi {
                 let state = input(
                     window,
                     cx,
-                    "Custom field value",
+                    tr("Custom field value"),
                     original.kind == FieldType::Hidden,
                 );
                 state.update(cx, |state, cx| {
@@ -1860,7 +1906,7 @@ impl VaultUi {
         })
         .map(|kind| FormChoice {
             value: kind.wire().unwrap().to_string().into(),
-            label: kind.label().into(),
+            label: tr(kind.label()).into(),
         })
         .collect::<Vec<_>>();
         let kind = cx.new(|cx| {
@@ -1868,7 +1914,7 @@ impl VaultUi {
             state.set_selected_value(&SharedString::from("0"), window, cx);
             state
         });
-        let label = input(window, cx, "Field label", false);
+        let label = input(window, cx, tr("Field label"), false);
         let edited = std::rc::Rc::new(std::cell::Cell::new(false));
         let initial = Zeroizing::new(
             index
@@ -1941,9 +1987,9 @@ impl VaultUi {
                 window.open_dialog(cx, move |dialog, _, _| {
                     dialog
                         .title(if index.is_some() {
-                            "Edit field"
+                            tr("Edit field")
                         } else {
-                            "Add field"
+                            tr("Add field")
                         })
                         .w(px(520.))
                         .keyboard(false)
@@ -2095,6 +2141,17 @@ impl VaultUi {
             .map(|p| p.address.clone())
             .unwrap_or_default();
         let prefs_email = prefs.as_ref().map(|p| p.email.clone()).unwrap_or_default();
+        let appearance = appearance_ui::AppearanceUi::new(window, cx);
+        appearance.apply(window, cx);
+        #[cfg(target_os = "windows")]
+        if appearance.preferences.always_on_top {
+            appearance.apply_window_order(window, cx);
+        }
+        cx.observe_window_appearance(window, |this, window, cx| {
+            this.appearance.apply(window, cx);
+            cx.notify();
+        })
+        .detach();
         let agent = std::sync::Arc::new(std::sync::Mutex::new(agent::State::default()));
         let (approval_tx, approvals) = tokio::sync::mpsc::channel(8);
         {
@@ -2104,26 +2161,25 @@ impl VaultUi {
             {
                 state.enabled = tray.keeps_agent();
                 state.known = tray.known_keys();
+                state.prompt = tray.ssh_prompt();
             }
         }
         agent::spawn(agent.clone(), approval_tx);
-        let search = input(window, cx, "Search vault", false);
+        let search = input(window, cx, tr("Search vault"), false);
         let transfer_format = cx.new(|cx| {
-            let mut state = SelectState::new(FileChoice::choices(true, false), None, window, cx);
+            let mut state = SelectState::new(FileChoice::choices(true, false), None, window, cx)
+                .searchable(true);
             state.set_selected_value(&FileChoice::Json, window, cx);
             state
         });
         let transfer_format_subscription = cx.subscribe_in(
             &transfer_format,
             window,
-            |this,
-             _,
-             event: &gpui_component::select::SelectEvent<Vec<TransferChoice>>,
-             window,
-             cx| {
+            |this, _, event: &gpui_component::select::SelectEvent<TransferChoices>, window, cx| {
                 if matches!(event, gpui_component::select::SelectEvent::Confirm(_)) {
                     if this.transfer_mode == Some(TransferMode::Import) {
                         this.transfer_path = None;
+                        this.transfer_key_path = None;
                     }
                     this.reset_transfer_password(window, cx);
                     this.error.clear();
@@ -2184,7 +2240,7 @@ impl VaultUi {
             }
         });
         let vault_window = window.window_handle().window_id();
-        let folder_search = input(window, cx, "Search folders", false);
+        let folder_search = input(window, cx, tr("Search folders"), false);
         let folder_search_subscription =
             cx.subscribe(&folder_search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -2203,7 +2259,7 @@ impl VaultUi {
         let keyboard_view = cx.entity().downgrade();
         let folder_keyboard = cx.new(|_| FolderKeyboard::default());
         let folder_keyboard_subscription = cx.observe(&folder_keyboard, |_, _, cx| cx.notify());
-        let folder_option_search = input(window, cx, "Search folders", false);
+        let folder_option_search = input(window, cx, tr("Search folders"), false);
         let folder_option_search_subscription =
             cx.subscribe(&folder_option_search, |this, _, event: &InputEvent, cx| {
                 if matches!(event, InputEvent::Change) {
@@ -2215,29 +2271,13 @@ impl VaultUi {
             if window.window_handle().window_id() != vault_window {
                 return;
             }
-            let modifiers = event.keystroke.modifiers;
-            let lock_shortcut = event.keystroke.key == "l"
-                && (modifiers
-                    == gpui::Modifiers {
-                        control: true,
-                        ..Default::default()
-                    }
-                    || (cfg!(target_os = "macos")
-                        && modifiers
-                            == gpui::Modifiers {
-                                platform: true,
-                                ..Default::default()
-                            }));
+            let shortcut = Shortcut::of(&event.keystroke);
             let _ = keyboard_view.update(cx, |this, cx| {
                 this.restore_pending = false;
                 this.last_input = Instant::now();
-                if lock_shortcut {
-                    // A half-finished sign-in has nothing to lock, only entries to lose.
-                    let signing_in =
-                        this.auth_route != AuthRoute::Credentials || this.login_step.is_some();
-                    if this.opened || this.job.is_some() || !signing_in {
-                        this.lock_by_user(window, cx);
-                    }
+                if let Some(shortcut) = shortcut
+                    && this.run_shortcut(shortcut, window, cx)
+                {
                     cx.stop_propagation();
                 }
             });
@@ -2249,6 +2289,8 @@ impl VaultUi {
                     .update_in(cx, |this, window, cx| {
                         this.poll(window, cx);
                         this.poll_accounts(window, cx);
+                        this.poll_website_icons(cx);
+                        this.poll_online_import(cx);
                         #[cfg(target_os = "windows")]
                         this.poll_browser_registration(cx);
                         #[cfg(target_os = "windows")]
@@ -2342,7 +2384,7 @@ impl VaultUi {
             item_batch: None,
             item_batch_body: None,
             job_running: Default::default(),
-            batch_password: input(window, cx, "Master password", true),
+            batch_password: input(window, cx, tr("Master password"), true),
             folder_in_view: None,
             folder_cards_open: true,
             folder_cards_expanded: false,
@@ -2370,14 +2412,14 @@ impl VaultUi {
             sign_in_online: false,
             auth_route: AuthRoute::Credentials,
             signup_view: None,
-            signup_name: input(window, cx, "Name (optional)", false),
-            signup_hint: input(window, cx, "Master password hint (optional)", false),
-            signup_link: input(window, cx, "Paste your email verification link", true),
+            signup_name: input(window, cx, tr("Name (optional)"), false),
+            signup_hint: input(window, cx, tr("Master password hint (optional)"), false),
+            signup_link: input(window, cx, tr("Paste your email verification link"), true),
             signup_marketing: true,
             signup_breaches: true,
             signup_score: None,
             change_view: None,
-            change_current: input(window, cx, "Current master password", true),
+            change_current: input(window, cx, tr("Current master password"), true),
             change_current_visible: false,
             sso_view: None,
             device_view: None,
@@ -2417,15 +2459,17 @@ impl VaultUi {
             ownership: Default::default(),
             transfer_generation: 0,
             transfer_path: None,
+            transfer_key_path: None,
             transfer_format,
             _transfer_format_subscription: transfer_format_subscription,
-            transfer_password: input(window, cx, "Master password", true),
+            transfer_password: input(window, cx, tr("Master password"), true),
             transfer_password_visible: false,
             transfer_focus: cx.focus_handle(),
             transfer_subscriptions: Vec::new(),
-            transfer_file_password: input(window, cx, "File password", true),
-            transfer_file_confirm: input(window, cx, "Confirm file password", true),
+            transfer_file_password: input(window, cx, tr("File password"), true),
+            transfer_file_confirm: input(window, cx, tr("Confirm file password"), true),
             transfer_file_visible: false,
+            online_import: OnlineImport::new(None, window, cx),
             generated: Zeroizing::new(String::new()),
             generator: GeneratorUi::new(window, cx),
             forwarder: ForwarderUi::new(window, cx),
@@ -2465,7 +2509,7 @@ impl VaultUi {
             last_ranking: Default::default(),
             search,
             email: {
-                let email = input(window, cx, "Email", false);
+                let email = input(window, cx, tr("Email"), false);
                 if !prefs_email.is_empty() {
                     email.update(cx, |state, cx| {
                         state.set_value(prefs_email.clone(), window, cx)
@@ -2473,11 +2517,11 @@ impl VaultUi {
                 }
                 email
             },
-            master: input(window, cx, "Master password", true),
-            confirm: input(window, cx, "Confirm master password", true),
+            master: input(window, cx, tr("Master password"), true),
+            confirm: input(window, cx, tr("Confirm master password"), true),
             master_visible: false,
             confirm_visible: false,
-            otp: input(window, cx, "Authenticator code (optional)", true),
+            otp: input(window, cx, tr("Authenticator code (optional)"), true),
             address: {
                 let address = input(window, cx, "https://vault.example.com", false);
                 if !prefs_address.is_empty() {
@@ -2487,7 +2531,7 @@ impl VaultUi {
                 }
                 address
             },
-            reprompt: input(window, cx, "Master password", true),
+            reprompt: input(window, cx, tr("Master password"), true),
             reprompt_visible: false,
             reprompt_focus: cx.focus_handle(),
             reprompt_dialog_body: None,
@@ -2498,7 +2542,9 @@ impl VaultUi {
             send: send_ui::State::default(),
             row_copy_menu: None,
             row_copy_generation: 0,
-            copy_appearance: row_copy_ui::Appearance::new(),
+            appearance,
+            account_page: Default::default(),
+            website_icons: Default::default(),
             status: String::new(),
             error: String::new(),
             confirm_sign_out: false,
@@ -3013,7 +3059,7 @@ impl VaultUi {
         cx.notify();
     }
 
-    fn navigate(&mut self, cx: &App) -> bool {
+    fn navigate(&mut self, cx: &mut Context<Self>) -> bool {
         if self.row_menu.attachments.is_some()
             || self.row_menu.premium
             || self.ownership.is_open()
@@ -3035,10 +3081,15 @@ impl VaultUi {
             self.error = "Save your changes or choose Cancel before leaving this item.".into();
             return false;
         }
+        if self.online_import.running() {
+            self.error = "Finish or cancel the import before leaving this page.".into();
+            return false;
+        }
         if !self.send.navigating(cx) {
             self.error = "Save or discard your Send changes before leaving the drawer.".into();
             return false;
         }
+        self.leave_account_deletion(cx);
         self.editor = None;
         self.folders_open = false;
         self.revealed = false;
@@ -3319,6 +3370,19 @@ impl VaultUi {
             #[cfg(target_os = "windows")]
             sharing_snapshot,
         } = result;
+        diagnostics::record(
+            if result.is_ok() {
+                Level::Info
+            } else {
+                Level::Error
+            },
+            "job",
+            &match &result {
+                _ if job.cancelled => format!("{:?} cancelled", job.kind),
+                Ok(_) => format!("{:?} finished", job.kind),
+                Err(error) => format!("{:?} failed: {error:#}", job.kind),
+            },
+        );
         #[cfg(target_os = "windows")]
         let sharing_effect = if matches!(job.kind, JobKind::SharedApply) {
             self.sharing_effect.take().and_then(|rx| rx.try_recv().ok())
@@ -3351,6 +3415,7 @@ impl VaultUi {
         }
         let background_signed_out =
             matches!(job.kind, JobKind::BackgroundSync) && !backend.is_open();
+        let signed_out = matches!(job.kind, JobKind::SignOut | JobKind::DeleteAccount);
         let navigation = job
             .navigation
             .as_ref()
@@ -3365,7 +3430,7 @@ impl VaultUi {
         ) && !background_signed_out
             && !job.cancelled)
             .then(|| self.status.clone());
-        if background_signed_out || (matches!(job.kind, JobKind::SignOut) && !backend.is_open()) {
+        if background_signed_out || (signed_out && !backend.is_open()) {
             self.clear_session(window, cx);
             self.saved_mode = false;
             if background_signed_out {
@@ -3397,11 +3462,14 @@ impl VaultUi {
                     matches!(job.kind, JobKind::ChangeSubmit | JobKind::ChangeConfirm);
                 let operation = if password_update {
                     "Password update"
+                } else if matches!(job.kind, JobKind::PasskeyLogin) {
+                    "Passkey login"
                 } else if matches!(job.kind, JobKind::AnswerLoginApproval) {
                     "Login request response"
                 } else if matches!(
                     job.kind,
                     JobKind::SsoUnlock
+                        | JobKind::PasskeyLogin
                         | JobKind::SsoDeviceCheck
                         | JobKind::SsoResume
                         | JobKind::SsoWait
@@ -3429,6 +3497,7 @@ impl VaultUi {
                         self.status = if matches!(
                             job.kind,
                             JobKind::SsoUnlock
+                                | JobKind::PasskeyLogin
                                 | JobKind::SsoDeviceCheck
                                 | JobKind::SsoResume
                                 | JobKind::SsoWait
@@ -3455,6 +3524,7 @@ impl VaultUi {
                         if matches!(
                             job.kind,
                             JobKind::SsoUnlock
+                                | JobKind::PasskeyLogin
                                 | JobKind::SsoDeviceCheck
                                 | JobKind::SsoResume
                                 | JobKind::SsoWait
@@ -3522,15 +3592,17 @@ impl VaultUi {
                         }
                         let had_dialog = self.item_batch.take().is_some();
                         self.item_batch_body = None;
-                        self.batch_password = input(window, cx, "Master password", true);
+                        self.batch_password = input(window, cx, tr("Master password"), true);
                         if had_dialog {
                             window.close_dialog(cx);
                         }
                     }
-                    if matches!(job.kind, JobKind::SignOut) {
+                    if signed_out {
                         self.restore_pending = true;
                         self.saved_mode = false;
-                        self.announce_sign_out();
+                        if matches!(job.kind, JobKind::SignOut) {
+                            self.announce_sign_out();
+                        }
                     }
                     if matches!(job.kind, JobKind::Save) {
                         self.editor = None;
@@ -3589,7 +3661,14 @@ impl VaultUi {
                         }
                         JobKind::ProbeServer => "Server connected. Enter your email and password.",
                         JobKind::SignupLoad | JobKind::SignupBack => "",
-                        JobKind::ChangeBack => "",
+                        JobKind::ChangeBack
+                        | JobKind::ChangeStart
+                        | JobKind::ChangeCancel
+                        | JobKind::AccountPage => "",
+                        JobKind::DeleteAccountCode => "Verification code sent.",
+                        JobKind::DeleteAccount => {
+                            "Your account has been closed and all associated data has been deleted."
+                        }
                         JobKind::SsoStart
                         | JobKind::DeviceStart
                         | JobKind::DeviceCheck
@@ -3613,7 +3692,7 @@ impl VaultUi {
                             }
                         }
                         JobKind::AnswerLoginApproval => "Login request response sent.",
-                        JobKind::SsoUnlock => {
+                        JobKind::SsoUnlock | JobKind::PasskeyLogin => {
                             if backend.is_open() {
                                 "Vault opened"
                             } else {
@@ -3706,6 +3785,7 @@ impl VaultUi {
                             JobKind::ChangeSubmit | JobKind::ChangeConfirm => {
                                 "Password update cancelled."
                             }
+                            JobKind::PasskeyLogin => "Passkey login cancelled.",
                             JobKind::SsoUnlock
                             | JobKind::SsoDeviceCheck
                             | JobKind::SsoResume
@@ -3727,6 +3807,7 @@ impl VaultUi {
                     // A server import may have created items, so a retry must be deliberate.
                     if matches!(job.kind, JobKind::Import) && self.remote {
                         self.transfer_path = None;
+                        self.transfer_key_path = None;
                     }
                     if matches!(
                         job.kind,
@@ -3800,11 +3881,11 @@ impl VaultUi {
             self.otp = input(
                 window,
                 cx,
-                "Verification code",
+                tr("Verification code"),
                 self.login_step == Some(harbor_vault::login_challenge::LoginStep::Yubikey),
             );
             self.bind_auth_inputs(window, cx);
-            if self.login_step == Some(harbor_vault::login_challenge::LoginStep::WebAuthn) {
+            if self.login_step.is_some_and(|step| !step.takes_code()) {
                 self.sso_focus.focus(window);
             } else if self.login_step.is_some() {
                 self.otp.update(cx, |state, cx| state.focus(window, cx));
@@ -3841,6 +3922,7 @@ impl VaultUi {
                 | JobKind::UnlockSaved
                 | JobKind::SwitchAccount
                 | JobKind::SignOut
+                | JobKind::DeleteAccount
                 | JobKind::SignupSubmit
                 | JobKind::SignupConfirm
                 | JobKind::SsoStart
@@ -3851,6 +3933,7 @@ impl VaultUi {
                 | JobKind::SsoComplete
                 | JobKind::SsoResume
                 | JobKind::SsoUnlock
+                | JobKind::PasskeyLogin
                 | JobKind::SsoDeviceCheck
         ) || background_signed_out
             || shared_opened
@@ -3859,13 +3942,16 @@ impl VaultUi {
         }
         self.account_sessions = backend.account_sessions();
         self.backend = Some(backend);
+        if matches!(job.kind, JobKind::Sync | JobKind::BackgroundSync) {
+            self.website_icons.retry_failed();
+        }
         if self.opened {
             self.refresh_timeout(window, cx);
             self.refresh_generator_policy(window, cx);
         }
         self.start_push();
         #[cfg(any(target_os = "windows", target_os = "macos"))]
-        self.publish_passkeys(matches!(job.kind, JobKind::SignOut) || background_signed_out);
+        self.publish_passkeys(signed_out || background_signed_out);
         // Any job may have changed PIN or Windows Hello data, including a failed attempt.
         self.quick.invalidate();
         if matches!(job.kind, JobKind::VerifyItem)
@@ -3884,6 +3970,7 @@ impl VaultUi {
         self.apply_sso_result(job.kind, job.cancelled, window, cx);
         self.apply_device_login_result(job.kind, job.cancelled, window, cx);
         self.apply_login_approval_result(job.kind, job.cancelled, window, cx);
+        self.apply_account_page(window, cx);
         self.online_account = self
             .backend
             .as_ref()
@@ -3909,12 +3996,15 @@ impl VaultUi {
                         | JobKind::SignupSubmit
                         | JobKind::SignupConfirm
                         | JobKind::SsoUnlock
+                        | JobKind::PasskeyLogin
                         | JobKind::SsoDeviceCheck
                         | JobKind::SsoWait
                         | JobKind::SsoResume
                         | JobKind::SsoComplete
                         | JobKind::DeviceCheck
                         | JobKind::DeviceStart
+                        // It failed: the vault is open again, without the settings of its view.
+                        | JobKind::ChangeStart
                 ))
         {
             self.background_sync_checked = Instant::now();
@@ -3979,7 +4069,10 @@ impl VaultUi {
                 | JobKind::ChangeSubmit
                 | JobKind::ChangeConfirm
                 | JobKind::ChangeLogout
+                | JobKind::ChangeCancel
+                | JobKind::DeleteAccount
                 | JobKind::SsoUnlock
+                | JobKind::PasskeyLogin
                 | JobKind::SsoDeviceCheck
                 | JobKind::SsoWait
                 | JobKind::SsoResume
@@ -3992,7 +4085,7 @@ impl VaultUi {
         }
         if !self.opened
             && (background_signed_out
-                || matches!(job.kind, JobKind::SignOut)
+                || signed_out
                 || (matches!(job.kind, JobKind::SwitchAccount) && navigation.is_some()))
         {
             self.forget_agent_keys();
@@ -4000,7 +4093,7 @@ impl VaultUi {
         self.refresh_agent();
         #[cfg(target_os = "windows")]
         {
-            if matches!(job.kind, JobKind::SignOut) || background_signed_out {
+            if signed_out || background_signed_out {
                 self.sharing_selected = None;
             }
             if self.opened
@@ -4092,10 +4185,10 @@ impl VaultUi {
         self.master_visible = false;
         self.confirm_visible = false;
         // Replace the entities so undo cannot restore a previous credential.
-        self.master = input(window, cx, "Master password", true);
-        self.confirm = input(window, cx, "Confirm master password", true);
-        self.signup_hint = input(window, cx, "Master password hint (optional)", false);
-        self.signup_link = input(window, cx, "Paste your email verification link", true);
+        self.master = input(window, cx, tr("Master password"), true);
+        self.confirm = input(window, cx, tr("Confirm master password"), true);
+        self.signup_hint = input(window, cx, tr("Master password hint (optional)"), false);
+        self.signup_link = input(window, cx, tr("Paste your email verification link"), true);
         self.quick.clear_inputs(window, cx);
         self.signup_view = None;
         self.signup_score = None;
@@ -4103,8 +4196,8 @@ impl VaultUi {
         self.sso_view = None;
         self.device_view = None;
         self.change_current_visible = false;
-        self.change_current = input(window, cx, "Current master password", true);
-        self.otp = input(window, cx, "Authenticator code (optional)", true);
+        self.change_current = input(window, cx, tr("Current master password"), true);
+        self.otp = input(window, cx, tr("Authenticator code (optional)"), true);
         self.reset_reprompt_input(window, cx);
         self.bind_auth_inputs(window, cx);
     }
@@ -4226,10 +4319,11 @@ impl VaultUi {
         self.clear_attachment_picker();
         self.transfer_mode = None;
         self.transfer_path = None;
+        self.transfer_key_path = None;
         self.reset_transfer_password(window, cx);
         let batch_dialog = self.item_batch.take().is_some();
         self.item_batch_body = None;
-        self.batch_password = input(window, cx, "Master password", true);
+        self.batch_password = input(window, cx, tr("Master password"), true);
         self.selected_items.clear();
         let custom_field_dialog = self.custom_field_dialog.take().is_some();
         self.custom_field_dialog_body = None;
@@ -4239,6 +4333,8 @@ impl VaultUi {
         let uri_match_dialog = self.uri_match_confirmation.take().is_some();
         let login_approval_dialog = self.login_approval_body.take().is_some();
         self.login_approval_review = None;
+        self.account_page = Default::default();
+        self.website_icons.forget();
         let reprompt_dialog = self.reprompt_dialog_body.take().is_some();
         self.settings_tab = 0;
         self.generator_dialog_body = None;
@@ -4400,7 +4496,7 @@ impl VaultUi {
                 "SSH request has already ended."
             } else if answer {
                 if remembers {
-                    "SSH key approved for this server until the vault locks."
+                    "SSH key approved until the vault locks."
                 } else {
                     "SSH signing approved once."
                 }
@@ -4498,20 +4594,32 @@ impl VaultUi {
     ) -> impl IntoElement {
         self.approval_page(
             nav_icon("SSH keys"),
-            "Approve SSH sign-in?",
-            format!("Key: {}", approval.name),
+            tr("Approve SSH sign-in?"),
+            trf!("Key: {}", approval.name),
             vec![
-                ("Server host key", approval.host.clone()),
-                ("Your key fingerprint", approval.fingerprint.clone()),
-                ("Payload SHA-256", approval.digest.clone()),
+                (
+                    tr("Application"),
+                    approval
+                        .application
+                        .clone()
+                        .unwrap_or_else(|| tr("Unknown application").into()),
+                ),
+                (tr("Server host key"), approval.host.clone()),
+                (tr("Your key fingerprint"), approval.fingerprint.clone()),
+                (tr("Payload SHA-256"), approval.digest.clone()),
             ],
             None,
-            format!(
-                "An application on this computer asked for this; it is not identified. Decline if you did not just start SSH. {} Expires after {} seconds.",
-                if approval.remembers {
-                    "Approving also covers this key and server until the vault locks."
+            trf!(
+                "{} {} Expires after {} seconds.",
+                if approval.forwarded {
+                    tr("Warning: this request was forwarded by the server above, not made on this computer. Decline if you did not just use that server.")
                 } else {
-                    "The server is unknown, so approving covers this request only."
+                    tr("Decline if you did not just start SSH or sign with Git.")
+                },
+                if approval.remembers {
+                    tr("Approving also covers this key and server until the vault locks.")
+                } else {
+                    tr("Approving covers this request only.")
                 },
                 agent::APPROVAL_SECONDS
             ),
@@ -4543,6 +4651,22 @@ impl VaultUi {
             self.refresh_agent();
         }
         self.notify_folder_dialog(cx);
+        cx.notify();
+    }
+
+    fn set_agent_prompt(&mut self, prompt: agent::Prompt, window: &Window, cx: &mut Context<Self>) {
+        #[cfg(target_os = "windows")]
+        if let Err(error) = self.tray.keep_ssh_prompt(prompt, window) {
+            self.error = format!("Cannot remember the SSH approval setting: {error:#}");
+            cx.notify();
+            return;
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = window;
+        let mut state = self.agent.lock().expect("Agent state poisoned");
+        state.prompt = prompt;
+        state.remembered.clear();
+        drop(state);
         cx.notify();
     }
 
@@ -4630,7 +4754,7 @@ impl VaultUi {
             return;
         };
         if self.copy_to_clipboard(value, window, cx) {
-            self.toasts.copied("Username copied to clipboard.");
+            self.toasts.copied(tr("Username copied to clipboard."));
         }
         cx.notify();
     }
@@ -4807,7 +4931,7 @@ impl VaultUi {
         let mut folder_names = std::collections::HashMap::new();
         let mut folder_choices = vec![FormChoice {
             value: "unfiled".into(),
-            label: "No folder".into(),
+            label: tr("No folder").into(),
         }];
         for option in self
             .folders
@@ -4849,7 +4973,7 @@ impl VaultUi {
             Some(_) => {
                 folder_choices.push(FormChoice {
                     value: "keep".into(),
-                    label: "Unavailable folder (keep current)".into(),
+                    label: tr("Unavailable folder (keep current)").into(),
                 });
                 "keep".into()
             }
@@ -4894,8 +5018,8 @@ impl VaultUi {
                 if item.kind == Kind::Note {
                     // The sheet draws no field borders, so empty fields say what goes in them.
                     state = match index {
-                        0 => state.placeholder("Untitled note"),
-                        4 => state.placeholder("Write your note…"),
+                        0 => state.placeholder(tr("Untitled note")),
+                        4 => state.placeholder(tr("Write your note…")),
                         _ => state,
                     };
                 }
@@ -4959,7 +5083,8 @@ impl VaultUi {
                                 .iter()
                                 .map(|choice| FormChoice {
                                     value: (*choice).into(),
-                                    label: Details::choice_label(field.key, choice).into(),
+                                    label: tr_message(&Details::choice_label(field.key, choice))
+                                        .into(),
                                 })
                                 .collect();
                             if !value.is_empty()
@@ -5075,7 +5200,7 @@ impl VaultUi {
         self.editor = Some(Editor {
             creation,
             totp: {
-                let field = input(window, cx, "Base32 key or otpauth:// URI", true);
+                let field = input(window, cx, tr("Base32 key or otpauth:// URI"), true);
                 field.update(cx, |state, cx| {
                     state.set_value(item.totp.clone().unwrap_or_default(), window, cx)
                 });
@@ -5126,14 +5251,14 @@ impl VaultUi {
         if self.job.is_some() || self.login_step.is_none() || self.opened {
             return;
         }
-        // The Windows security key dialog replaces the code.
-        let webauthn = self.login_step == Some(harbor_vault::login_challenge::LoginStep::WebAuthn);
-        let code = Zeroizing::new(if webauthn {
+        // The Windows security key dialog or the browser replaces the code.
+        let external = self.login_step.is_some_and(|step| !step.takes_code());
+        let code = Zeroizing::new(if external {
             String::new()
         } else {
             self.otp.read(cx).value().to_string()
         });
-        if !webauthn && code.is_empty() {
+        if !external && code.is_empty() {
             self.error = "Enter a verification code.".into();
             self.otp.update(cx, |state, cx| state.focus(window, cx));
             cx.notify();
@@ -5257,7 +5382,7 @@ impl VaultUi {
                         .map(|choice| {
                             let selected = self.server_choice == choice;
                             let locked = busy || self.saved_mode;
-                            segment(choice, choice, selected)
+                            segment(choice, tr(choice), selected)
                                 .flex_1()
                                 .min_w_0()
                                 .disabled(locked)
@@ -5316,7 +5441,7 @@ impl VaultUi {
                                     .child(self.address.read(cx).value().to_string()),
                             )
                             .child(
-                                text_link("change-server", "Change server")
+                                text_link("change-server", tr("Change server"))
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         if this.job.is_none() {
@@ -5331,7 +5456,7 @@ impl VaultUi {
                     )
                 } else {
                     el.child(field(
-                        "Server URL",
+                        tr("Server URL"),
                         &self.address,
                         busy || self.saved_mode || self.host_ready,
                     ))
@@ -5390,14 +5515,14 @@ impl VaultUi {
         div().size_full().bg(rgb(design::BACKGROUND)).flex().items_center().justify_center()
             .key_context("HarborPasswordHint")
             .on_action(cx.listener(|this,_:&CancelPasswordHint,window,cx|{this.cancel_password_hint(window,cx);cx.stop_propagation();}))
-            .child(self.auth_card(div().id("password-hint").w(px(496.)).min_h_0().track_scroll(&self.auth_scroll).overflow_y_scroll().p(px(design::SPACE_8)).bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS)).flex().flex_col().gap(px(design::SPACE_4))
-                .child(div().text_size(px(design::FONT_TITLE)).font_weight(gpui::FontWeight::SEMIBOLD).child("Harbor Vault"))
-                .child(div().text_size(px(design::FONT_SUBHEADING)).font_weight(gpui::FontWeight::SEMIBOLD).child("Request password hint"))
-                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Enter your account email address and your password hint will be sent to you"))
+            .child(self.auth_card(div().id("password-hint").w(px(496.)).min_h_0().track_scroll(&self.auth_scroll).overflow_y_scroll().p(px(design::SPACE_8)).bg(surface()).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS)).flex().flex_col().gap(px(design::SPACE_4))
+                .child(div().text_size(px(design::FONT_TITLE)).font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Harbor Vault")))
+                .child(div().text_size(px(design::FONT_SUBHEADING)).font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Request password hint")))
+                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(tr("Enter your account email address and your password hint will be sent to you")))
                 .child(self.server_environment_controls(cx))
-                .child(field("Account email",&self.email,busy))
-                .child(primary_action("request-password-hint",if busy{"Working…"}else{"Request hint"}).disabled(busy).on_click(cx.listener(|this,_,window,cx|this.request_password_hint(window,cx))))
-                .child(action("cancel-password-hint","Cancel").on_click(cx.listener(|this,_,window,cx|this.cancel_password_hint(window,cx))))
+                .child(field(tr("Account email"),&self.email,busy))
+                .child(primary_action("request-password-hint",if busy{tr("Working…")}else{tr("Request hint")}).disabled(busy).on_click(cx.listener(|this,_,window,cx|this.request_password_hint(window,cx))))
+                .child(action("cancel-password-hint",tr("Cancel")).on_click(cx.listener(|this,_,window,cx|this.cancel_password_hint(window,cx))))
                 .child(self.messages())))
     }
 
@@ -5406,23 +5531,31 @@ impl VaultUi {
         let email = self.login_step == Some(harbor_vault::login_challenge::LoginStep::Email);
         let yubikey = self.login_step == Some(harbor_vault::login_challenge::LoginStep::Yubikey);
         let webauthn = self.login_step == Some(harbor_vault::login_challenge::LoginStep::WebAuthn);
+        let external = self.login_step.is_some_and(|step| !step.takes_code());
         let busy = self.job.is_some();
-        let description = if webauthn {
-            "Choose Continue, then use your security key in the Windows dialog.".to_owned()
+        let description = if external && !webauthn {
+            if busy {
+                tr("Complete Duo two-step login in your browser, then return here.")
+            } else {
+                tr("Duo two-step login is required for your account. Choose Continue to open Duo in your browser.")
+            }
+            .to_owned()
+        } else if webauthn {
+            tr("Choose Continue, then use your security key in the Windows dialog.").to_owned()
         } else if device {
-            "Enter the verification code sent to your account email to continue signing in."
+            tr("Enter the verification code sent to your account email to continue signing in.")
                 .to_owned()
         } else if email {
-            format!(
+            trf!(
                 "Enter the verification code sent to {}.",
                 self.login_email_hint
                     .as_deref()
-                    .unwrap_or("your email address")
+                    .unwrap_or(tr("your email address"))
             )
         } else if yubikey {
-            "Press your YubiKey to authenticate".to_owned()
+            tr("Press your YubiKey to authenticate").to_owned()
         } else {
-            "Enter the verification code from your authenticator app.".to_owned()
+            tr("Enter the verification code from your authenticator app.").to_owned()
         };
         div()
             .size_full()
@@ -5431,7 +5564,7 @@ impl VaultUi {
             .items_center()
             .justify_center()
             .key_context("HarborLoginVerification")
-            .when(webauthn, |el| el.track_focus(&self.sso_focus))
+            .when(external, |el| el.track_focus(&self.sso_focus))
             .on_action(cx.listener(|this, _: &CancelLogin, window, cx| {
                 this.cancel_pending_login(window, cx);
                 cx.stop_propagation();
@@ -5445,7 +5578,7 @@ impl VaultUi {
                         .track_scroll(&self.auth_scroll)
                         .overflow_y_scroll()
                         .p(px(design::SPACE_8))
-                        .bg(rgb(0xffffff))
+                        .bg(surface())
                         .border_1()
                         .border_color(rgb(LINE))
                         .rounded(px(design::PANEL_RADIUS))
@@ -5456,16 +5589,16 @@ impl VaultUi {
                             div()
                                 .text_size(px(design::FONT_TITLE))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("Harbor Vault"),
+                                .child(tr("Harbor Vault")),
                         )
                         .child(
                             div()
                                 .text_size(px(design::FONT_SUBHEADING))
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
                                 .child(if device {
-                                    "Verify your device"
+                                    tr("Verify your device")
                                 } else {
-                                    "Two-step login"
+                                    tr("Two-step login")
                                 }),
                         )
                         .child(
@@ -5474,15 +5607,15 @@ impl VaultUi {
                                 .text_color(rgb(MUTED))
                                 .child(description),
                         )
-                        .when(!webauthn, |el| {
-                            el.child(field("Verification code", &self.otp, busy))
+                        .when(!external, |el| {
+                            el.child(field(tr("Verification code"), &self.otp, busy))
                         })
                         .when(!device, |el| {
                             el.child(
                             Checkbox::new("remember-login-device")
                                 .min_h(px(32.))
                                 .items_center()
-                                .label("Don't ask again on this device for 30 days")
+                                .label(tr("Don't ask again on this device for 30 days"))
                                 .checked(self.login_remember)
                                 .disabled(busy || !cfg!(target_os = "windows"))
                                 .on_click(cx.listener(|this, checked, _, cx| {
@@ -5500,14 +5633,14 @@ impl VaultUi {
                                 div()
                                     .text_size(px(design::FONT_BODY))
                                     .text_color(rgb(MUTED))
-                                    .child(
+                                    .child(tr(
                                         "Remembering this device is unavailable on this platform.",
-                                    ),
+                                    )),
                             )
                         })
                         .when(device || email, |el| {
                             el.child(
-                                action("resend-login-code", "Resend code")
+                                action("resend-login-code", tr("Resend code"))
                                     .disabled(busy)
                                     .on_click(
                                         cx.listener(|this, _, _, cx| this.resend_login_code(cx)),
@@ -5518,12 +5651,12 @@ impl VaultUi {
                             primary_action(
                                 "complete-login",
                                 if busy {
-                                    "Working…"
+                                    tr("Working…")
                                 } else {
-                                    "Continue logging in"
+                                    tr("Continue logging in")
                                 },
                             )
-                            .disabled(busy || (!webauthn && self.otp.read(cx).value().is_empty()))
+                            .disabled(busy || (!external && self.otp.read(cx).value().is_empty()))
                             .on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.submit_login_code(window, cx)
@@ -5532,7 +5665,7 @@ impl VaultUi {
                         )
                         .when(!device && self.login_methods.len() > 1, |el| {
                             el.child(
-                                action("select-login-method", "Select another method")
+                                action("select-login-method", tr("Select another method"))
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.show_login_methods(window, cx)
@@ -5541,12 +5674,12 @@ impl VaultUi {
                         })
                         .when(!device, |el| {
                             el.child(
-                                action("recover-two-factor", "Use your recovery code")
+                                action("recover-two-factor", tr("Use your recovery code"))
                                     .disabled(busy)
                                     .on_click(cx.listener(|this, _, _, cx| this.open_recovery(cx))),
                             )
                         })
-                        .child(action("cancel-login", "Back").on_click(
+                        .child(action("cancel-login", tr("Back")).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.cancel_pending_login(window, cx)
                             }),
@@ -5589,7 +5722,7 @@ impl VaultUi {
         let methods = self.login_methods.clone();
         let weak = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog.title("Select another method").w(px(496.)).child(
+            dialog.title(tr("Select another method")).w(px(496.)).child(
                 div()
                     .flex()
                     .flex_col()
@@ -5599,15 +5732,21 @@ impl VaultUi {
                         let weak = weak.clone();
                         let (id, label) = match method {
                             harbor_vault::login_challenge::LoginStep::Email => {
-                                ("login-method-email", "Email")
+                                ("login-method-email", tr("Email"))
                             }
                             harbor_vault::login_challenge::LoginStep::Yubikey => {
-                                ("login-method-yubikey", "Yubico OTP security key")
+                                ("login-method-yubikey", tr("Yubico OTP security key"))
                             }
                             harbor_vault::login_challenge::LoginStep::WebAuthn => {
-                                ("login-method-webauthn", "Security key (WebAuthn)")
+                                ("login-method-webauthn", tr("Security key (WebAuthn)"))
                             }
-                            _ => ("login-method-authenticator", "Authenticator app"),
+                            harbor_vault::login_challenge::LoginStep::Duo => {
+                                ("login-method-duo", tr("Duo"))
+                            }
+                            harbor_vault::login_challenge::LoginStep::OrganizationDuo => {
+                                ("login-method-organization-duo", tr("Duo (organization)"))
+                            }
+                            _ => ("login-method-authenticator", tr("Authenticator app")),
                         };
                         action(id, label).on_click(move |_, window, cx| {
                             if let Err(error) = weak
@@ -5640,7 +5779,7 @@ impl VaultUi {
 
     fn vault_mode_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         segments().children(
-            [(false, "Local vault"), (true, "Server account")]
+            [(false, tr("Local vault")), (true, tr("Server account"))]
                 .into_iter()
                 .map(|(server_mode, label)| {
                     segment(
@@ -5713,39 +5852,40 @@ impl VaultUi {
         let options = (self.server_mode && ready) || agent_on;
         let accounts = self.sign_in_accounts(false, cx);
         div().size_full().bg(rgb(design::BACKGROUND)).flex().items_center().justify_center()
-            .child(self.auth_card(div().id("sign-in").w(px(496.)).min_h_0().track_scroll(&self.auth_scroll).overflow_y_scroll().p(px(design::SPACE_8)).bg(rgb(0xffffff)).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS))
+            .child(self.auth_card(div().id("sign-in").w(px(496.)).min_h_0().track_scroll(&self.auth_scroll).overflow_y_scroll().p(px(design::SPACE_8)).bg(surface()).border_1().border_color(rgb(LINE)).rounded(px(design::PANEL_RADIUS))
                 .flex().flex_col().gap(px(design::SPACE_3))
                 .child(div().flex().flex_col().gap(px(design::SPACE_1))
-                    .child(div().text_size(px(design::FONT_TITLE)).font_weight(gpui::FontWeight::SEMIBOLD).child("Harbor Vault"))
-                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(if accounts.is_some() { "Choose an account, or add another one." }
-                        else if self.server_mode { "Sign in to your server account" } else { "Create a local vault on this device" })))
+                    .child(div().text_size(px(design::FONT_TITLE)).font_weight(gpui::FontWeight::SEMIBOLD).child(tr("Harbor Vault")))
+                    .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(if accounts.is_some() { tr("Choose an account, or add another one.") }
+                        else if self.server_mode { tr("Sign in to your server account") } else { tr("Create a local vault on this device") })))
                 .children(accounts)
                 // An existing local vault is in the list above.
                 .when(!self.local_exists, |el| el.child(self.vault_mode_controls(cx)))
                 .when(self.server_mode, |el| el.child(self.server_environment_controls(cx)))
-                .when(self.server_mode && !ready, |el| el.child(primary_action("connect-server", if busy { "Connecting…" } else { "Connect" }).disabled(busy)
+                .when(self.server_mode && !ready, |el| el.child(primary_action("connect-server", if busy { tr("Connecting…") } else { tr("Connect") }).disabled(busy)
                     .on_click(cx.listener(|this, _, window, cx| this.connect_server(window, cx)))))
-                .when(self.server_mode && ready, |el| el.child(field("Email", &self.email, busy)))
+                .when(self.server_mode && ready, |el| el.child(field(tr("Email"), &self.email, busy)))
                 .when(ready, |el| el.child(self.auth_password_field(false, cx)))
                 .when(!self.server_mode, |el| el.child(self.auth_password_field(true, cx)))
-                .when(ready, |el| el.child(primary_action("unlock", if busy { "Working…" }
-                    else if self.server_mode { "Sign in" } else { "Create vault" }).disabled(busy).on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx)))))
-                .when(busy, |el| el.child(div().flex().justify_center().child(text_link("cancel-job", "Cancel")
+                .when(ready, |el| el.child(primary_action("unlock", if busy { tr("Working…") }
+                    else if self.server_mode { tr("Sign in") } else { tr("Create vault") }).disabled(busy).on_click(cx.listener(|this, _, window, cx| this.unlock(window, cx)))))
+                .when(busy, |el| el.child(div().flex().justify_center().child(text_link("cancel-job", tr("Cancel"))
                     .on_click(cx.listener(|this, _, window, cx| this.lock_by_user(window, cx))))))
                 .when(options && !busy, |el| el.child(div().flex().justify_center().child(
-                    text_link("auth-options", if self.auth_options_open { "Fewer options" } else { "More options" })
+                    text_link("auth-options", if self.auth_options_open { tr("Fewer options") } else { tr("More options") })
                         .on_click(cx.listener(|this, _, _, cx| { this.auth_options_open = !this.auth_options_open; cx.notify(); })))))
                 .when(options && !busy && self.auth_options_open, |el| el.child(div().flex().flex_wrap().justify_center().gap_x(px(design::SPACE_4))
                     .when(self.server_mode && ready, |el| el
-                        .child(text_link("password-hint", "Forgot password?").on_click(cx.listener(|this,_,window,cx|this.show_password_hint(window,cx))))
-                        .child(text_link("sso-login", "Single sign-on").on_click(cx.listener(|this,_,window,cx|this.start_sso_ui(window,cx)))))
-                    .when(self.device_login_available(cx), |el| el.child(text_link("device-login", "Log in with device").on_click(cx.listener(|this,_,window,cx|this.start_device_login_ui(window,cx)))))
-                    .when(agent_on, |el| el.child(text_link("disable-locked-ssh", "Turn off SSH agent").on_click(cx.listener(|this,_,window,cx|this.set_agent_enabled(false,window,cx)))))))
+                        .child(text_link("password-hint", tr("Forgot password?")).on_click(cx.listener(|this,_,window,cx|this.show_password_hint(window,cx))))
+                        .when(cfg!(target_os = "windows"), |el| el.child(text_link("passkey-login", tr("Log in with passkey")).on_click(cx.listener(|this,_,window,cx|this.start_passkey_login(window,cx)))))
+                        .child(text_link("sso-login", tr("Single sign-on")).on_click(cx.listener(|this,_,window,cx|this.start_sso_ui(window,cx)))))
+                    .when(self.device_login_available(cx), |el| el.child(text_link("device-login", tr("Log in with device")).on_click(cx.listener(|this,_,window,cx|this.start_device_login_ui(window,cx)))))
+                    .when(agent_on, |el| el.child(text_link("disable-locked-ssh", tr("Turn off SSH agent")).on_click(cx.listener(|this,_,window,cx|this.set_agent_enabled(false,window,cx)))))))
                 .when(self.server_mode && ready && !busy, |el| el.child(div().flex().items_center().justify_center().gap(px(design::SPACE_1)).text_size(px(design::FONT_BODY))
-                    .child(div().text_color(rgb(MUTED)).child("No account?"))
-                    .child(text_link("create-account", "Create account").on_click(cx.listener(|this,_,window,cx|this.show_signup(window,cx))))))
+                    .child(div().text_color(rgb(MUTED)).child(tr("No account?")))
+                    .child(text_link("create-account", tr("Create account")).on_click(cx.listener(|this,_,window,cx|this.show_signup(window,cx))))))
                 .when(!self.server_mode, |el| el.child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED))
-                    .child("The master password cannot be recovered. Keep a backup of harbor.vault.")))
+                    .child(tr("The master password cannot be recovered. Keep a backup of harbor.vault."))))
                 .child(self.messages()))).into_any_element()
     }
 
@@ -5753,9 +5893,9 @@ impl VaultUi {
         let (label, state, visible) = if confirmation {
             (
                 if self.auth_route == AuthRoute::PasswordChange {
-                    "Confirm new master password"
+                    tr("Confirm new master password")
                 } else {
-                    "Confirm password (12+ characters)"
+                    tr("Confirm password (12+ characters)")
                 },
                 &self.confirm,
                 self.confirm_visible,
@@ -5763,9 +5903,9 @@ impl VaultUi {
         } else {
             (
                 if self.auth_route == AuthRoute::PasswordChange {
-                    "New master password"
+                    tr("New master password")
                 } else {
-                    "Master password"
+                    tr("Master password")
                 },
                 &self.master,
                 self.master_visible,
@@ -5786,9 +5926,9 @@ impl VaultUi {
                     visible,
                     busy,
                     (if confirmation {
-                        "Toggle confirm password visibility"
+                        tr("Toggle confirm password visibility")
                     } else {
-                        "Toggle master password visibility"
+                        tr("Toggle master password visibility")
                     })
                     .into(),
                 )
@@ -5816,11 +5956,15 @@ impl VaultUi {
             .gap(px(design::SPACE_2))
             .text_size(px(design::FONT_BODY))
             .when(!self.status.is_empty(), |el| {
-                el.child(div().text_color(rgb(MUTED)).child(self.status.clone()))
+                el.child(div().text_color(rgb(MUTED)).child(tr_message(&self.status)))
             })
             // Before the vault opens, the error is a toast.
             .when(self.opened && !self.error.is_empty(), |el| {
-                el.child(div().text_color(rgb(0xa13333)).child(self.error.clone()))
+                el.child(
+                    div()
+                        .text_color(rgb(0xa13333))
+                        .child(tr_message(&self.error)),
+                )
             })
     }
 
@@ -5894,7 +6038,7 @@ impl VaultUi {
         match result {
             Ok(value) => {
                 if self.copy_to_clipboard(Zeroizing::new(value), window, cx) {
-                    self.toasts.copied("SSH field copied.");
+                    self.toasts.copied(tr("SSH field copied."));
                 }
             }
             Err(error) => self.error = error.to_string(),
@@ -5921,10 +6065,10 @@ impl VaultUi {
                 div()
                     .text_size(px(design::FONT_SECTION))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("SSH key"),
+                    .child(tr("SSH key")),
             )
             .child(detail_with(
-                "PRIVATE KEY",
+                tr("PRIVATE KEY"),
                 if self.revealed && can_reveal {
                     item.secret.clone()
                 } else {
@@ -5936,9 +6080,9 @@ impl VaultUi {
                         self.revealed,
                         !can_reveal,
                         if self.revealed {
-                            "Hide private key"
+                            tr("Hide private key")
                         } else {
-                            "Show private key"
+                            tr("Show private key")
                         }
                         .into(),
                     )
@@ -5954,7 +6098,7 @@ impl VaultUi {
                         }
                         cx.notify();
                     })),
-                    icon_button("copy-ssh-private", COPY, "Copy private key")
+                    icon_button("copy-ssh-private", COPY, tr("Copy private key"))
                         .disabled(!can_reveal)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.copy_ssh(SshField::Private, window, cx)
@@ -5967,10 +6111,10 @@ impl VaultUi {
                     .flex_col()
                     .gap(px(design::SPACE_3))
                     .child(detail_with(
-                        "PUBLIC KEY",
+                        tr("PUBLIC KEY"),
                         metadata.public_key,
                         vec![
-                            icon_button("copy-ssh-public", COPY, "Copy public key").on_click(
+                            icon_button("copy-ssh-public", COPY, tr("Copy public key")).on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.copy_ssh(SshField::Public, window, cx)
                                 }),
@@ -5978,20 +6122,19 @@ impl VaultUi {
                         ],
                     ))
                     .child(detail_with(
-                        "FINGERPRINT",
+                        tr("FINGERPRINT"),
                         metadata.fingerprint,
                         vec![
-                            icon_button("copy-ssh-fingerprint", COPY, "Copy fingerprint").on_click(
-                                cx.listener(|this, _, window, cx| {
+                            icon_button("copy-ssh-fingerprint", COPY, tr("Copy fingerprint"))
+                                .on_click(cx.listener(|this, _, window, cx| {
                                     this.copy_ssh(SshField::Fingerprint, window, cx)
-                                }),
-                            ),
+                                })),
                         ],
                     )),
                 Err(error) => div().child(
                     div()
                         .text_color(rgb(0xa13333))
-                        .child(format!("Key metadata unavailable: {error}")),
+                        .child(trf!("Key metadata unavailable: {error}")),
                 ),
             })
     }
@@ -6033,7 +6176,7 @@ impl VaultUi {
             format!("edit-reveal-{}", secret.key()).into(),
             editor.revealed_fields.contains(secret.key()),
             !self.editor_secret_allowed(editor, secret),
-            format!("Toggle {label} visibility").into(),
+            trf!("Toggle {label} visibility").into(),
         )
         .on_click(cx.listener(move |this, _, window, cx| {
             let Some(editor) = &this.editor else {
@@ -6170,7 +6313,7 @@ impl VaultUi {
             .py(px(design::SPACE_4))
             .border_t_1()
             .border_color(rgb(LINE))
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .flex()
             .flex_col()
             .gap(px(design::SPACE_2))
@@ -6183,22 +6326,22 @@ impl VaultUi {
                             primary_action(
                                 "save",
                                 if busy {
-                                    "Saving…"
+                                    tr("Saving…")
                                 } else if editor.original.archived
                                     && !self
                                         .backend
                                         .as_ref()
                                         .is_some_and(DesktopVault::has_archive_entitlement)
                                 {
-                                    "Unarchive and save"
+                                    tr("Unarchive and save")
                                 } else {
-                                    "Save item"
+                                    tr("Save item")
                                 },
                             )
                             .disabled(busy)
                             .on_click(cx.listener(|this, _, _, cx| this.save_editor(cx))),
                         )
-                        .child(action("cancel-edit", "Cancel").disabled(busy).on_click(
+                        .child(action("cancel-edit", tr("Cancel")).disabled(busy).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.cancel_editor(EditorExit::Details, window, cx)
                             }),
@@ -6206,19 +6349,19 @@ impl VaultUi {
                 )
             })
             .when(editor.confirm_discard.is_some(), |footer| {
-                footer.child("Discard unsaved changes?").child(
+                footer.child(tr("Discard unsaved changes?")).child(
                     div()
                         .flex()
                         .gap(px(design::SPACE_2))
                         .child(
-                            danger_action("discard", "Discard changes")
+                            danger_action("discard", tr("Discard changes"))
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.discard_editor(window, cx)
                                 })),
                         )
                         .child(
-                            primary_action("keep-editing", "Keep editing")
+                            primary_action("keep-editing", tr("Keep editing"))
                                 .disabled(busy)
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     if let Some(editor) = &mut this.editor {
@@ -6262,7 +6405,7 @@ impl VaultUi {
 
     fn reset_reprompt_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reprompt_visible = false;
-        self.reprompt = input(window, cx, "Master password", true);
+        self.reprompt = input(window, cx, tr("Master password"), true);
         self._reprompt_subscription =
             Some(
                 cx.subscribe_in(&self.reprompt, window, |this, state, event, window, cx| {
@@ -6363,7 +6506,7 @@ impl VaultUi {
                 }
                 window.open_dialog(cx, move |dialog, _, _| {
                     dialog
-                        .title("Master password confirmation")
+                        .title(tr("Master password confirmation"))
                         .w(px(520.))
                         .keyboard(false)
                         .close_button(false)
@@ -6392,16 +6535,16 @@ impl VaultUi {
             .flex()
             .flex_col()
             .gap(px(design::SPACE_4))
-            .child("This action is protected. To continue, please re-enter your master password to verify your identity.")
+            .child(tr("This action is protected. To continue, please re-enter your master password to verify your identity."))
             .child(field_with_input(
-                "Master password",
+                tr("Master password"),
                 &self.reprompt,
                 text_input(&self.reprompt).disabled(busy).suffix(
                     visibility_button(
                         "toggle-reprompt-password".into(),
                         self.reprompt_visible,
                         busy,
-                        "Toggle master password visibility".into(),
+                        tr("Toggle master password visibility").into(),
                     )
                     .on_click(cx.listener(|this, _, window, cx| {
                         if this.job.is_none()
@@ -6423,23 +6566,23 @@ impl VaultUi {
                     div()
                         .text_size(px(design::FONT_BODY))
                         .text_color(rgb(0xa13333))
-                        .child(self.error.clone()),
+                        .child(tr_message(&self.error)),
                 )
             })
-            .when(busy, |el| el.child("Working…"))
+            .when(busy, |el| el.child(tr("Working…")))
             .child(
                 div()
                     .flex()
                     .justify_end()
                     .gap(px(design::SPACE_2))
                     .child(
-                        primary_action("verify-item", "OK")
+                        primary_action("verify-item", tr("OK"))
                             .disabled(busy)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.verify_item(window, cx)),
                             ),
                     )
-                    .child(action("cancel-reprompt", "Cancel").on_click(cx.listener(
+                    .child(action("cancel-reprompt", tr("Cancel")).on_click(cx.listener(
                         |this, _, window, cx| {
                             this.cancel_reprompt(window, cx);
                         },
@@ -6450,8 +6593,8 @@ impl VaultUi {
                     .as_ref()
                     .is_some_and(|editor| editor.confirm_discard.is_some()),
                 |el| {
-                    el.child("Discard the unsaved draft? It stays hidden until you verify again.")
-                        .child(danger_action("discard-protected", "Discard changes").on_click(
+                    el.child(tr("Discard the unsaved draft? It stays hidden until you verify again."))
+                        .child(danger_action("discard-protected", tr("Discard changes")).on_click(
                             cx.listener(|this, _, window, cx| {
                                 this.editor = None;
                                 this.select_item(None);
@@ -6459,7 +6602,7 @@ impl VaultUi {
                                 cx.notify();
                             }),
                         ))
-                        .child(action("keep-protected", "Keep draft").on_click(cx.listener(
+                        .child(action("keep-protected", tr("Keep draft")).on_click(cx.listener(
                             |this, _, _, cx| {
                                 if let Some(editor) = &mut this.editor {
                                     editor.confirm_discard = None;
@@ -6480,7 +6623,7 @@ impl VaultUi {
         };
         let fields = match backend.custom_fields(&item.id) {
             Ok(fields) => fields,
-            Err(error) => return content.child(format!("Custom fields: {error:#}")),
+            Err(error) => return content.child(trf!("Custom fields: {error:#}")),
         };
         if !fields.is_empty() {
             content = content.child(
@@ -6488,13 +6631,14 @@ impl VaultUi {
                     .text_size(px(design::FONT_SECTION))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .mt(px(design::SPACE_3))
-                    .child("Custom fields"),
+                    .child(tr("Custom fields")),
             );
         }
         for (index, field) in fields.iter().enumerate() {
             if field.kind == FieldType::Unsupported {
-                content =
-                    content.child("Unsupported custom field retained in the encrypted record.");
+                content = content.child(tr(
+                    "Unsupported custom field retained in the encrypted record.",
+                ));
                 continue;
             }
             let hidden = field.kind == FieldType::Hidden;
@@ -6502,12 +6646,12 @@ impl VaultUi {
             let can_count = hidden && revealed && field.can_copy() && backend.can_reveal(&item.id);
             let counted = self.counted_custom_fields.contains(&index);
             let label = if field.kind == FieldType::Linked {
-                format!("Linked: {}", field.name)
+                trf!("Linked: {}", field.name)
             } else {
                 field.name.clone()
             };
             let value = match field.kind {
-                FieldType::Linked => field.linked_label(item.kind).to_owned(),
+                FieldType::Linked => tr(field.linked_label(item.kind)).to_owned(),
                 FieldType::Hidden if !revealed => {
                     if field.value.as_ref().is_some_and(|value| value.is_empty()) {
                         String::new()
@@ -6576,9 +6720,9 @@ impl VaultUi {
                                     format!("custom-count-{index}"),
                                     "icons/row-hashtag.svg",
                                     if counted {
-                                        "Hide character count"
+                                        tr("Hide character count")
                                     } else {
-                                        "Show character count"
+                                        tr("Show character count")
                                     },
                                 )
                                 .on_click(cx.listener(
@@ -6606,7 +6750,7 @@ impl VaultUi {
                                     format!("custom-reveal-{index}").into(),
                                     revealed,
                                     false,
-                                    if revealed { "Hide" } else { "Show" }.into(),
+                                    if revealed { tr("Hide") } else { tr("Show") }.into(),
                                 )
                                 .on_click(cx.listener(
                                     move |this, _, _, cx| {
@@ -6629,8 +6773,8 @@ impl VaultUi {
                         })
                         .when(field.can_copy(), |el| {
                             el.child(
-                                icon_button(format!("custom-copy-{index}"), COPY, "Copy").on_click(
-                                    cx.listener(move |this, _, window, cx| {
+                                icon_button(format!("custom-copy-{index}"), COPY, tr("Copy"))
+                                    .on_click(cx.listener(move |this, _, window, cx| {
                                         if this.job.is_some()
                                             || this.selected.as_deref() != Some(copy_id.as_str())
                                         {
@@ -6659,7 +6803,7 @@ impl VaultUi {
                                         match result {
                                             Ok((value, hidden)) => {
                                                 if this.copy_to_clipboard(value, window, cx) {
-                                                    this.toasts.copied("Custom field copied.");
+                                                    this.toasts.copied(tr("Custom field copied."));
                                                 }
                                                 if hidden {
                                                     this.record_selected_event(Some(
@@ -6670,8 +6814,7 @@ impl VaultUi {
                                             Err(error) => this.error = format!("{error:#}"),
                                         }
                                         cx.notify();
-                                    }),
-                                ),
+                                    })),
                             )
                         }),
                 );
@@ -6698,7 +6841,11 @@ impl VaultUi {
                                     .w(px(28.))
                                     .flex_shrink_0()
                                     .py(px(design::SPACE_1))
-                                    .bg(rgb(if offset % 2 == 0 { 0xe6e9ef } else { 0xffffff }))
+                                    .bg(rgb(if offset % 2 == 0 {
+                                        0xe6e9ef
+                                    } else {
+                                        design::BACKGROUND
+                                    }))
                                     .font_family("Consolas")
                                     .child(
                                         div()
@@ -6725,7 +6872,7 @@ impl VaultUi {
         let mut content = div().flex().flex_col().gap(px(design::SPACE_3));
         let mut section = "";
         if details.kind() == Kind::Card {
-            section = "Card details";
+            section = tr("Card details");
             content = content.child(
                 div()
                     .text_size(px(design::FONT_SECTION))
@@ -6777,7 +6924,7 @@ impl VaultUi {
                         div()
                             .text_size(px(design::FONT_CAPTION))
                             .text_color(rgb(MUTED))
-                            .child(field.label),
+                            .child(tr(field.label)),
                     )
                     .child(
                         div()
@@ -6801,7 +6948,7 @@ impl VaultUi {
                                         format!("reveal-{key}").into(),
                                         !hidden,
                                         false,
-                                        if hidden { "Show" } else { "Hide" }.into(),
+                                        if hidden { tr("Show") } else { tr("Hide") }.into(),
                                     )
                                     .on_click(cx.listener(
                                         move |this, _, _, cx| {
@@ -6822,40 +6969,48 @@ impl VaultUi {
                                 )
                             })
                             .when(details.can_copy(key), |el| {
-                                el.child(icon_button(format!("copy-{key}"), COPY, "Copy").on_click(
-                                    cx.listener(move |this, _, window, cx| {
-                                        if this.job.is_some()
-                                            || !this.selected.as_ref().is_some_and(|id| {
-                                                this.backend
-                                                    .as_ref()
-                                                    .is_some_and(|backend| backend.can_reveal(id))
-                                            })
-                                        {
-                                            return;
-                                        }
-                                        if let Some(value) = this
-                                            .selected
-                                            .as_ref()
-                                            .and_then(|id| {
-                                                this.data.items.iter().find(|item| &item.id == id)
-                                            })
-                                            .and_then(|item| item.details.as_ref())
-                                            .and_then(|details| {
-                                                details.copy_value(key, chrono::Local::now().year())
-                                            })
-                                        {
-                                            if this.copy_to_clipboard(
-                                                Zeroizing::new(value.to_string()),
-                                                window,
-                                                cx,
-                                            ) {
-                                                this.toasts.copied("Field copied.");
+                                el.child(
+                                    icon_button(format!("copy-{key}"), COPY, tr("Copy")).on_click(
+                                        cx.listener(move |this, _, window, cx| {
+                                            if this.job.is_some()
+                                                || !this.selected.as_ref().is_some_and(|id| {
+                                                    this.backend.as_ref().is_some_and(|backend| {
+                                                        backend.can_reveal(id)
+                                                    })
+                                                })
+                                            {
+                                                return;
                                             }
-                                            this.record_field_copy(key);
-                                        }
-                                        cx.notify();
-                                    }),
-                                ))
+                                            if let Some(value) = this
+                                                .selected
+                                                .as_ref()
+                                                .and_then(|id| {
+                                                    this.data
+                                                        .items
+                                                        .iter()
+                                                        .find(|item| &item.id == id)
+                                                })
+                                                .and_then(|item| item.details.as_ref())
+                                                .and_then(|details| {
+                                                    details.copy_value(
+                                                        key,
+                                                        chrono::Local::now().year(),
+                                                    )
+                                                })
+                                            {
+                                                if this.copy_to_clipboard(
+                                                    Zeroizing::new(value.to_string()),
+                                                    window,
+                                                    cx,
+                                                ) {
+                                                    this.toasts.copied(tr("Field copied."));
+                                                }
+                                                this.record_field_copy(key);
+                                            }
+                                            cx.notify();
+                                        }),
+                                    ),
+                                )
                             }),
                     ),
             );
@@ -6870,7 +7025,7 @@ impl VaultUi {
         let Some(backend) = &self.backend else { return };
         match backend.trash_ids() {
             Ok(ids) if !ids.is_empty() => {
-                let name = format!(
+                let name = trf!(
                     "Permanently delete all {} items currently loaded in this personal Trash, including items hidden by search. This cannot be undone.",
                     ids.len()
                 );
@@ -6903,7 +7058,7 @@ impl VaultUi {
         cx: &mut Context<Self>,
     ) {
         self.delete_confirmation = Some(target.clone());
-        let password = input(window, cx, "Master password", true);
+        let password = input(window, cx, tr("Master password"), true);
         let bulk = matches!(target, DeleteTarget::Trash(_));
         let weak = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, _| {
@@ -6913,12 +7068,12 @@ impl VaultUi {
             let target_cancel = target.clone();
             let password_accept = password.clone();
             let password_cancel = password.clone();
-            dialog.title(if bulk {"Empty personal Trash?"} else {"Delete attachment?"}).w(px(520.))
+            dialog.title(if bulk {tr("Empty personal Trash?")} else {tr("Delete attachment?")}).w(px(520.))
                 .child(div().flex().flex_col().gap(px(design::SPACE_3))
                     .child(name.clone())
-                    .when(!bulk, |el| el.child("This attachment will be permanently deleted. This action cannot be undone."))
-                    .when(requires_password, |el| el.child("Enter your master password to delete protected items.").child(field("Master password", &password, false))))
-                .ask(if bulk {"Empty trash"} else {"Delete attachment"}, "Cancel", true)
+                    .when(!bulk, |el| el.child(tr("This attachment will be permanently deleted. This action cannot be undone.")))
+                    .when(requires_password, |el| el.child(tr("Enter your master password to delete protected items.")).child(field(tr("Master password"), &password, false))))
+                .ask(if bulk {tr("Empty trash")} else {tr("Delete attachment")}, tr("Cancel"), true)
 .on_ok(move |_, window, cx| {if let Err(error) = accept.update(cx, |this, cx| {let secret = Zeroizing::new(password_accept.read(cx).value().to_string());
                         password_accept.update(cx, |state,cx|state.set_value("",window,cx));
                         this.accept_delete_target(&target, secret, cx);
@@ -6991,6 +7146,31 @@ impl VaultUi {
         }
     }
 
+    fn item_dates(&self, item: &Item) -> Option<gpui::Div> {
+        let rows = match self.backend.as_ref()?.item_dates(&item.id) {
+            Ok(dates) => [
+                (tr("Last edited"), dates.edited),
+                (tr("Created"), dates.created),
+                (tr("Password updated"), dates.password),
+            ]
+            .into_iter()
+            .filter_map(|(label, at)| Some(format!("{label}: {}", medium_date(at?))))
+            .collect(),
+            Err(error) => vec![tr_message(&format!("{error:#}"))],
+        };
+        (!rows.is_empty()).then(|| {
+            section(
+                tr("Item history"),
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(design::SPACE_1))
+                    .text_size(px(design::FONT_CAPTION))
+                    .text_color(rgb(MUTED))
+                    .children(rows),
+            )
+        })
+    }
     fn details(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self
             .job
@@ -7004,14 +7184,14 @@ impl VaultUi {
                 .flex()
                 .flex_col()
                 .gap(px(design::SPACE_4))
-                .when(self.editor.is_none(), |el| el.child("Working…"))
+                .when(self.editor.is_none(), |el| el.child(tr("Working…")))
                 .when(
                     self.job
                         .as_ref()
                         .is_some_and(|job| matches!(job.kind, JobKind::VerifyItem)),
                     |el| {
                         el.child(
-                            action("cancel-verification", "Cancel verification").on_click(
+                            action("cancel-verification", tr("Cancel verification")).on_click(
                                 cx.listener(|this, _, _, cx| {
                                     if let Some(job) = &mut this.job {
                                         job.cancel_verification = true;
@@ -7040,10 +7220,10 @@ impl VaultUi {
                 || self.data.items.iter().any(|item| item.id == source_id)
             {
                 match self.backend.as_ref().map(|backend|backend.item_access(source_id)) {
-                    Some(harbor_vault::server::ItemAccess::PasswordRequired)=>return div().child("Master password confirmation is required.").into_any_element(),
+                    Some(harbor_vault::server::ItemAccess::PasswordRequired)=>return div().child(tr("Master password confirmation is required.")).into_any_element(),
                     Some(harbor_vault::server::ItemAccess::Allowed) if editor.clone_source.is_none() || self.backend.as_ref().is_some_and(|backend|backend.can_clone(source_id))=>{},
-                    _=>return div().flex().flex_col().gap(px(design::SPACE_4)).child("This item's verification policy is unsupported. The draft remains hidden.")
-                        .child(action("discard-unsupported","Discard draft").on_click(cx.listener(|this,_,_,cx|{this.editor=None;this.select_item(None);cx.notify();}))).into_any_element(),
+                    _=>return div().flex().flex_col().gap(px(design::SPACE_4)).child(tr("This item's verification policy is unsupported. The draft remains hidden."))
+                        .child(action("discard-unsupported",tr("Discard draft")).on_click(cx.listener(|this,_,_,cx|{this.editor=None;this.select_item(None);cx.notify();}))).into_any_element(),
                 }
             }
             return self.editor(editor, cx);
@@ -7061,19 +7241,23 @@ impl VaultUi {
             .map(|backend| backend.item_access(&item.id));
         if item.decryption_failure {
             return div()
-                .child("This item could not be decrypted. Sync your vault to try again.")
+                .child(tr(
+                    "This item could not be decrypted. Sync your vault to try again.",
+                ))
                 .into_any_element();
         }
         match access {
             Some(harbor_vault::server::ItemAccess::PasswordRequired) => {
                 return div()
-                    .child("Master password confirmation is required.")
+                    .child(tr("Master password confirmation is required."))
                     .into_any_element();
             }
             Some(harbor_vault::server::ItemAccess::Allowed) => {}
             _ => {
                 return div()
-                    .child("This item is missing or has an unsupported verification policy.")
+                    .child(tr(
+                        "This item is missing or has an unsupported verification policy.",
+                    ))
                     .into_any_element();
             }
         }
@@ -7086,14 +7270,14 @@ impl VaultUi {
             .flex_col()
             .gap(px(design::SPACE_4))
             .when(item.archived && self.remote && !self.backend.as_ref().is_some_and(DesktopVault::has_archive_entitlement), |el| {
-                el.child("Archiving is no longer included in this account. You can unarchive this item; saving edits will also unarchive it.")
+                el.child(tr("Archiving is no longer included in this account. You can unarchive this item; saving edits will also unarchive it."))
             })
             .when(
                 matches!(item.kind, Kind::Card | Kind::Identity)
                     && item.details.is_none()
                     && can_reveal,
                 |el| {
-                    el.child("Legacy private value. This item keeps the earlier free-text format.")
+                    el.child(tr("Legacy private value. This item keeps the earlier free-text format."))
                 },
             )
             .when(item.kind == Kind::Note && !item.notes.is_empty(), |el| {
@@ -7107,23 +7291,24 @@ impl VaultUi {
                 && (!item.username.is_empty() || !item.secret.is_empty()
                     || item.kind != Kind::Note && !can_reveal
                     || item.kind == Kind::Login && item.totp.as_ref().is_some_and(|seed| !seed.is_empty())),
-                |el| el.child(section("Credentials", self.credential_details(item,can_reveal,cx))))
+                |el| el.child(section(tr("Credentials"), self.credential_details(item,can_reveal,cx))))
             .when(!can_reveal, |el| {
-                el.child("Password access is restricted by the server.")
+                el.child(tr("Password access is restricted by the server."))
             })
             .when_some(item.details.as_ref(), |el, details| {
                 el.child(self.structured_details(details, cx))
             })
-            .when(item.kind == Kind::Login && item.uri_rows().iter().any(|row| !row.uri.is_empty()), |el| el.child(section("Websites", self.website_details(item,cx))))
+            .when(item.kind == Kind::Login && item.uri_rows().iter().any(|row| !row.uri.is_empty()), |el| el.child(section(tr("Websites"), self.website_details(item,cx))))
             .when(item.kind != Kind::Login && !item.uri.is_empty(), |el| {
-                el.child(detail("URL", item.uri.clone()))
+                el.child(detail(tr("URL"), item.uri.clone()))
             })
             .child(self.custom_field_details(item, cx))
             .child(self.attachment_details(item, cx))
+            .children(self.item_dates(item))
             .when(can_reveal, |el| {
                 match self.backend.as_ref().map(|backend|backend.password_history(&item.id)) {
-                    Some(Ok(rows)) if !rows.is_empty()=>el.child(action("password-history","Password history").on_click(cx.listener(|this,_,window,cx|this.open_password_history(window,cx)))),
-                    Some(Err(error))=>el.child(div().text_color(rgb(0xa13333)).child(format!("Password history unavailable: {error:#}"))),
+                    Some(Ok(rows)) if !rows.is_empty()=>el.child(action("password-history",tr("Password history")).on_click(cx.listener(|this,_,window,cx|this.open_password_history(window,cx)))),
+                    Some(Err(error))=>el.child(div().text_color(rgb(0xa13333)).child(trf!("Password history unavailable: {error:#}"))),
                     _=>el,
                 }
             })
@@ -7155,6 +7340,12 @@ fn nav_icon(label: &str) -> gpui_component::Icon {
         _ => "icons/nav-vaults.svg",
     };
     gpui_component::Icon::default().path(path)
+}
+
+fn medium_date(at: chrono::DateTime<chrono::Utc>) -> String {
+    at.with_timezone(&chrono::Local)
+        .format("%b %e, %Y, %I:%M:%S %p")
+        .to_string()
 }
 
 /// A titled group in the item details.
@@ -7190,7 +7381,7 @@ fn selected_count(count: usize) -> gpui::Div {
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rgb(design::HEADING))
         .child(if count == 0 {
-            "Select all".into()
+            tr("Select all").into()
         } else {
             format!("{count} selected")
         })
@@ -7198,10 +7389,10 @@ fn selected_count(count: usize) -> gpui::Div {
 
 fn nav_style(cx: &App) -> ButtonCustomVariant {
     ButtonCustomVariant::new(cx)
-        .color(rgb(design::NAV).into())
+        .color(fill(design::NAV).into())
         .foreground(rgb(0xffffff).into())
-        .hover(rgb(design::NAV_SELECTED).into())
-        .active(rgb(design::NAV_SELECTED).into())
+        .hover(fill(design::NAV_SELECTED).into())
+        .active(fill(design::NAV_SELECTED).into())
 }
 
 /// Maps a remembered or saved server address onto one of the sign-in choices.
@@ -7213,7 +7404,8 @@ fn server_choice_of(address: &str) -> &'static str {
     }
 }
 fn count_label(count: usize, noun: &str) -> String {
-    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+    let noun = format!("{noun}{}", if count == 1 { "" } else { "s" });
+    harbor_vault::locale::translate_format(&format!("{{}} {noun}"), format!("{count} {noun}"))
 }
 fn uri_match_value(value: Option<i64>) -> SharedString {
     value.map_or_else(|| "default".into(), |value| value.to_string().into())
@@ -7263,6 +7455,7 @@ fn field_label(label: impl Into<SharedString>) -> gpui::Div {
         .text_size(px(design::FONT_LABEL))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(rgb(design::HEADING))
+        .whitespace_nowrap()
         .child(label.into())
 }
 fn field_with_input(
@@ -7319,18 +7512,18 @@ impl VaultUi {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> UriInput {
-        let state = input(window, cx, "Website (URI)", false);
+        let state = input(window, cx, tr("Website (URI)"), false);
         state.update(cx, |state, cx| {
             state.set_value(original.uri.clone(), window, cx)
         });
         let mut choices: Vec<FormChoice> = [
-            ("default", "Default (Base domain)"),
-            ("0", "Base domain"),
-            ("1", "Host"),
-            ("3", "Exact"),
-            ("5", "Never"),
-            ("2", "Starts with (advanced)"),
-            ("4", "Regular expression (advanced)"),
+            ("default", tr("Default (Base domain)")),
+            ("0", tr("Base domain")),
+            ("1", tr("Host")),
+            ("3", tr("Exact")),
+            ("5", tr("Never")),
+            ("2", tr("Starts with (advanced)")),
+            ("4", tr("Regular expression (advanced)")),
         ]
         .into_iter()
         .map(|(value, label)| FormChoice {
@@ -7344,7 +7537,7 @@ impl VaultUi {
         {
             choices.push(FormChoice {
                 value: value.to_string().into(),
-                label: format!("Unknown ({value}) — keep current").into(),
+                label: trf!("Unknown ({value}) — keep current").into(),
             });
         }
         let selected = uri_match_value(original.match_detection);
@@ -7406,17 +7599,17 @@ impl VaultUi {
             });
             let weak = cx.entity().downgrade();
             let label = if value == 2 {
-                "Starts with"
+                tr("Starts with")
             } else {
-                "Regular expression"
+                tr("Regular expression")
             };
             window.open_dialog(cx, move |dialog, _, _| {
                 let accept = weak.clone(); let cancel = weak.clone();
-                dialog.title("Warning").w(px(560.))
+                dialog.title(tr("Warning")).w(px(560.))
                     .child(div().flex().flex_col().gap(px(design::SPACE_3))
-                        .child(format!("\"{label}\" is an advanced option with increased risk of exposing credentials."))
-                        .child(text_link("uri-match-help", "More about match detection").on_click(|_, _, cx| cx.open_url("https://bitwarden.com/help/uri-match-detection/"))))
-                    .ask("Continue", "Cancel", false).on_ok(move |_, window, cx| {if let Err(error) = accept.update(cx, |this, cx| this.finish_uri_match(true, window, cx)) { eprintln!("URI match view closed: {error}"); }
+                        .child(trf!("\"{label}\" is an advanced option with increased risk of exposing credentials."))
+                        .child(text_link("uri-match-help", tr("More about match detection")).on_click(|_, _, cx| cx.open_url("https://bitwarden.com/help/uri-match-detection/"))))
+                    .ask(tr("Continue"), tr("Cancel"), false).on_ok(move |_, window, cx| {if let Err(error) = accept.update(cx, |this, cx| this.finish_uri_match(true, window, cx)) { eprintln!("URI match view closed: {error}"); }
                         true
                     })
                     .on_cancel(move |_, window, cx| {
@@ -7573,7 +7766,7 @@ impl VaultUi {
         window.open_dialog(cx, move |dialog, _, _| {
             let cancel = owner.clone();
             dialog
-                .title("Generator")
+                .title(tr("Generator"))
                 .w(px(820.))
                 .keyboard(false)
                 .child(body.clone())
@@ -7796,12 +7989,12 @@ impl VaultUi {
                         settings.selected = generator_preferences::GeneratorType::Password;
                     }
                     let mut options = self.generator.password;
-                    options.length = number(&self.generator.length, "Length", cx)?;
+                    options.length = number(&self.generator.length, tr("Length"), cx)?;
                     options.min_numbers =
-                        number(&self.generator.min_numbers, "Minimum numbers", cx)?;
+                        number(&self.generator.min_numbers, tr("Minimum numbers"), cx)?;
                     options.min_special = number(
                         &self.generator.min_special,
-                        "Minimum special characters",
+                        tr("Minimum special characters"),
                         cx,
                     )?;
                     let length = options.effective_length()?;
@@ -7823,7 +8016,7 @@ impl VaultUi {
                         settings.selected = generator_preferences::GeneratorType::Password;
                     }
                     let mut options = self.generator.passphrase.clone();
-                    options.words = number(&self.generator.words, "Number of words", cx)?;
+                    options.words = number(&self.generator.words, tr("Number of words"), cx)?;
                     options.separator = self.generator.separator.read(cx).value().to_string();
                     if constrained {
                         options = policy.apply_passphrase(&options);
@@ -8011,7 +8204,7 @@ impl VaultUi {
                 TabBar::new("generator-tabs")
                     .underline()
                     .selected_index(self.generator_tab)
-                    .children(["Generator", "History"].map(|label| Tab::new().label(label)))
+                    .children([tr("Generator"), tr("History")].map(|label| Tab::new().label(label)))
                     .on_click(
                         cx.listener(|this, index, _, cx| this.change_generator_tab(*index, cx)),
                     ),
@@ -8058,7 +8251,7 @@ impl VaultUi {
                 ),
                 (
                     GeneratorToggle::AvoidAmbiguous,
-                    "Avoid ambiguous characters",
+                    tr("Avoid ambiguous characters"),
                     self.generator.password.avoid_ambiguous,
                 ),
             ]
@@ -8066,12 +8259,12 @@ impl VaultUi {
             vec![
                 (
                     GeneratorToggle::Capitalize,
-                    "Capitalize",
+                    tr("Capitalize"),
                     self.generator.passphrase.capitalize,
                 ),
                 (
                     GeneratorToggle::IncludeNumber,
-                    "Include number",
+                    tr("Include number"),
                     self.generator.passphrase.include_number,
                 ),
             ]
@@ -8079,12 +8272,12 @@ impl VaultUi {
             vec![
                 (
                     GeneratorToggle::WordCapitalize,
-                    "Capitalize",
+                    tr("Capitalize"),
                     self.generator.word_capitalize,
                 ),
                 (
                     GeneratorToggle::WordIncludeNumber,
-                    "Include number",
+                    tr("Include number"),
                     self.generator.word_include_number,
                 ),
             ]
@@ -8095,7 +8288,7 @@ impl VaultUi {
             .max_w(px(820.))
             .w_full()
             .p(px(design::SPACE_6))
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .border_1()
             .border_color(rgb(LINE))
             .rounded(px(design::PANEL_RADIUS))
@@ -8106,9 +8299,9 @@ impl VaultUi {
                 div().flex().child(
                     segments().children(
                         [
-                            (GeneratorMode::Password, "Password"),
-                            (GeneratorMode::Passphrase, "Passphrase"),
-                            (GeneratorMode::Username, "Username"),
+                            (GeneratorMode::Password, tr("Password")),
+                            (GeneratorMode::Passphrase, tr("Passphrase")),
+                            (GeneratorMode::Username, tr("Username")),
                         ]
                         .into_iter()
                         .filter(|(mode, _)| {
@@ -8148,7 +8341,7 @@ impl VaultUi {
                             .overflow_y_scroll()
                             .whitespace_normal()
                             .child(if self.generated.is_empty() {
-                                "No value generated".into()
+                                tr("No value generated").into()
                             } else {
                                 self.generated.to_string()
                             }),
@@ -8158,7 +8351,7 @@ impl VaultUi {
                             .mt(px(design::SPACE_2))
                             .text_size(px(design::FONT_BODY))
                             .text_color(rgb(MUTED))
-                            .child(format!("Length: {}", self.generated.chars().count())),
+                            .child(trf!("Length: {}", self.generated.chars().count())),
                     ),
             )
             .child(
@@ -8167,7 +8360,7 @@ impl VaultUi {
                     .flex_wrap()
                     .gap(px(design::SPACE_2))
                     .child(
-                        primary_action("generate", "Regenerate")
+                        primary_action("generate", tr("Regenerate"))
                             .disabled(self.forwarder_selected(cx) && self.forwarder.busy())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if this.forwarder_selected(cx) {
@@ -8181,11 +8374,11 @@ impl VaultUi {
                         action(
                             "copy-generated",
                             if password {
-                                "Copy password"
+                                tr("Copy password")
                             } else if passphrase {
-                                "Copy passphrase"
+                                tr("Copy passphrase")
                             } else {
-                                "Copy username"
+                                tr("Copy username")
                             },
                         )
                         .disabled(self.generated.is_empty() || !self.generator_error.is_empty())
@@ -8198,7 +8391,7 @@ impl VaultUi {
                                 window,
                                 cx,
                             ) {
-                                this.toasts.copied("Generated value copied.");
+                                this.toasts.copied(tr("Generated value copied."));
                             }
                             cx.notify();
                         })),
@@ -8215,14 +8408,14 @@ impl VaultUi {
                 div()
                     .text_size(px(design::FONT_SECTION))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child("Options"),
+                    .child(tr("Options")),
             )
             .when(self.generator_policy != Default::default(), |el| {
                 el.child(
                     div()
                         .text_size(px(design::FONT_BODY))
                         .text_color(rgb(MUTED))
-                        .child("Some generator options are set by your organization."),
+                        .child(tr("Some generator options are set by your organization.")),
                 )
             })
             .when(!self.generator_settings_error.is_empty(), |el| {
@@ -8240,16 +8433,16 @@ impl VaultUi {
                 )
             })
             .when(password, |el| {
-                el.child(field("Length (5–128)", &self.generator.length, false))
+                el.child(field(tr("Length (5–128)"), &self.generator.length, false))
             })
             .when(passphrase, |el| {
                 el.child(field(
-                    "Number of words (3–20)",
+                    tr("Number of words (3–20)"),
                     &self.generator.words,
                     false,
                 ))
                 .child(field(
-                    "Word separator (empty or one character)",
+                    tr("Word separator (empty or one character)"),
                     &self.generator.separator,
                     false,
                 ))
@@ -8260,14 +8453,14 @@ impl VaultUi {
                         .flex()
                         .flex_col()
                         .gap(px(design::SPACE_2))
-                        .child(field_label("Type"))
+                        .child(field_label(tr("Type")))
                         .child(select_input(&self.generator.username_type).w_full()),
                 )
                 .when(username_type == "forwarder", |el| {
                     el.child(self.forwarder_fields(cx))
                 })
                 .when(username_type == "plus", |el| {
-                    el.child(field("Email", &self.generator.email, false))
+                    el.child(field(tr("Email"), &self.generator.email, false))
                 })
                 .when(username_type == "catchall", |el| {
                     el.child(
@@ -8275,12 +8468,15 @@ impl VaultUi {
                             .flex()
                             .flex_col()
                             .gap(px(design::SPACE_2))
-                            .child("Catch-all type")
-                            .children([(false, "Random"), (true, "Website name")].into_iter().map(
-                                |(website, label)| {
-                                    let focus =
-                                        self.generator.catchall_focus[usize::from(website)].clone();
-                                    div()
+                            .child(tr("Catch-all type"))
+                            .children(
+                                [(false, tr("Random")), (true, tr("Website name"))]
+                                    .into_iter()
+                                    .map(|(website, label)| {
+                                        let focus = self.generator.catchall_focus
+                                            [usize::from(website)]
+                                        .clone();
+                                        div()
                                         .id(SharedString::from(format!("catchall-focus-{label}")))
                                         .track_focus(
                                             &focus.tab_stop(
@@ -8329,10 +8525,10 @@ impl VaultUi {
                                                 this.regenerate(window, cx);
                                             })),
                                         )
-                                },
-                            )),
+                                    }),
+                            ),
                     )
-                    .child(field("Domain name", &self.generator.domain, false))
+                    .child(field(tr("Domain name"), &self.generator.domain, false))
                     .when(
                         self.generator.catchall_website
                             && self
@@ -8344,7 +8540,7 @@ impl VaultUi {
                                 div()
                                     .text_size(px(design::FONT_BODY))
                                     .text_color(rgb(MUTED))
-                                    .child("Add a URL to the Login to use Website name."),
+                                    .child(tr("Add a URL to the Login to use Website name.")),
                             )
                         },
                     )
@@ -8374,12 +8570,12 @@ impl VaultUi {
                         .flex()
                         .gap(px(design::SPACE_4))
                         .child(div().flex_1().min_w_0().flex().flex_col().child(field(
-                            "Minimum numbers (0–9)",
+                            tr("Minimum numbers (0–9)"),
                             &self.generator.min_numbers,
                             false,
                         )))
                         .child(div().flex_1().min_w_0().flex().flex_col().child(field(
-                            "Minimum special characters (0–9)",
+                            tr("Minimum special characters (0–9)"),
                             &self.generator.min_special,
                             false,
                         ))),
@@ -8443,7 +8639,7 @@ impl VaultUi {
         match result {
             Ok(value) => {
                 if self.copy_to_clipboard(value, window, cx) {
-                    self.toasts.copied("Generated credential copied.");
+                    self.toasts.copied(tr("Generated credential copied."));
                 }
             }
             Err(error) => {
@@ -8505,9 +8701,9 @@ impl VaultUi {
         let owner = cx.entity().downgrade();
         window.open_dialog(cx,move|dialog,_,_| {
             let accept=owner.clone();let cancel=owner.clone();let close=owner.clone();
-            dialog.title("Clear generator history?").w(px(520.))
-                .child("All generated credentials in this account's history on this device will be removed. This cannot be undone.")
-                .ask("Clear history", "Cancel", true).on_ok(move|_,_,cx|match accept.update(cx,|this,cx|this.clear_generated_history(generation,cx)){Ok(close)=>close,Err(error)=>{eprintln!("Generator history confirmation closed: {error}");false}})
+            dialog.title(tr("Clear generator history?")).w(px(520.))
+                .child(tr("All generated credentials in this account's history on this device will be removed. This cannot be undone."))
+                .ask(tr("Clear history"), tr("Cancel"), true).on_ok(move|_,_,cx|match accept.update(cx,|this,cx|this.clear_generated_history(generation,cx)){Ok(close)=>close,Err(error)=>{eprintln!("Generator history confirmation closed: {error}");false}})
                 .on_cancel(move|_,_,cx|cancel.update(cx,|this,cx| {
                     if this.generated_history_generation!=generation||!this.generated_history_confirm{return false;}
                     this.generated_history_confirm=false;cx.notify();true
@@ -8525,7 +8721,7 @@ impl VaultUi {
 
     fn generated_history_view(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         if self.job.is_some() {
-            return div().child("Working…").into_any_element();
+            return div().child(tr("Working…")).into_any_element();
         }
         let result = self
             .generated_history_backend()
@@ -8539,11 +8735,11 @@ impl VaultUi {
                 .flex()
                 .flex_col()
                 .gap(px(design::SPACE_2))
-                .child("Nothing to show")
+                .child(tr("Nothing to show"))
                 .child(
                     div()
                         .text_color(rgb(MUTED))
-                        .child("Nothing generated recently."),
+                        .child(tr("Nothing generated recently.")),
                 )
                 .into_any_element(),
             Ok(rows) => div()
@@ -8587,7 +8783,7 @@ impl VaultUi {
                                 .rounded(px(design::CONTROL_RADIUS))
                                 .border_1()
                                 .border_color(rgb(LINE))
-                                .bg(rgb(0xffffff))
+                                .bg(surface())
                                 .child(
                                     div()
                                         .flex_1()
@@ -8612,7 +8808,7 @@ impl VaultUi {
                                     icon_button(
                                         format!("copy-generated-history-{index}"),
                                         COPY,
-                                        row.copy_label(),
+                                        tr(row.copy_label()),
                                     )
                                     .on_click(cx.listener(
                                         move |this, _, window, cx| {
@@ -8631,7 +8827,7 @@ impl VaultUi {
                 .into_any_element(),
             Err(error) => div()
                 .text_color(rgb(0xa13333))
-                .child(format!("Generator history is unavailable: {error:#}"))
+                .child(trf!("Generator history is unavailable: {error:#}"))
                 .into_any_element(),
         };
         div()
@@ -8649,7 +8845,7 @@ impl VaultUi {
             })
             .child(
                 div().flex().child(
-                    danger_outline("clear-generated-history", "Clear history")
+                    danger_outline("clear-generated-history", tr("Clear history"))
                         .disabled(!can_clear)
                         .on_click(cx.listener(|this, _, window, cx| {
                             this.request_clear_generated_history(window, cx)
@@ -8687,7 +8883,7 @@ impl VaultUi {
         window.open_dialog(cx, move |dialog, _, _| {
             let close = owner.clone();
             dialog
-                .title("Password history")
+                .title(tr("Password history"))
                 .w(px(680.))
                 .keyboard(false)
                 .child(body.clone())
@@ -8741,7 +8937,7 @@ impl VaultUi {
         match value {
             Ok(value) => {
                 if self.copy_to_clipboard(value, window, cx) {
-                    self.toasts.copied("Password copied.");
+                    self.toasts.copied(tr("Password copied."));
                 }
             }
             Err(error) => {
@@ -8772,7 +8968,7 @@ impl VaultUi {
             Ok(rows) if rows.is_empty() => div()
                 .p(px(design::SPACE_4))
                 .text_color(rgb(MUTED))
-                .child("No passwords in this list.")
+                .child(tr("No passwords in this list."))
                 .into_any_element(),
             Ok(rows) => div()
                 .flex()
@@ -8798,14 +8994,7 @@ impl VaultUi {
                             ))
                         })
                         .collect::<Vec<_>>();
-                    let date = row
-                        .last_used
-                        .map(|at| {
-                            at.with_timezone(&chrono::Local)
-                                .format("%b %e, %Y, %I:%M:%S %p")
-                                .to_string()
-                        })
-                        .unwrap_or_default();
+                    let date = row.last_used.map(medium_date).unwrap_or_default();
                     div()
                         .flex()
                         .gap(px(design::SPACE_3))
@@ -8813,7 +9002,7 @@ impl VaultUi {
                         .rounded(px(design::CONTROL_RADIUS))
                         .border_1()
                         .border_color(rgb(LINE))
-                        .bg(rgb(0xffffff))
+                        .bg(surface())
                         .child(
                             div()
                                 .flex_1()
@@ -8835,7 +9024,7 @@ impl VaultUi {
                                 ),
                         )
                         .child(
-                            icon_button(format!("copy-history-{index}"), COPY, "Copy password")
+                            icon_button(format!("copy-history-{index}"), COPY, tr("Copy password"))
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.copy_password_history(index, window, cx)
                                 })),
@@ -8865,20 +9054,28 @@ impl VaultUi {
                     .child(rows),
             )
             .when(!self.error.is_empty(), |el| {
-                el.child(div().text_color(rgb(0xa13333)).child(self.error.clone()))
+                el.child(
+                    div()
+                        .text_color(rgb(0xa13333))
+                        .child(tr_message(&self.error)),
+                )
             })
-            .child(primary_action("close-password-history", "Close").on_click(
-                cx.listener(|this, _, window, cx| this.close_password_history(window, cx)),
-            ))
+            .child(
+                primary_action("close-password-history", tr("Close")).on_click(
+                    cx.listener(|this, _, window, cx| this.close_password_history(window, cx)),
+                ),
+            )
     }
 
     fn reset_transfer_password(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.transfer_subscriptions.clear();
         self.transfer_password_visible = false;
-        self.transfer_password = input(window, cx, "Master password", true);
-        self.transfer_file_password = input(window, cx, "File password", true);
-        self.transfer_file_confirm = input(window, cx, "Confirm file password", true);
+        self.transfer_password = input(window, cx, tr("Master password"), true);
+        self.transfer_file_password = input(window, cx, tr("File password"), true);
+        self.transfer_file_confirm = input(window, cx, tr("Confirm file password"), true);
         self.transfer_file_visible = false;
+        let service = self.transfer_choice(cx).service();
+        self.online_import = OnlineImport::new(service, window, cx);
         if self.transfer_mode.is_some() {
             self.transfer_subscriptions = [
                 self.transfer_password.clone(),
@@ -8908,6 +9105,14 @@ impl VaultUi {
         }
     }
 
+    fn transfer_choice(&self, cx: &App) -> FileChoice {
+        self.transfer_format
+            .read(cx)
+            .selected_value()
+            .copied()
+            .unwrap_or_default()
+    }
+
     fn begin_transfer(&mut self, mode: TransferMode, window: &mut Window, cx: &mut Context<Self>) {
         self.transfer_mode = Some(mode);
         let choices = FileChoice::choices(mode == TransferMode::Import, self.remote);
@@ -8923,12 +9128,13 @@ impl VaultUi {
         self.transfer_generation = self.transfer_generation.wrapping_add(1);
         self.transfer_picker = None;
         self.transfer_path = None;
+        self.transfer_key_path = None;
         self.reset_transfer_password(window, cx);
         cx.notify();
     }
 
     fn cancel_transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.job.is_none() && self.transfer_picker.is_none() {
+        if self.job.is_none() && self.transfer_picker.is_none() && !self.online_import.running() {
             return;
         }
         if let Some(control) = self.job.as_ref().and_then(|job| job.transfer.as_ref())
@@ -8943,7 +9149,8 @@ impl VaultUi {
         self.status = "File operation cancelled.".into();
     }
 
-    fn choose_import_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Asks for the import file, or for the key file that opens it.
+    fn choose_import_file(&mut self, key: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.transfer_mode != Some(TransferMode::Import)
             || self.job.is_some()
             || self.transfer_picker.is_some()
@@ -8960,7 +9167,11 @@ impl VaultUi {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(format!("Choose Bitwarden {}", format.extension().to_uppercase()).into()),
+            prompt: Some(if key {
+                tr("Choose key file").into()
+            } else {
+                trf!("Choose {} file", format.extension().to_uppercase()).into()
+            }),
         });
         self.await_transfer_picker(
             TransferMode::Import,
@@ -8977,17 +9188,20 @@ impl VaultUi {
                     None => Ok(None),
                 }
             },
+            key,
             TransferPasswords::default(),
             window,
             cx,
         );
     }
 
+    #[expect(clippy::too_many_arguments, reason = "one picker with two callers")]
     fn await_transfer_picker(
         &mut self,
         mode: TransferMode,
         format: FileChoice,
         selection: impl std::future::Future<Output = Result<Option<PathBuf>>> + 'static,
+        key: bool,
         passwords: TransferPasswords,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -9009,7 +9223,11 @@ impl VaultUi {
                 match result {
                     Ok(Some(path)) if mode == TransferMode::Import => {
                         if this.transfer_format.read(cx).selected_value() == Some(&format) {
-                            this.transfer_path = Some(path);
+                            if key {
+                                this.transfer_key_path = Some(path);
+                            } else {
+                                this.transfer_path = Some(path);
+                            }
                         } else {
                             this.error =
                                 "File format changed. Choose the import file again.".into();
@@ -9038,7 +9256,8 @@ impl VaultUi {
     fn submit_transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.opened
             || self.transfer_mode.is_none()
-            || self.job.is_some()
+            // An answer to a running import from an account does not need the vault.
+            || self.job.is_some() && !self.online_import.running()
             || self.transfer_picker.is_some()
         {
             return;
@@ -9059,6 +9278,10 @@ impl VaultUi {
             .selected_value()
             .copied()
             .unwrap_or_default();
+        if let Some(service) = format.service() {
+            self.submit_online_import(service, window, cx);
+            return;
+        }
         let file_password =
             Zeroizing::new(self.transfer_file_password.read(cx).value().to_string());
         if format == FileChoice::Protected {
@@ -9079,10 +9302,17 @@ impl VaultUi {
                 return;
             }
         }
+        if format.keyed() && file_password.is_empty() && self.transfer_key_path.is_none() {
+            self.error = "Enter the KeePass master password or choose a key file.".into();
+            self.transfer_file_password
+                .update(cx, |state, cx| state.focus(window, cx));
+            self.notify_folder_dialog(cx);
+            return;
+        }
         match self.transfer_mode {
             Some(TransferMode::Import) => {
                 let Some(path) = self.transfer_path.clone() else {
-                    self.error = "Choose a Bitwarden file first.".into();
+                    self.error = "Choose a file first.".into();
                     self.notify_folder_dialog(cx);
                     return;
                 };
@@ -9094,6 +9324,7 @@ impl VaultUi {
                     TransferPasswords {
                         master: Zeroizing::new(String::new()),
                         file: file_password,
+                        key_file: self.transfer_key_path.clone(),
                     },
                     cx,
                 );
@@ -9133,9 +9364,11 @@ impl VaultUi {
                     TransferMode::Export,
                     format,
                     async move { receiver.await.context("File picker closed unexpectedly")? },
+                    false,
                     TransferPasswords {
                         master: password,
                         file: file_password,
+                        key_file: None,
                     },
                     window,
                     cx,
@@ -9185,7 +9418,8 @@ impl VaultUi {
 
     fn transfer_view(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let mode = self.transfer_mode.unwrap_or(TransferMode::Import);
-        let busy = self.job.is_some() || self.transfer_picker.is_some();
+        let online = self.online_import.running();
+        let busy = self.job.is_some() || self.transfer_picker.is_some() || online;
         let committing = self
             .job
             .as_ref()
@@ -9200,6 +9434,11 @@ impl VaultUi {
         let csv = choice == FileChoice::Csv;
         let protected = choice == FileChoice::Protected;
         let zip = choice == FileChoice::Zip;
+        let key_file = self
+            .transfer_key_path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned());
         let encrypted = protected || choice == FileChoice::AccountProtected;
         let export_error = (mode == TransferMode::Export)
             .then(|| {
@@ -9218,42 +9457,49 @@ impl VaultUi {
             .as_ref()
             .and_then(|path| path.file_name())
             .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "No file selected".into());
+            .unwrap_or_else(|| tr("No file selected").into());
         let form=div().flex().flex_col().gap(px(design::SPACE_4))
-            .child(detail(if mode==TransferMode::Import{"IMPORT TO"}else{"EXPORT FROM"},if self.remote {"My vault · Server account"}else{"My vault · This device"}.into()))
-            .when_some(export_error.clone(),|el,error|el.child(div().text_color(rgb(0xa13333)).child(error)))
+            .child(detail(if mode==TransferMode::Import{tr("IMPORT TO")}else{tr("EXPORT FROM")},if self.remote {tr("My vault · Server account")}else{tr("My vault · This device")}.into()))
+            .when_some(export_error.clone(),|el,error|el.child(div().text_color(rgb(0xa13333)).child(tr_message(&error))))
             .child(div().flex().flex_col().gap(px(design::SPACE_2))
-                .child(field_label("File format").on_mouse_down(gpui::MouseButton::Left, {
+                .child(field_label(tr("File format")).on_mouse_down(gpui::MouseButton::Left, {
                     let state=self.transfer_format.clone(); move |_,window,cx| state.update(cx,|state,cx|state.focus(window,cx))
                 }))
                 .child(select_input(&self.transfer_format).w_full().disabled(busy)))
             .when(protected,|el|el
-                .child(field_with_input("File password",&self.transfer_file_password,text_input(&self.transfer_file_password).disabled(busy).suffix(
-                    visibility_button("transfer-file-password-visibility".into(),self.transfer_file_visible,busy,"Toggle file password visibility".into())
+                .child(field_with_input(tr("File password"),&self.transfer_file_password,text_input(&self.transfer_file_password).disabled(busy).suffix(
+                    visibility_button("transfer-file-password-visibility".into(),self.transfer_file_visible,busy,tr("Toggle file password visibility").into())
                         .on_click(cx.listener(|this,_,window,cx|this.toggle_transfer_file_password(window,cx))))))
-                .when(mode==TransferMode::Export,|el|el.child(field_with_input("Confirm file password",&self.transfer_file_confirm,text_input(&self.transfer_file_confirm).disabled(busy).suffix(
-                    visibility_button("transfer-file-confirm-visibility".into(),self.transfer_file_visible,busy,"Toggle file password visibility".into())
+                .when(mode==TransferMode::Export,|el|el.child(field_with_input(tr("Confirm file password"),&self.transfer_file_confirm,text_input(&self.transfer_file_confirm).disabled(busy).suffix(
+                    visibility_button("transfer-file-confirm-visibility".into(),self.transfer_file_visible,busy,tr("Toggle file password visibility").into())
                         .on_click(cx.listener(|this,_,window,cx|this.toggle_transfer_file_password(window,cx)))))))
-                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("This is the file password, separate from your vault's master password. Keep it to open this export later.")))
-            .when(mode==TransferMode::Import,|el| el
-                .when(csv,|el|el.child(div().text_size(px(design::FONT_BODY)).child("Bitwarden CSV imports logins and secure notes. Custom fields are text only. Use JSON for richer vault data. Malformed rows and unsupported protected items are rejected before saving.")))
-                .child(div().text_size(px(design::FONT_BODY)).child(if zip {"Import adds new items and their attachments. Re-importing a file can create duplicates. Choose a ZIP made by this export; maximum size: 1 GiB."}else{"Import adds new items. Re-importing a file can create duplicates. Attachments are not imported. Maximum file size: 32 MiB."}))
-                .child(action("choose-import-file","Choose file").disabled(busy).on_click(cx.listener(|this,_,window,cx|this.choose_import_file(window,cx))))
+                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(tr("This is the file password, separate from your vault's master password. Keep it to open this export later."))))
+            .when(choice.keyed(),|el|el
+                .child(field_with_input(tr("KeePass master password"),&self.transfer_file_password,text_input(&self.transfer_file_password).disabled(busy).suffix(
+                    visibility_button("transfer-keepass-password-visibility".into(),self.transfer_file_visible,busy,tr("Toggle master password visibility").into())
+                        .on_click(cx.listener(|this,_,window,cx|this.toggle_transfer_file_password(window,cx))))))
+                .child(action("choose-key-file",tr("Add key file")).disabled(busy).on_click(cx.listener(|this,_,window,cx|this.choose_import_file(true,window,cx))))
+                .children(key_file.map(|name|div().text_color(rgb(MUTED)).overflow_hidden().text_ellipsis().child(name))))
+            .when_some(choice.service(),|el,service|el.child(self.online_import_view(service,busy,cx)))
+            .when(mode==TransferMode::Import && choice.service().is_none(),|el| el
+                .when(csv,|el|el.child(div().text_size(px(design::FONT_BODY)).child(tr("Bitwarden CSV imports logins and secure notes. Custom fields are text only. Use JSON for richer vault data. Malformed rows and unsupported protected items are rejected before saving."))))
+                .child(div().text_size(px(design::FONT_BODY)).child(if zip {tr("Import adds new items and their attachments. Re-importing a file can create duplicates. Choose a ZIP made by this export; maximum size: 1 GiB.")}else{tr("Import adds new items. Re-importing a file can create duplicates. Attachments are not imported. Maximum file size: 32 MiB.")}))
+                .child(action("choose-import-file",tr("Choose file")).disabled(busy).on_click(cx.listener(|this,_,window,cx|this.choose_import_file(false,window,cx))))
                 .child(div().text_color(rgb(MUTED)).overflow_hidden().text_ellipsis().child(file)))
             .when(mode==TransferMode::Export,|el| el
-                .when(excluded>0,|el|el.child(div().text_size(px(design::FONT_BODY)).child(format!("{excluded} personal items are excluded by organization restrictions or limited access."))))
-                .when(csv,|el|el.child(div().text_size(px(design::FONT_BODY)).child("CSV includes only logins and secure notes. Other item types, password history and passkeys are omitted. Custom fields become text; URI match settings are not retained. Use JSON to retain more data.")))
+                .when(excluded>0,|el|el.child(div().text_size(px(design::FONT_BODY)).child(trf!("{excluded} personal items are excluded by organization restrictions or limited access."))))
+                .when(csv,|el|el.child(div().text_size(px(design::FONT_BODY)).child(tr("CSV includes only logins and secure notes. Other item types, password history and passkeys are omitted. Custom fields become text; URI match settings are not retained. Use JSON to retain more data."))))
                 .child(div().p(px(design::SPACE_3)).rounded(px(design::CONTROL_RADIUS)).border_1().border_color(rgb(if encrypted {LINE}else{0xa13333})).text_color(rgb(if encrypted {INK}else{0xa13333}))
-                    .child(if protected {"This export is encrypted with your file password. Attachments are not included."}else if encrypted {"This export is encrypted with your account key: only this account can import it. Attachments are not included."}else if zip {"This file and its attachments are not encrypted: they contain passwords and other sensitive information. Store it securely."}else{"This file will contain unencrypted passwords and other sensitive information. Store it securely. Attachments are not included."}))
-                .child(field_with_input("Master password",&self.transfer_password,text_input(&self.transfer_password).disabled(busy).suffix(
-                    visibility_button("transfer-password-visibility".into(),self.transfer_password_visible,busy,"Toggle master password visibility".into())
+                    .child(if protected {tr("This export is encrypted with your file password. Attachments are not included.")}else if encrypted {tr("This export is encrypted with your account key: only this account can import it. Attachments are not included.")}else if zip {tr("This file and its attachments are not encrypted: they contain passwords and other sensitive information. Store it securely.")}else{tr("This file will contain unencrypted passwords and other sensitive information. Store it securely. Attachments are not included.")}))
+                .child(field_with_input(tr("Master password"),&self.transfer_password,text_input(&self.transfer_password).disabled(busy).suffix(
+                    visibility_button("transfer-password-visibility".into(),self.transfer_password_visible,busy,tr("Toggle master password visibility").into())
                         .on_click(cx.listener(|this,_,window,cx| {
                             if this.job.is_some() || this.transfer_picker.is_some() {return;}
                             this.transfer_password_visible = !this.transfer_password_visible;
                             this.transfer_password.update(cx,|state,cx|state.set_masked(!this.transfer_password_visible,window,cx));
                             this.notify_folder_dialog(cx);
                         })))))
-                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child("Choose a new file name when saving. Existing files will be kept.")));
+                .child(div().text_size(px(design::FONT_BODY)).text_color(rgb(MUTED)).child(tr("Choose a new file name when saving. Existing files will be kept."))));
         div()
             .key_context("HarborTransfer")
             .track_focus(&self.transfer_focus)
@@ -9265,38 +9511,41 @@ impl VaultUi {
             .flex_col()
             .gap(px(design::SPACE_4))
             .child(form)
-            .child(
-                div()
-                    .flex()
-                    .gap(px(design::SPACE_2))
-                    .child(
-                        primary_action(
-                            "submit-transfer",
-                            if self.transfer_picker.is_some() {
-                                "Choosing file…"
-                            } else if self.job.is_some() {
-                                "Working…"
-                            } else if mode == TransferMode::Import {
-                                "Import data"
-                            } else {
-                                "Export vault"
-                            },
+            // A running import from an account has its own buttons.
+            .when(!online, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .gap(px(design::SPACE_2))
+                        .child(
+                            primary_action(
+                                "submit-transfer",
+                                if self.transfer_picker.is_some() {
+                                    tr("Choosing file…")
+                                } else if self.job.is_some() {
+                                    tr("Working…")
+                                } else if mode == TransferMode::Import {
+                                    tr("Import data")
+                                } else {
+                                    tr("Export vault")
+                                },
+                            )
+                            .disabled(busy || export_error.is_some())
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.submit_transfer(window, cx)),
+                            ),
                         )
-                        .disabled(busy || export_error.is_some())
-                        .on_click(
-                            cx.listener(|this, _, window, cx| this.submit_transfer(window, cx)),
-                        ),
-                    )
-                    .when(busy, |el| {
-                        el.child(
-                            action("cancel-transfer", "Cancel")
-                                .disabled(committing)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.cancel_transfer(window, cx)
-                                })),
-                        )
-                    }),
-            )
+                        .when(busy, |el| {
+                            el.child(
+                                action("cancel-transfer", tr("Cancel"))
+                                    .disabled(committing)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.cancel_transfer(window, cx)
+                                    })),
+                            )
+                        }),
+                )
+            })
     }
 
     fn open_folder(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -9331,7 +9580,7 @@ impl VaultUi {
         let current = trail
             .as_ref()
             .map(|t| t.current.clone())
-            .unwrap_or("Folder unavailable".into());
+            .unwrap_or(tr("Folder unavailable").into());
         let ancestors = trail
             .as_ref()
             .map(|t| {
@@ -9351,7 +9600,7 @@ impl VaultUi {
             .flex_wrap()
             .gap(px(design::SPACE_2))
             .child(
-                text_link("folders-root", "My folders").on_click(cx.listener(
+                text_link("folders-root", tr("My folders")).on_click(cx.listener(
                     |this, _, window, cx| {
                         if this.navigate(cx) {
                             this.page = "My folders";
@@ -9394,7 +9643,7 @@ impl VaultUi {
                     toolbar_icon(
                         "folder-header-edit",
                         "icons/row-menu-edit.svg",
-                        "Edit folder",
+                        tr("Edit folder"),
                     )
                     .disabled(self.job.is_some())
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -9405,7 +9654,7 @@ impl VaultUi {
                     toolbar_icon(
                         "folder-header-delete",
                         "icons/row-menu-delete.svg",
-                        "Delete folder",
+                        tr("Delete folder"),
                     )
                     .tint(design::DANGER)
                     .disabled(self.job.is_some())
@@ -9414,7 +9663,7 @@ impl VaultUi {
                     })),
                 )
                 .child(
-                    toolbar_icon("folder-header-add", "icons/plus.svg", "Add folder")
+                    toolbar_icon("folder-header-add", "icons/plus.svg", tr("Add folder"))
                         .disabled(self.job.is_some())
                         .on_click(
                             cx.listener(|this, _, window, cx| this.edit_folder(None, window, cx)),
@@ -9450,7 +9699,7 @@ impl VaultUi {
     fn folder_view(&self, rows: Result<Vec<usize>>, cx: &mut Context<Self>) -> impl IntoElement {
         let id = self.folder_in_view.as_deref().unwrap_or("");
         let Some(trail) = self.folders.trail(id) else {
-            return div().flex_1().p(px(design::SPACE_8)).child("This folder is no longer available. Return to My folders or sync to check for changes.").into_any_element();
+            return div().flex_1().p(px(design::SPACE_8)).child(tr("This folder is no longer available. Return to My folders or sync to check for changes.")).into_any_element();
         };
         let cards = self
             .folders
@@ -9491,14 +9740,14 @@ impl VaultUi {
                             }
                         }))
                         .child(AppButton::new("folder-cards-toggle", Look::Plain).tab_stop(false).w_full().justify_start()
-  .icon(if self.folder_cards_open {"icons/chevron-down.svg"} else {"icons/chevron-right.svg"}).label(format!("Folders in {} ({count})",trail.current))
+  .icon(if self.folder_cards_open {"icons/chevron-down.svg"} else {"icons/chevron-right.svg"}).label(trf!("Folders in {} ({count})",trail.current))
                             .disabled(self.job.is_some())
                             .on_click(cx.listener(|this,_,window,cx|this.toggle_folder_section(window,cx))))))
                     .when(self.folder_cards_open,|el|el
                         .child(div().min_w_0().px(px(design::SPACE_3))
                             .on_children_prepainted(move |bounds,window,cx|{
                                 let Some(bounds)=bounds.first() else {return;};
-                                let width=f32::from(bounds.size.width);
+                                let width=f32::from(bounds.size.width)/harbor_vault::look::zoom();
                                 let columns=harbor_vault::folders::card_columns(width);
                                 let view=view.clone();let route=measured_route.clone();
                                 window.defer(cx,move |_,cx|{let _=view.update(cx,|this,cx|{
@@ -9528,7 +9777,7 @@ impl VaultUi {
                                                 cx.stop_propagation();this.open_folder(&keyboard_id,window,cx);
                                             }
                                         }))
-                                        .child(Button::new(SharedString::from(format!("folder-card-{id}"))).tab_stop(false).w_full().h(px(86.)).border_0().bg(rgb(0xffffff)).px(px(design::SPACE_3)).justify_start()
+                                        .child(Button::new(SharedString::from(format!("folder-card-{id}"))).tab_stop(false).w_full().h(px(86.)).border_0().bg(surface()).px(px(design::SPACE_3)).justify_start()
                                             .tooltip(card.name.clone())
                                             .child(div().w(px(card_content_width)).min_w_0().flex().items_center().gap(px(design::SPACE_2))
                                             .child(div().size(px(32.)).flex_none().rounded(px(design::PANEL_RADIUS)).bg(rgb(design::BRAND_SOFT)).flex().items_center().justify_center()
@@ -9549,7 +9798,7 @@ impl VaultUi {
                                     }
                                 }))
                                 .child(AppButton::new("folder-overflow", Look::Plain).tab_stop(false).w_full().justify_start().tint(design::BRAND)
-  .label(if self.folder_cards_expanded {"Show less"}else{"Show all"}).trailing_icon(if self.folder_cards_expanded {"icons/chevron-up.svg"}else{"icons/chevron-down.svg"}).disabled(self.job.is_some())
+  .label(if self.folder_cards_expanded {tr("Show less")}else{tr("Show all")}).trailing_icon(if self.folder_cards_expanded {"icons/chevron-up.svg"}else{"icons/chevron-down.svg"}).disabled(self.job.is_some())
                                     .on_click(cx.listener(|this,_,window,cx|this.toggle_folder_overflow(window,cx)))))
                     )
             ))
@@ -9586,7 +9835,7 @@ impl VaultUi {
             .border_1()
             .border_color(rgb(LINE))
             .rounded(px(design::PANEL_RADIUS))
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .child(
                 div()
                     .p(px(design::SPACE_4))
@@ -9601,7 +9850,7 @@ impl VaultUi {
                     )
                     .child(div().flex_1())
                     .child(
-                        primary_action("add-folder", "Add folder")
+                        primary_action("add-folder", tr("Add folder"))
                             .icon("icons/plus.svg")
                             .disabled(self.job.is_some())
                             .on_click(cx.listener(|this, _, window, cx| {
@@ -9647,7 +9896,7 @@ impl VaultUi {
                         if selecting {
                             el.child(selected_count(selected).flex_1())
                                 .child(
-                                    danger_outline("delete-selected-folders", "Delete")
+                                    danger_outline("delete-selected-folders", tr("Delete"))
                                         .icon("icons/row-menu-delete.svg")
                                         .compact()
                                         .disabled(self.job.is_some())
@@ -9656,7 +9905,7 @@ impl VaultUi {
                                         })),
                                 )
                                 .child(
-                                    text_link("stop-selecting-folders", "Done")
+                                    text_link("stop-selecting-folders", tr("Done"))
                                         .px(px(design::SPACE_2))
                                         .disabled(self.job.is_some())
                                         .on_click(cx.listener(|this, _, _, cx| {
@@ -9665,9 +9914,9 @@ impl VaultUi {
                                         })),
                                 )
                         } else {
-                            el.child(div().flex_1().child("Name"))
-                                .child(div().w(px(78.)).child("Items"))
-                                .child(div().w(px(180.)).child("Options"))
+                            el.child(div().flex_1().child(tr("Name")))
+                                .child(div().w(px(78.)).child(tr("Items")))
+                                .child(div().w(px(180.)).child(tr("Options")))
                         }
                     }),
             )
@@ -9738,7 +9987,7 @@ impl VaultUi {
                                     // Keeps the row height and columns.
                                     .when(selecting, |el| el.invisible())
                                     .child(
-                                        action(format!("folder-edit-{index}"), "Edit")
+                                        action(format!("folder-edit-{index}"), tr("Edit"))
                                             .compact()
                                             .disabled(self.job.is_some())
                                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -9746,12 +9995,17 @@ impl VaultUi {
                                             })),
                                     )
                                     .child(
-                                        danger_outline(format!("folder-delete-{index}"), "Delete")
-                                            .compact()
-                                            .disabled(self.job.is_some())
-                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                        danger_outline(
+                                            format!("folder-delete-{index}"),
+                                            tr("Delete"),
+                                        )
+                                        .compact()
+                                        .disabled(self.job.is_some())
+                                        .on_click(
+                                            cx.listener(move |this, _, window, cx| {
                                                 this.confirm_folder_delete(&delete_id, window, cx);
-                                            })),
+                                            }),
+                                        ),
                                     ),
                             )
                     }))
@@ -9767,15 +10021,15 @@ impl VaultUi {
                                         .text_size(px(design::FONT_SUBHEADING))
                                         .font_weight(gpui::FontWeight::SEMIBOLD)
                                         .child(if query.is_empty() {
-                                            "No folders yet"
+                                            tr("No folders yet")
                                         } else {
-                                            "No results found"
+                                            tr("No results found")
                                         }),
                                 )
                                 .child(div().text_color(rgb(MUTED)).child(if query.is_empty() {
-                                    "Create folders to organize your items."
+                                    tr("Create folders to organize your items.")
                                 } else {
-                                    "Try another folder name or clear the search."
+                                    tr("Try another folder name or clear the search.")
                                 })),
                         )
                     }),
@@ -9831,7 +10085,7 @@ impl VaultUi {
         } else {
             original_parent
         };
-        let name = input(window, cx, "Folder name", false);
+        let name = input(window, cx, tr("Folder name"), false);
         name.update(cx, |state, cx| state.set_value(leaf.to_owned(), window, cx));
         let mut parents = self.folders.parent_paths(id.as_deref());
         if let Some(parent) = parent_path.filter(|p| !parents.iter().any(|name| name == p)) {
@@ -9839,7 +10093,7 @@ impl VaultUi {
         }
         let choices = std::iter::once(FormChoice {
             value: "".into(),
-            label: "None".into(),
+            label: tr("None").into(),
         })
         .chain(parents.into_iter().map(|p| FormChoice {
             value: p.clone().into(),
@@ -9956,10 +10210,10 @@ impl VaultUi {
     fn show_folder_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let weak = cx.entity().downgrade();
         let title = match &self.folder_dialog {
-            Some(FolderDialog::Edit(editor)) if editor.id.is_some() => "Edit folder",
-            Some(FolderDialog::Edit(_)) => "Add folder",
-            Some(FolderDialog::Delete { folders }) if folders.len() > 1 => "Delete folders?",
-            Some(FolderDialog::Delete { .. }) => "Delete folder?",
+            Some(FolderDialog::Edit(editor)) if editor.id.is_some() => tr("Edit folder"),
+            Some(FolderDialog::Edit(_)) => tr("Add folder"),
+            Some(FolderDialog::Delete { folders }) if folders.len() > 1 => tr("Delete folders?"),
+            Some(FolderDialog::Delete { .. }) => tr("Delete folder?"),
             None => return,
         };
         let owner = weak.clone();
@@ -10102,11 +10356,11 @@ impl VaultUi {
             }
             return;
         }
-        self.batch_password = input(window, cx, "Master password", true);
+        self.batch_password = input(window, cx, tr("Master password"), true);
         let folder = if matches!(action, BatchAction::Move) {
             let mut choices = vec![FormChoice {
                 value: "unfiled".into(),
-                label: "No folder".into(),
+                label: tr("No folder").into(),
             }];
             for option in self
                 .folders
@@ -10160,7 +10414,7 @@ impl VaultUi {
             let accept = weak.clone();
             let cancel = weak.clone();
             dialog
-                .title(format!("{} selected items", action.label()))
+                .title(action.label())
                 .confirm()
                 .keyboard(false)
                 .close_button(false)
@@ -10179,7 +10433,7 @@ impl VaultUi {
                             this.item_batch = None;
                             this.item_batch_body = None;
                             window.blur();
-                            this.batch_password = input(window, cx, "Master password", true);
+                            this.batch_password = input(window, cx, tr("Master password"), true);
                             this.error.clear();
                             cx.notify();
                             true
@@ -10205,7 +10459,7 @@ impl VaultUi {
         self.item_batch = None;
         self.item_batch_body = None;
         window.blur();
-        self.batch_password = input(window, cx, "Master password", true);
+        self.batch_password = input(window, cx, tr("Master password"), true);
         self.error.clear();
         window.close_dialog(cx);
         cx.notify();
@@ -10225,7 +10479,7 @@ impl VaultUi {
         if verifying {
             let password = Zeroizing::new(self.batch_password.read(cx).value().to_string());
             window.blur();
-            self.batch_password = input(window, cx, "Master password", true);
+            self.batch_password = input(window, cx, tr("Master password"), true);
             if let Some(batch) = &self.item_batch {
                 batch.focus.focus(window);
             }
@@ -10332,7 +10586,7 @@ impl VaultUi {
             } else {
                 item.table_subtitle()
             })
-            .unwrap_or_else(|error| format!("Subtitle unavailable: {error}"))
+            .unwrap_or_else(|error| trf!("Subtitle unavailable: {error}"))
         } else {
             String::new()
         };
@@ -10440,10 +10694,7 @@ impl VaultUi {
                             .flex()
                             .items_center()
                             .gap(px(design::SPACE_3))
-                            .child(
-                                item_form_ui::icon_tile(item_form_ui::kind_icon(item.kind))
-                                    .when(open || checked, |tile| tile.bg(rgb(0xffffff))),
-                            )
+                            .child(self.item_tile(item, open || checked))
                             .child(
                                 div()
                                     .flex_1()
@@ -10510,7 +10761,7 @@ impl VaultUi {
                         .rounded(px(design::CONTROL_RADIUS))
                         .border_1()
                         .border_color(rgb(LINE))
-                        .bg(rgb(0xffffff))
+                        .bg(surface())
                         .shadow_sm()
                         .opacity(if actions_focused { 1. } else { 0. })
                         .group_hover(group, |style| style.opacity(1.))
@@ -10535,7 +10786,7 @@ impl VaultUi {
     fn table(&self, rows: Result<Vec<usize>>, cx: &mut Context<Self>) -> impl IntoElement {
         let (rows, search_error) = match rows {
             Ok(rows) => (rows, None),
-            Err(error) => (Vec::new(), Some(format!("Search failed: {error:#}"))),
+            Err(error) => (Vec::new(), Some(trf!("Search failed: {error:#}"))),
         };
         let count = rows.len();
         let visible: Vec<_> = rows
@@ -10562,7 +10813,7 @@ impl VaultUi {
             .min_h_0()
             .flex()
             .flex_col()
-            .bg(rgb(0xffffff))
+            .bg(surface())
             .child(
                 div()
                     .p(px(design::SPACE_3))
@@ -10579,7 +10830,7 @@ impl VaultUi {
                     // While selecting, the bar below has Done instead.
                     .when(!selecting, |el| {
                         el.child(
-                            toolbar_icon("select-items", "icons/check.svg", "Select items")
+                            toolbar_icon("select-items", "icons/check.svg", tr("Select items"))
                                 .disabled(self.job.is_some() || self.editor.is_some())
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.selecting = true;
@@ -10599,7 +10850,7 @@ impl VaultUi {
                         .flex()
                         .justify_end()
                         .child(
-                            danger_outline("empty-trash", "Empty trash")
+                            danger_outline("empty-trash", tr("Empty trash"))
                                 .compact()
                                 .disabled(
                                     self.job.is_some()
@@ -10685,15 +10936,15 @@ impl VaultUi {
                                             if !self.search_query.trim().is_empty()
                                                 || !self.selected_folders.is_empty()
                                             {
-                                                "No results found"
+                                                tr("No results found")
                                             } else if self.filter == Filter::Trash {
-                                                "No items in Trash"
+                                                tr("No items in Trash")
                                             } else if self.filter == Filter::Archive {
-                                                "No items in Archive"
+                                                tr("No items in Archive")
                                             } else if self.folder_in_view.is_some() {
-                                                "No items in this folder"
+                                                tr("No items in this folder")
                                             } else {
-                                                "No items to display"
+                                                tr("No items to display")
                                             },
                                         ),
                                 )
@@ -10701,15 +10952,15 @@ impl VaultUi {
                                     if !self.search_query.trim().is_empty()
                                         || !self.selected_folders.is_empty()
                                     {
-                                        "Try another search or clear the My folders selection."
+                                        tr("Try another search or clear the My folders selection.")
                                     } else if self.filter == Filter::Trash {
-                                        "Items you move to Trash appear here."
+                                        tr("Items you move to Trash appear here.")
                                     } else if self.filter == Filter::Archive {
-                                        "Items you archive appear here."
+                                        tr("Items you archive appear here.")
                                     } else if self.folder_in_view.is_some() {
-                                        "There are no active items directly in this folder."
+                                        tr("There are no active items directly in this folder.")
                                     } else {
-                                        "Add an item to keep your information secure."
+                                        tr("Add an item to keep your information secure.")
                                     },
                                 )),
                         )
@@ -10785,7 +11036,7 @@ impl VaultUi {
                     .child(selected_count(count)),
             )
             .child(
-                text_link("stop-selecting", "Done")
+                text_link("stop-selecting", tr("Done"))
                     .disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.stop_selecting(cx))),
             )
@@ -10823,7 +11074,7 @@ impl VaultUi {
                     div()
                         .p(px(design::SPACE_2))
                         .text_color(rgb(MUTED))
-                        .child("These items have no action in common."),
+                        .child(tr("These items have no action in common.")),
                 )
             })
             .children(actions.into_iter().map(|action| {
@@ -10944,7 +11195,7 @@ impl Render for VaultUi {
                         .min_w_0()
                         .flex()
                         .flex_col()
-                        .bg(rgb(0xffffff))
+                        .bg(surface())
                         .child(self.page_header(title, count, cx))
                         .child(
                             div()
@@ -11024,7 +11275,7 @@ impl Render for VaultUi {
             .bg(rgb(design::BACKGROUND))
             .text_color(rgb(INK))
             .text_size(px(design::FONT_BODY))
-            .on_action(cx.listener(|this, _: &LockVault, window, cx| this.lock_by_user(window, cx)))
+            .on_action(cx.listener(|this, _: &LockVault, window, cx| this.lock_all(window, cx)))
             .on_any_mouse_down(cx.listener(|this, _, _, _| this.last_input = Instant::now()))
             .on_mouse_move(cx.listener(|this, _, _, _| this.last_input = Instant::now()))
             .on_scroll_wheel(cx.listener(|this, _, _, _| this.last_input = Instant::now()))
@@ -11133,13 +11384,13 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                 }
             })
             .detach();
-            let bounds = Bounds::centered(None, size(px(1400.), px(900.)), cx);
+            let bounds = Bounds::centered(None, size(gpui::px(1400.), gpui::px(900.)), cx);
             if let Err(error) = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(1180.), px(680.))),
+                    window_min_size: Some(size(gpui::px(1180.), gpui::px(680.))),
                     titlebar: Some(TitlebarOptions {
-                        title: Some("Harbor Vault".into()),
+                        title: Some(tr("Harbor Vault").into()),
                         ..Default::default()
                     }),
                     ..Default::default()
@@ -11150,8 +11401,8 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                         Ok(path) => harbor_vault::window_state::migrate_legacy(path, backend.path())
                             .and_then(|()| harbor_vault::window_placement::restore(path, window))
                             .err()
-                            .map(|error| format!("Window placement: {error:#}")),
-                        Err(error) => Some(format!("Window placement is unavailable: {error:#}")),
+                            .map(|error| trf!("Window placement: {error:#}")),
+                        Err(error) => Some(trf!("Window placement is unavailable: {error:#}")),
                     };
                     #[cfg(not(target_os = "windows"))]
                     let placement_error = None;
@@ -11222,7 +11473,7 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                                     }
                                     if let Some(control)=this.job.as_ref().and_then(|job|job.transfer.as_ref())
                                         && !control.cancel() {
-                                        this.error=match this.job.as_ref().map(|job|job.kind){Some(JobKind::ChangeSubmit|JobKind::ChangeConfirm)=>"Wait for the password update to finish before closing the window.",Some(JobKind::AnswerLoginApproval)=>"Wait for the login request response to finish before closing the window.",Some(JobKind::SsoUnlock|JobKind::SsoDeviceCheck|JobKind::SsoResume|JobKind::SsoWait|JobKind::SsoComplete)=>"Wait for the account encryption update to finish before closing the window.",Some(JobKind::TransferOwnership|JobKind::LeaveOwnership)=>"Wait for the organization operation to finish before closing the window.",Some(JobKind::UploadAttachment|JobKind::FixAttachment|JobKind::DeleteAttachment|JobKind::DownloadAttachment)=>"Wait for the attachment operation to finish before closing the window.",Some(JobKind::SaveSend|JobKind::FileSend|JobKind::DeleteSend|JobKind::RemoveSendAuth)=>"Wait for the Send operation to finish before closing the window.",_=>"Wait for import/export to finish before closing the window."}.into();
+                                        this.error=match this.job.as_ref().map(|job|job.kind){Some(JobKind::ChangeSubmit|JobKind::ChangeConfirm)=>"Wait for the password update to finish before closing the window.",Some(JobKind::AnswerLoginApproval)=>"Wait for the login request response to finish before closing the window.",Some(JobKind::SsoUnlock | JobKind::PasskeyLogin|JobKind::SsoDeviceCheck|JobKind::SsoResume|JobKind::SsoWait|JobKind::SsoComplete)=>"Wait for the account encryption update to finish before closing the window.",Some(JobKind::TransferOwnership|JobKind::LeaveOwnership)=>"Wait for the organization operation to finish before closing the window.",Some(JobKind::UploadAttachment|JobKind::FixAttachment|JobKind::DeleteAttachment|JobKind::DownloadAttachment)=>"Wait for the attachment operation to finish before closing the window.",Some(JobKind::SaveSend|JobKind::FileSend|JobKind::DeleteSend|JobKind::RemoveSendAuth)=>"Wait for the Send operation to finish before closing the window.",_=>"Wait for import/export to finish before closing the window."}.into();
                                         this.notify_folder_dialog(cx);cx.notify();return false;
                                     }
                                     this.transfer_picker=None;

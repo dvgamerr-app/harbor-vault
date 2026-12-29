@@ -2,7 +2,9 @@ use super::item_form_ui::icon_tile;
 use super::*;
 use anyhow::ensure;
 use gpui_component::menu::{DropdownMenu, PopupMenu, PopupMenuItem};
+use harbor_vault::locale::{tr, tr_message};
 use harbor_vault::send::{self, Content};
+use harbor_vault::trf;
 #[path = "gpui_send_form.rs"]
 mod form;
 
@@ -117,18 +119,18 @@ fn menu(
         let weak = owner.clone();
         let context = target.clone();
         let value = id.clone();
-        menu = menu.item(
-            PopupMenuItem::new("Copy Send link").on_click(move |_, window, cx| {
+        menu = menu.item(PopupMenuItem::new(tr("Copy Send link")).on_click(
+            move |_, window, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     this.copy_send_link(&context, &value, window, cx)
                 });
-            }),
-        );
+            },
+        ));
         let weak = owner.clone();
         let context = target.clone();
         let value = id.clone();
         menu = menu.item(
-            PopupMenuItem::new("View details").on_click(move |_, window, cx| {
+            PopupMenuItem::new(tr("View details")).on_click(move |_, window, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     if this.send_target(&context).is_ok() {
                         this.open_send_form(Some(value.clone()), 0, window, cx);
@@ -141,7 +143,7 @@ fn menu(
         let weak = owner.clone();
         let context = target.clone();
         let value = id.clone();
-        menu = menu.item(PopupMenuItem::new("Remove authentication").on_click(
+        menu = menu.item(PopupMenuItem::new(tr("Remove authentication")).on_click(
             move |_, window, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     this.confirm_send_change(&context, &value, false, window, cx)
@@ -149,11 +151,13 @@ fn menu(
             },
         ));
     }
-    menu.item(PopupMenuItem::new("Delete").on_click(move |_, window, cx| {
-        let _ = owner.update(cx, |this, cx| {
-            this.confirm_send_change(&target, &id, true, window, cx)
-        });
-    }))
+    menu.item(
+        PopupMenuItem::new(tr("Delete")).on_click(move |_, window, cx| {
+            let _ = owner.update(cx, |this, cx| {
+                this.confirm_send_change(&target, &id, true, window, cx)
+            });
+        }),
+    )
 }
 
 fn deletion_text(date: chrono::DateTime<chrono::Utc>) -> String {
@@ -166,12 +170,12 @@ fn deletion_text(date: chrono::DateTime<chrono::Utc>) -> String {
     } else if left.num_hours() > 0 {
         (left.num_hours(), "hour")
     } else if left > chrono::TimeDelta::zero() {
-        return format!("Deletes within an hour · {day}");
+        return trf!("Deletes within an hour · {day}");
     } else {
-        return format!("Deletion was due · {day}");
+        return trf!("Deletion was due · {day}");
     };
     let plural = if count == 1 { "" } else { "s" };
-    format!("Deletes in {count} {unit}{plural} · {day}")
+    trf!("Deletes in {count} {unit}{plural} · {day}")
 }
 
 impl VaultUi {
@@ -236,7 +240,7 @@ impl VaultUi {
                     .map(|row| match row {
                         send::Row::Unavailable { id, message } => Row {
                             id,
-                            name: Zeroizing::new("Unable to decrypt Send".into()),
+                            name: Zeroizing::new(tr("Unable to decrypt Send").into()),
                             kind: None,
                             deletion: None,
                             disabled: true,
@@ -250,13 +254,17 @@ impl VaultUi {
                             if matches!(view.draft.content, Content::Item(_)) {
                                 return Row {
                                     id: view.id,
-                                    name: Zeroizing::new("Vault item sharing is disabled".into()),
+                                    name: Zeroizing::new(
+                                        tr("Vault item sharing is disabled").into(),
+                                    ),
                                     kind: None,
                                     deletion: Some(view.draft.deletion_date),
                                     disabled: true,
                                     auth: send::Access::None,
                                     badges: String::new(),
-                                    error: Some("Existing Item Sends can only be deleted.".into()),
+                                    error: Some(
+                                        tr("Existing Item Sends can only be deleted.").into(),
+                                    ),
                                     search: Vec::new(),
                                     prefixes: Vec::new(),
                                 };
@@ -286,23 +294,23 @@ impl VaultUi {
                             .collect();
                             let mut badges = Vec::new();
                             if view.draft.disabled {
-                                badges.push("Disabled");
+                                badges.push(tr("Disabled"));
                             }
                             if view.draft.expiration_date.is_some_and(|date| date <= now) {
-                                badges.push("Expired");
+                                badges.push(tr("Expired"));
                             }
                             if view
                                 .draft
                                 .max_access_count
                                 .is_some_and(|max| view.access_count >= max)
                             {
-                                badges.push("Access limit reached");
+                                badges.push(tr("Access limit reached"));
                             }
                             if view.draft.deletion_date <= now {
-                                badges.push("Pending deletion");
+                                badges.push(tr("Pending deletion"));
                             }
                             if view.access != send::Access::None {
-                                badges.push("Protected");
+                                badges.push(tr("Protected"));
                             }
                             Row {
                                 id: view.id,
@@ -326,7 +334,7 @@ impl VaultUi {
     pub(super) fn show_send_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.send.filter = None;
         if self.send.query.is_none() {
-            let query = input(window, cx, "Search Sends", false);
+            let query = input(window, cx, tr("Search Sends"), false);
             self.send._query_subscription =
                 Some(cx.subscribe(&query, |this, _, event: &InputEvent, cx| {
                     if matches!(event, InputEvent::Change) {
@@ -393,14 +401,14 @@ impl VaultUi {
                     .child(div().flex_1())
                     .child(self.send_sync(busy, cx))
                     .child(
-                        action("new-file-send", "Send a file")
+                        action("new-file-send", tr("Send a file"))
                             .disabled(busy || !self.send_kind_allowed(1))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_send_form(None, 1, window, cx)
                             })),
                     )
                     .child(
-                        primary_action("new-text-send", "Send text")
+                        primary_action("new-text-send", tr("Send text"))
                             .disabled(busy || !self.send_kind_allowed(0))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_send_form(None, 0, window, cx)
@@ -411,12 +419,12 @@ impl VaultUi {
                 el.child(
                     div()
                         .text_color(rgb(0xb91c1c))
-                        .child(self.send.error.clone()),
+                        .child(tr_message(&self.send.error)),
                 )
             })
             .when(disabled, |el| {
                 el.child(div().text_color(rgb(MUTED)).child(
-                    "Your organization has disabled new Sends. You can still delete existing Sends.",
+                    tr("Your organization has disabled new Sends. You can still delete existing Sends."),
                 ))
             })
             .child(
@@ -438,7 +446,7 @@ impl VaultUi {
                             div()
                                 .p(px(design::SPACE_8))
                                 .text_color(rgb(MUTED))
-                                .child("No Sends match your search and filters."),
+                                .child(tr("No Sends match your search and filters.")),
                         )
                     }),
             )
@@ -446,8 +454,13 @@ impl VaultUi {
     }
 
     fn send_filters(&self, busy: bool, cx: &mut Context<Self>) -> impl IntoElement {
-        segments().children([(None, "All"), (Some(0), "Text"), (Some(1), "Files")].map(
-            |(kind, label)| {
+        segments().children(
+            [
+                (None, tr("All")),
+                (Some(0), tr("Text")),
+                (Some(1), tr("Files")),
+            ]
+            .map(|(kind, label)| {
                 let count = self
                     .send
                     .rows
@@ -464,12 +477,12 @@ impl VaultUi {
                     this.send.filter = kind;
                     cx.notify();
                 }))
-            },
-        ))
+            }),
+        )
     }
 
     fn send_sync(&self, busy: bool, cx: &mut Context<Self>) -> AppButton {
-        action("sync-sends", "Sync")
+        action("sync-sends", tr("Sync"))
             .disabled(busy || !self.remote)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.start_job(JobKind::Sync, |backend| backend.sync(), cx)
@@ -480,11 +493,13 @@ impl VaultUi {
     fn send_welcome(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let busy = self.job.is_some() || self.send.form.is_some();
         let note = if !self.remote {
-            "Sign in to a server account to share text or files with Send."
+            tr("Sign in to a server account to share text or files with Send.")
         } else if self.send.policy.as_ref().is_some_and(|p| p.disabled) {
-            "Creating Sends is disabled by your organization."
+            tr("Creating Sends is disabled by your organization.")
         } else {
-            "Every link has a deletion date. Everything is encrypted on this device before it is uploaded."
+            tr(
+                "Every link has a deletion date. Everything is encrypted on this device before it is uploaded.",
+            )
         };
         let card = |id: &'static str,
                     icon: &'static str,
@@ -526,15 +541,15 @@ impl VaultUi {
             card(
                 "new-text-send",
                 "icons/nav-note.svg",
-                "Send text",
-                "A password, a key or a short note.",
+                tr("Send text"),
+                tr("A password, a key or a short note."),
                 0,
             ),
             card(
                 "new-file-send",
                 "icons/row-menu-attach.svg",
-                "Send a file",
-                "One file, with an optional password and access limit.",
+                tr("Send a file"),
+                tr("One file, with an optional password and access limit."),
                 1,
             ),
         ];
@@ -555,7 +570,7 @@ impl VaultUi {
                         div()
                             .text_size(px(design::FONT_HEADING))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Share with a private link"),
+                            .child(tr("Share with a private link")),
                     )
                     .child(
                         div()
@@ -669,7 +684,7 @@ impl VaultUi {
             )
             .when(readable, |el| {
                 el.child(
-                    icon_button(format!("send-copy-{index}"), COPY, "Copy link")
+                    icon_button(format!("send-copy-{index}"), COPY, tr("Copy link"))
                         .disabled(busy || copy.is_none())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             if let Some((id, target)) = &copy {
@@ -682,7 +697,7 @@ impl VaultUi {
                 icon_button(
                     format!("send-options-{index}"),
                     "icons/row-menu-more-vertical.svg",
-                    "Send actions",
+                    tr("Send actions"),
                 )
                 .disabled(busy || options.is_none())
                 .dropdown_menu(move |menu, _, _| match &options {
@@ -712,7 +727,7 @@ impl VaultUi {
         match result {
             Ok(link) => {
                 if self.copy_to_clipboard(link, window, cx) {
-                    self.toasts.copied("Send link copied.");
+                    self.toasts.copied(tr("Send link copied."));
                 }
             }
             Err(error) => self.error = format!("{error:#}"),
@@ -747,17 +762,21 @@ impl VaultUi {
             let id = id.clone();
             dialog
                 .title(if delete {
-                    "Delete Send?"
+                    tr("Delete Send?")
                 } else {
-                    "Remove authentication?"
+                    tr("Remove authentication?")
                 })
                 .w(px(480.))
                 .child(if delete {
-                    "This permanently deletes the Send and its shared content."
+                    tr("This permanently deletes the Send and its shared content.")
                 } else {
-                    "Recipients will no longer need the current password or email verification."
+                    tr("Recipients will no longer need the current password or email verification.")
                 })
-                .ask(if delete { "Delete" } else { "Remove" }, "Cancel", true)
+                .ask(
+                    if delete { tr("Delete") } else { tr("Remove") },
+                    tr("Cancel"),
+                    true,
+                )
                 .on_ok(move |_, _, cx| {
                     let _ = accept.update(cx, |this, cx| {
                         this.send.confirming = false;

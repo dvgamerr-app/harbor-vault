@@ -1,6 +1,8 @@
 //! The vault page: navigation, item list and the open item side by side.
 use super::*;
+use harbor_vault::locale::tr;
 use harbor_vault::row_actions::Action;
+use harbor_vault::trf;
 
 /// One row of the dark navigation, with its count at the right edge.
 pub(super) fn nav_item(
@@ -42,7 +44,7 @@ pub(super) fn nav_item(
                     )
                 }),
         )
-        .when(selected, |el| el.bg(rgb(design::NAV_SELECTED)))
+        .when(selected, |el| el.bg(fill(design::NAV_SELECTED)))
 }
 
 fn nav_heading(label: &'static str) -> gpui::Div {
@@ -53,6 +55,7 @@ fn nav_heading(label: &'static str) -> gpui::Div {
         .text_size(px(design::FONT_CAPTION))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(design::NAV_MUTED))
+        .whitespace_nowrap()
         .child(label)
 }
 
@@ -109,7 +112,7 @@ impl VaultUi {
             nav_item(
                 format!("nav-{label}"),
                 nav_icon(label),
-                label,
+                tr(label),
                 Some(count),
                 0,
                 selected,
@@ -160,7 +163,7 @@ impl VaultUi {
             .flex_col()
             .gap(px(design::SPACE_1))
             .child(
-                nav_heading("FOLDERS")
+                nav_heading(tr("FOLDERS"))
                     .pr_0()
                     .flex()
                     .items_center()
@@ -170,7 +173,7 @@ impl VaultUi {
                             .icon("icons/nav-settings.svg")
                             .size(px(design::ROW_CONTROL_HEIGHT))
                             .px_0()
-                            .tooltip("Manage folders")
+                            .tooltip(tr("Manage folders"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 if this.navigate(cx) {
                                     this.page = "My folders";
@@ -186,7 +189,7 @@ impl VaultUi {
                             .icon("icons/plus.svg")
                             .size(px(design::ROW_CONTROL_HEIGHT))
                             .px_0()
-                            .tooltip("Add folder")
+                            .tooltip(tr("Add folder"))
                             .disabled(self.job.is_some() || self.editor.is_some())
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.edit_folder(None, window, cx)
@@ -215,7 +218,7 @@ impl VaultUi {
                 nav_item(
                     "nav-unfiled",
                     nav_icon("My folders"),
-                    "No folder",
+                    tr("No folder"),
                     Some(unfiled),
                     0,
                     self.page == "Vault"
@@ -259,7 +262,7 @@ impl VaultUi {
             .flex()
             .flex_col()
             .gap(px(design::SPACE_1))
-            .bg(rgb(design::NAV))
+            .bg(fill(design::NAV))
             .text_color(rgb(0xffffff))
             .child(
                 div()
@@ -278,22 +281,22 @@ impl VaultUi {
                             .gap(px(design::SPACE_1))
                             .children(top)
                             .when(!kinds.is_empty(), |el| {
-                                el.child(nav_heading("CATEGORIES")).children(kinds)
+                                el.child(nav_heading(tr("CATEGORIES"))).children(kinds)
                             })
                             .child(self.folder_navigation(cx))
                             // Without an organization the only vault is "All items".
                             .when(!self.vault_directory.organizations.is_empty(), |el| {
-                                el.child(nav_heading("VAULTS"))
+                                el.child(nav_heading(tr("VAULTS")))
                                     .child(self.vault_scope_navigation(cx))
                             })
-                            .child(nav_heading("STORED"))
+                            .child(nav_heading(tr("STORED")))
                             .children(stored)
-                            .child(nav_heading("TOOLS"))
+                            .child(nav_heading(tr("TOOLS")))
                             .children(["Generator", "Send", "Settings"].map(|page| {
                                 let label = if page == "Settings" && self.update.available() {
-                                    "Settings · Update available"
+                                    tr("Settings · Update available")
                                 } else {
-                                    page
+                                    tr(page)
                                 };
                                 nav_item(
                                     page,
@@ -356,9 +359,9 @@ impl VaultUi {
                             .text_size(px(design::FONT_SUBHEADING))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .child(if self.showing_unfiled() && self.filter == Filter::All {
-                                "No folder"
+                                tr("No folder")
                             } else {
-                                title
+                                tr(title)
                             }),
                     )
                     .when_some(count, |el, count| {
@@ -373,7 +376,7 @@ impl VaultUi {
             .children(self.activity())
             .when(vault && self.remote, |el| {
                 el.child(
-                    toolbar_icon("sync", "icons/refresh.svg", "Sync")
+                    toolbar_icon("sync", "icons/refresh.svg", tr("Sync"))
                         .disabled(self.job.is_some())
                         .on_click(cx.listener(|this, _, _, cx| {
                             if this.navigate(cx) {
@@ -383,7 +386,7 @@ impl VaultUi {
                 )
             })
             .child(
-                toolbar_icon("lock", "icons/lock.svg", "Lock vault · Ctrl / Cmd + L")
+                toolbar_icon("lock", "icons/lock.svg", tr("Lock vault"))
                     .on_click(cx.listener(|this, _, window, cx| this.lock_by_user(window, cx))),
             )
             .when(vault, |el| el.child(self.creation_controls(cx)))
@@ -442,9 +445,9 @@ impl VaultUi {
                         .size(px(40.)),
                 )
                 .child(if self.data.items.is_empty() {
-                    "Your vault is empty. Add your first item."
+                    tr("Your vault is empty. Add your first item.")
                 } else {
-                    "Select an item to see its details."
+                    tr("Select an item to see its details.")
                 });
         }
         // Secure notes are documents, so they fill the pane.
@@ -501,19 +504,20 @@ impl VaultUi {
     }
 
     fn editor_header(&self, editor: &Editor, cx: &mut Context<Self>) -> impl IntoElement {
-        let action = if editor.clone_source.is_some() {
-            "Clone"
+        let kind = editor.original.kind;
+        let noun = item_form_ui::kind_noun(kind);
+        let title = if editor.clone_source.is_some() {
+            trf!("Clone {}", noun)
         } else if self
             .data
             .items
             .iter()
             .any(|item| item.id == editor.original.id)
         {
-            "Edit"
+            trf!("Edit {}", noun)
         } else {
-            "New"
+            trf!("New {}", noun)
         };
-        let kind = editor.original.kind;
         div()
             .flex_none()
             .flex()
@@ -530,10 +534,10 @@ impl VaultUi {
                     .text_size(px(design::FONT_SECTION))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(rgb(design::HEADING))
-                    .child(format!("{action} {}", item_form_ui::kind_noun(kind))),
+                    .child(title),
             )
             .child(
-                toolbar_icon("close-details", "icons/close.svg", "Close editor").on_click(
+                toolbar_icon("close-details", "icons/close.svg", tr("Close editor")).on_click(
                     cx.listener(|this, _, window, cx| {
                         this.cancel_editor(EditorExit::List, window, cx)
                     }),
@@ -568,7 +572,7 @@ impl VaultUi {
             .items_center()
             .gap(px(design::SPACE_4))
             .child(
-                item_form_ui::icon_tile(item_form_ui::kind_icon(item.kind))
+                self.item_tile(item, false)
                     .size(px(56.))
                     .rounded(px(design::PANEL_RADIUS)),
             )
@@ -591,14 +595,17 @@ impl VaultUi {
                             .flex()
                             .flex_wrap()
                             .gap(px(design::SPACE_1))
-                            .child(chip(item_form_ui::kind_icon(item.kind), item.kind.label()))
+                            .child(chip(
+                                item_form_ui::kind_icon(item.kind),
+                                tr(item.kind.label()),
+                            ))
                             .when(!item.folder.is_empty(), |el| {
                                 el.child(chip("icons/folder.svg", item.folder.clone()))
                             })
                             .children(organizations)
                             .children(collections)
                             .when(item.archived, |el| {
-                                el.child(chip("icons/nav-archive.svg", "Archived"))
+                                el.child(chip("icons/nav-archive.svg", tr("Archived")))
                             }),
                     ),
             )
@@ -614,9 +621,9 @@ impl VaultUi {
             .gap(px(design::SPACE_2))
             .children(
                 [
-                    (Action::Restore, "Restore", design::BODY),
-                    (Action::Trash, "Move to Trash", design::DANGER),
-                    (Action::Delete, "Delete permanently", design::DANGER),
+                    (Action::Restore, tr("Restore"), design::BODY),
+                    (Action::Trash, tr("Move to Trash"), design::DANGER),
+                    (Action::Delete, tr("Delete permanently"), design::DANGER),
                 ]
                 .into_iter()
                 .flat_map(|(action, label, color)| {

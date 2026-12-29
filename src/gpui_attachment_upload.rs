@@ -1,5 +1,7 @@
 use super::*;
 use anyhow::ensure;
+use harbor_vault::locale::{tr, tr_message};
+use harbor_vault::trf;
 
 #[derive(Clone)]
 pub(super) struct Selection {
@@ -82,7 +84,7 @@ impl VaultUi {
             return div()
                 .text_size(px(design::FONT_CAPTION))
                 .text_color(rgb(MUTED))
-                .child(reason.clone())
+                .child(tr_message(reason))
                 .into_any_element();
         }
         let blocked = self.job.is_some()
@@ -128,7 +130,7 @@ impl VaultUi {
                         .items_center()
                         .gap(px(design::SPACE_2))
                         .child(gpui_component::spinner::Spinner::new())
-                        .child(format!("Uploading… {percent}%")),
+                        .child(trf!("Uploading… {percent}%")),
                 )
                 .child(gpui_component::progress::Progress::new().value(f32::from(percent)))
             })
@@ -137,7 +139,7 @@ impl VaultUi {
                     div()
                         .text_size(px(design::FONT_CAPTION))
                         .text_color(rgb(MUTED))
-                        .child(reason),
+                        .child(tr_message(&reason)),
                 )
             })
             .child(
@@ -151,15 +153,15 @@ impl VaultUi {
                             action(
                                 "choose-attachment-upload",
                                 if picking {
-                                    "Choosing file…"
+                                    tr("Choosing file…")
                                 } else if file.is_some() {
-                                    "Choose another file"
+                                    tr("Choose another file")
                                 } else {
-                                    "Upload file"
+                                    tr("Upload file")
                                 },
                             )
                             .icon("icons/row-menu-attach.svg")
-                            .tooltip("Select a file to upload immediately · up to 500 MiB")
+                            .tooltip(tr("Select a file to upload immediately · up to 500 MiB"))
                             .disabled(blocked)
                             .on_click(cx.listener(
                                 move |this, _, window, cx| {
@@ -173,12 +175,12 @@ impl VaultUi {
                             div()
                                 .text_size(px(design::FONT_CAPTION))
                                 .text_color(rgb(MUTED))
-                                .child("Up to 500 MiB"),
+                                .child(tr("Up to 500 MiB")),
                         )
                     })
                     .when(!busy && file.is_some(), |el| {
                         el.child(
-                            action("submit-attachment-upload", "Retry upload")
+                            action("submit-attachment-upload", tr("Retry upload"))
                                 .disabled(blocked || self.upload_reason(id).is_some())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.submit_attachment_upload(generation, cx)
@@ -187,7 +189,7 @@ impl VaultUi {
                     })
                     .when(busy || picking || file.is_some(), |el| {
                         el.child(
-                            action("cancel-attachment-upload", "Cancel")
+                            action("cancel-attachment-upload", tr("Cancel"))
                                 .disabled(
                                     busy && self
                                         .job
@@ -229,7 +231,7 @@ impl VaultUi {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("Choose attachment".into()),
+            prompt: Some(tr("Choose attachment").into()),
         });
         self.await_attachment_upload(
             id.to_owned(),
