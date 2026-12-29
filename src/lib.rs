@@ -100,8 +100,8 @@ pub mod vault;
 pub mod vault_appearance;
 pub mod vault_transfer;
 mod webauthn_login;
-#[cfg(target_os = "windows")]
 pub mod website_icons;
+#[cfg(target_os = "windows")]
 pub mod window_placement;
 #[cfg(target_os = "macos")]
 #[path = "window_placement_macos.rs"]

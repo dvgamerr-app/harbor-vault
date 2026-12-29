@@ -13,7 +13,11 @@ const CALLBACK: &str = "bitwarden://import-callback-lp";
 const WRONG_PASSWORD: &str = "The email or master password is incorrect";
 const DAMAGED: &str = "The LastPass vault is truncated or damaged";
 
-pub(super) fn download(account: &Account, email: &str, dialog: &Dialog) -> Result<Import> {
+pub(super) fn download(
+    account: &Account,
+    email: &str,
+    dialog: &Dialog,
+) -> Result<(Import, Vec<String>)> {
     let http = client()?;
     let kind = login_type(&http, email)?;
     let mut login = Login {
@@ -404,13 +408,34 @@ impl Login {
         bail!("The import was canceled")
     }
 
-    fn accounts(&self, blob: &[u8], session: &Session, shared: bool) -> Result<Import> {
+    /// Items and the names of those that could not be read.
+    fn accounts(
+        &self,
+        blob: &[u8],
+        session: &Session,
+        shared: bool,
+    ) -> Result<(Import, Vec<String>)> {
         let key = self.key()?;
         let private_key = private_key(&session.private_key, key.as_ref())?;
+        let open_folder = |chunk: &mut Reader| -> Result<(String, Bytes)> {
+            let sealed = unhex(chunk.item()?)?;
+            let private = private_key
+                .as_ref()
+                .context("The key for the shared folders of LastPass is missing")?;
+            let opened = private
+                .decrypt(rsa::Oaep::new::<sha1::Sha1>(), &sealed)
+                .map(Zeroizing::new)
+                .context("Cannot open a shared folder of LastPass")?;
+            let key = unhex(&opened)?;
+            let name = decrypt64(chunk.item()?, &key)?;
+            Ok((name.to_string(), key))
+        };
         let mut rows = Zeroizing::new(String::from(
             "url,username,password,totp,extra,name,grouping,fav\n",
         ));
-        let mut folder: Option<(String, Bytes)> = None;
+        let mut skipped = Vec::new();
+        // The shared folder of the items that follow; nothing inside when it cannot be opened.
+        let mut folder: Option<Option<(String, Bytes)>> = None;
         let mut chunks = Reader(blob);
         let mut complete = false;
         let mut found = false;
@@ -420,29 +445,27 @@ impl Login {
             complete = kind == b"ENDM" && chunk.0 == b"OK";
             match kind {
                 b"SHAR" => {
-                    chunk.item()?;
-                    let sealed = unhex(chunk.item()?)?;
-                    let private = private_key
-                        .as_ref()
-                        .context("The key for the shared folders of LastPass is missing")?;
-                    let opened = private
-                        .decrypt(rsa::Oaep::new::<sha1::Sha1>(), &sealed)
-                        .map(Zeroizing::new)
-                        .context("Cannot open a shared folder of LastPass")?;
-                    let key = unhex(&opened)?;
-                    let name = decrypt64(chunk.item()?, &key)?;
-                    folder = Some((name.to_string(), key));
+                    let id = String::from_utf8_lossy(chunk.item()?).into_owned();
+                    let opened = open_folder(&mut chunk).ok();
+                    if opened.is_none() && shared {
+                        skipped.push(id);
+                    }
+                    folder = Some(opened);
                 }
                 b"ACCT" => {
-                    let place = folder.as_ref();
-                    let key = place.map_or(key.as_ref(), |(_, key)| key.as_slice());
-                    let Some(row) = item(&mut chunk, key, place.map(|(name, _)| name.as_str()))?
-                    else {
-                        continue;
+                    let place = match &folder {
+                        None => None,
+                        Some(Some(place)) if shared => Some(place),
+                        Some(_) => continue,
                     };
-                    if place.is_none() || shared {
-                        found = true;
-                        rows.push_str(&row);
+                    let key = place.map_or(key.as_ref(), |(_, key)| key.as_slice());
+                    match item(&mut chunk, key, place.map(|(name, _)| name.as_str()))? {
+                        Entry::Folder => {}
+                        Entry::Item(row) => {
+                            found = true;
+                            rows.push_str(&row);
+                        }
+                        Entry::Damaged(name) => skipped.push(name),
                     }
                 }
                 _ => {}
@@ -450,14 +473,15 @@ impl Login {
         }
         ensure!(complete, DAMAGED);
         ensure!(
-            found,
+            found || !skipped.is_empty(),
             "Nothing was imported: the LastPass vault has no items"
         );
-        super::super::csv::lastpass(&super::super::Source {
+        let import = super::super::csv::lastpass(&super::super::Source {
             bytes: rows.as_bytes(),
             password: "",
             key_file: None,
-        })
+        })?;
+        Ok((import, skipped))
     }
 }
 
@@ -476,16 +500,25 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// One item as a row of a LastPass export; a row without an item is a folder.
-fn item(chunk: &mut Reader, key: &[u8], folder: Option<&str>) -> Result<Option<Zeroizing<String>>> {
+enum Entry {
+    Folder,
+    /// A row of a LastPass export.
+    Item(Zeroizing<String>),
+    /// A value cannot be decrypted. Holds the name of the item, or else its identifier.
+    Damaged(String),
+}
+
+fn item(chunk: &mut Reader, key: &[u8], folder: Option<&str>) -> Result<Entry> {
     let mut parts = Vec::with_capacity(40);
     for _ in 0..40 {
         parts.push(chunk.item()?);
     }
-    // One damaged value must not lose the others.
+    let damaged = std::cell::Cell::new(false);
     let plain = |index: usize| {
-        decrypt(parts[index], key)
-            .unwrap_or_else(|_| Zeroizing::new("decryption failed".to_owned()))
+        decrypt(parts[index], key).unwrap_or_else(|_| {
+            damaged.set(true);
+            Zeroizing::default()
+        })
     };
     let url = if parts[3].first() == Some(&b'!') {
         plain(3)
@@ -493,7 +526,7 @@ fn item(chunk: &mut Reader, key: &[u8], folder: Option<&str>) -> Result<Option<Z
         Zeroizing::new(String::from_utf8_lossy(&unhex(parts[3])?).into_owned())
     };
     if *url == "http://group" {
-        return Ok(None);
+        return Ok(Entry::Folder);
     }
     let group = plain(2);
     let path = match (folder, group.trim().is_empty()) {
@@ -522,7 +555,15 @@ fn item(chunk: &mut Reader, key: &[u8], folder: Option<&str>) -> Result<Option<Z
         row.push('"');
     }
     row.push('\n');
-    Ok(Some(row))
+    if damaged.get() {
+        let name = plain(1);
+        return Ok(Entry::Damaged(if name.trim().is_empty() {
+            String::from_utf8_lossy(parts[0]).into_owned()
+        } else {
+            name.to_string()
+        }));
+    }
+    Ok(Entry::Item(row))
 }
 
 fn cbc(data: &[u8], key: &[u8], iv: &[u8]) -> Result<Bytes> {

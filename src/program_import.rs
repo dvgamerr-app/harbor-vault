@@ -389,6 +389,14 @@ impl Draft {
         }
     }
 
+    /// Adds to the notes, which can already hold values that did not fit in a field.
+    fn note(&mut self, text: &str) {
+        if !self.notes.is_empty() && !self.notes.ends_with('\n') {
+            self.notes.push('\n');
+        }
+        self.notes.push_str(text);
+    }
+
     /// A custom field, or a line of the notes when the value does not fit in one.
     fn field(&mut self, name: &str, value: &str, kind: u8) {
         if blank(value) {
@@ -397,10 +405,7 @@ impl Draft {
         let name = if blank(name) { "" } else { name };
         if value.encode_utf16().count() > 200 || value.trim().contains(['\r', '\n']) {
             let value = Zeroizing::new(lines(value));
-            if !self.notes.is_empty() && !self.notes.ends_with('\n') {
-                self.notes.push('\n');
-            }
-            self.notes.push_str(name);
+            self.note(name);
             self.notes.push_str(": ");
             self.notes.push_str(&value);
             self.notes.push('\n');

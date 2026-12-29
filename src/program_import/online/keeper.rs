@@ -15,6 +15,8 @@ use tungstenite::{Message, WebSocket, stream::MaybeTlsStream};
 const VERSION: &str = "ts17.0.0";
 const DEVICE: &str = "TypeScript Keeper SDK";
 const INVALID: &str = "Keeper sent an unknown answer";
+const EXPIRED: &str = "login_token_expired";
+const INTERRUPTED: &str = "The connection to the notifications of Keeper was interrupted";
 const NOT_APPROVED: &str = "Keeper did not approve this device in time";
 
 /// The public keys of Keeper servers, from number 1; the first six are RSA, the others P-256.
@@ -167,6 +169,11 @@ fn refused(error: &anyhow::Error, reason: &str) -> bool {
         .is_some_and(|error| error.body.contains(reason))
 }
 
+/// Whether the server refused what was typed, and not the request itself.
+fn mistyped(error: &anyhow::Error) -> bool {
+    error.is::<Refused>() && !refused(error, EXPIRED) && !refused(error, "throttled")
+}
+
 /// The nonce, the data and its tag.
 fn sealed(key: &[u8], data: &[u8]) -> Result<Vec<u8>> {
     let nonce = *random::<12>();
@@ -309,7 +316,7 @@ fn next(socket: &mut WebSocket<MaybeTlsStream<TcpStream>>, key: &[u8]) -> Result
         Err(tungstenite::Error::Io(error)) if matches!(error.kind(), TimedOut | WouldBlock) => {
             return Ok(None);
         }
-        Err(_) => bail!("The connection to the notifications of Keeper was interrupted"),
+        Err(_) => bail!(INTERRUPTED),
     };
     let data = opened(key, &data)?;
     let fields = Fields::read(&data)?;
@@ -463,6 +470,18 @@ impl Keeper<'_> {
         )
     }
 
+    /// Listens for approvals. A failure is reported only when an approval is needed.
+    fn listen(&self) -> Socket {
+        self.connect().unwrap_or_else(|error| {
+            let (sender, pushes) = channel();
+            let _ = sender.send(Err(error));
+            Socket {
+                pushes,
+                stop: Arc::default(),
+            }
+        })
+    }
+
     fn connect(&self) -> Result<Socket> {
         let key = Zeroizing::new(random::<32>().to_vec());
         let now = u64::try_from(chrono::Utc::now().timestamp_millis())?;
@@ -495,7 +514,7 @@ impl Keeper<'_> {
     /// A slow approval outlives the login token; the device is approved by then.
     fn go_on(&mut self, token: &[u8]) -> Result<Login> {
         match self.start(token, 1) {
-            Err(error) if refused(&error, "login_token_expired") => self.start(&[], 1),
+            Err(error) if refused(&error, EXPIRED) => self.start(&[], 1),
             result => result,
         }
     }
@@ -507,7 +526,7 @@ impl Keeper<'_> {
             .bytes(3, public_key(&self.secret));
         let device = self.call("register_device", device)?;
         self.device = Zeroizing::new(Fields::read(&device)?.bytes(1).to_vec());
-        let socket = self.connect()?;
+        let mut socket = self.listen();
         let mut login = self.start(&[], 1)?;
         for _ in 0..10 {
             let message = &login.message;
@@ -530,6 +549,8 @@ impl Keeper<'_> {
                         Err(error) if !refused(&error, "exists") => return Err(error),
                         _ => {}
                     }
+                    // Approvals arrive in the region of the account.
+                    socket = self.listen();
                     self.start(&[], 1)?
                 }
                 2 => {
@@ -574,6 +595,7 @@ impl Keeper<'_> {
         } else {
             login.iterations
         };
+        let mut token = login.token.clone();
         let mut rejected = false;
         loop {
             self.password = self.dialog.text(
@@ -585,12 +607,21 @@ impl Keeper<'_> {
                 .rejected(rejected),
             )?;
             let key = stretch(self.password.as_bytes(), &login.salt, iterations)?;
-            let request = Writer::default()
-                .bytes(2, sha256(&[key.as_ref()]))
-                .bytes(3, &login.token);
-            match self.call("validate_auth_hash", request) {
+            let hash = sha256(&[key.as_ref()]);
+            let request = |token: &[u8]| Writer::default().bytes(2, hash).bytes(3, token);
+            let mut answer = self.call("validate_auth_hash", request(&token));
+            if answer.as_ref().is_err_and(|error| refused(error, EXPIRED)) {
+                // Typing took longer than the login token lasts.
+                let next = self.start(&[], 1)?;
+                if next.state != 13 {
+                    return Ok(next);
+                }
+                token = next.token.clone();
+                answer = self.call("validate_auth_hash", request(&token));
+            }
+            match answer {
                 Ok(answer) => return Login::read(&answer),
-                Err(error) if error.is::<Refused>() => rejected = true,
+                Err(error) if mistyped(&error) => rejected = true,
                 Err(error) => return Err(error),
             }
         }
@@ -628,15 +659,18 @@ impl Keeper<'_> {
     }
 
     fn wait(&self, prompt: Prompt, socket: &Socket) -> Result<Step> {
+        // A code can be typed without the notifications.
+        let needed = matches!(prompt.kind, Kind::Wait);
         self.dialog.show(prompt);
         loop {
             match socket.pushes.try_recv() {
-                Ok(push) => {
+                Ok(Ok(push)) => {
                     let _ = self.dialog.events.send(Event::Busy);
-                    return push.map(Step::Push);
+                    return Ok(Step::Push(push));
                 }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => bail!(NOT_APPROVED),
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Ok(Err(error)) if needed => return Err(error),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) if needed => bail!(INTERRUPTED),
+                _ => {}
             }
             match self.dialog.poll(Duration::from_millis(200))? {
                 Some(Reply::Text(text)) => return Ok(Step::Text(text)),
@@ -711,7 +745,8 @@ impl Keeper<'_> {
             };
             match self.check_code(token, &[], 0, &code) {
                 Ok(token) => return self.start(&token, 1).map(Some),
-                Err(error) if error.is::<Refused>() => rejected = true,
+                Err(error) if refused(&error, EXPIRED) => return self.start(&[], 1).map(Some),
+                Err(error) if mistyped(&error) => rejected = true,
                 Err(error) => return Err(error),
             }
         }
@@ -781,7 +816,7 @@ impl Keeper<'_> {
                         .bytes(3, code.trim());
                     match self.call("validate_device_verification_code", request) {
                         Ok(_) => return self.go_on(token).map(Some),
-                        Err(error) if error.is::<Refused>() => rejected = true,
+                        Err(error) if mistyped(&error) => rejected = true,
                         Err(error) => return Err(error),
                     }
                 }
@@ -874,7 +909,8 @@ impl Keeper<'_> {
                 };
                 match self.check_code(token, channel, kind, &code) {
                     Ok(token) => return self.start(&token, 1),
-                    Err(error) if error.is::<Refused>() => rejected = true,
+                    Err(error) if refused(&error, EXPIRED) => return self.start(&[], 1),
+                    Err(error) if mistyped(&error) => rejected = true,
                     Err(error) => return Err(error),
                 }
             }

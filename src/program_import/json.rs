@@ -69,7 +69,7 @@ pub(super) fn clipperz(source: &Source) -> Result<Import> {
                     if item.password.is_empty()
                         || named && password.as_ref().is_none_or(|old| !old.1)
                     {
-                        let old = std::mem::replace(&mut item.password, value);
+                        let old = Zeroizing::new(std::mem::replace(&mut item.password, value));
                         if let Some((label, _)) = password.replace((label, named)) {
                             item.field(&label, &old, HIDDEN);
                         }
@@ -82,7 +82,13 @@ pub(super) fn clipperz(source: &Source) -> Result<Import> {
                 }
                 "url" if item.uris.is_empty() => item.uri(&value),
                 "email" | "username" | "user" | "name" | "url" => item.field(&label, &value, kind),
-                _ => csv::guess(&mut item, &label, &value, kind),
+                _ => {
+                    let empty = item.password.is_empty();
+                    csv::guess(&mut item, &label, &value, kind);
+                    if empty && !item.password.is_empty() {
+                        password = Some((label, true));
+                    }
+                }
             }
         }
         item.note_if_empty();
@@ -110,6 +116,15 @@ pub(super) fn dashlane(source: &Source) -> Result<Import> {
                     item.set("state", &get("state"));
                     item.set("postalCode", &get("zipcode"));
                     item.set("country", &get("country").to_uppercase());
+                    let mapped = [
+                        "addressName",
+                        "addressFull",
+                        "city",
+                        "state",
+                        "zipcode",
+                        "country",
+                    ];
+                    rest(&mut item, row, &mapped);
                     item
                 }
                 "AUTHENTIFIANT" => {
@@ -126,6 +141,22 @@ pub(super) fn dashlane(source: &Source) -> Result<Import> {
                         item.notes = format!("Email: {email}\n");
                     }
                     item.notes.push_str(&get("note"));
+                    item.totp = first(&[&get("otpUrl"), &get("otpSecret")]).into();
+                    if !blank(&login) {
+                        item.text("secondaryLogin", &second);
+                    }
+                    let mapped = [
+                        "title",
+                        "domain",
+                        "login",
+                        "secondaryLogin",
+                        "email",
+                        "password",
+                        "note",
+                        "otpUrl",
+                        "otpSecret",
+                    ];
+                    rest(&mut item, row, &mapped);
                     item.note_if_empty();
                     item
                 }
@@ -138,15 +169,38 @@ pub(super) fn dashlane(source: &Source) -> Result<Import> {
                     let name = [get("bank"), item.detail("brand").to_owned()];
                     let name: Vec<_> = name.into_iter().filter(|part| !blank(part)).collect();
                     item.name = name.join(" - ");
+                    item.set("code", &get("securityCode"));
+                    item.set("expMonth", get("expireMonth").trim_start_matches('0'));
+                    item.set("expYear", &get("expireYear"));
+                    let mapped = [
+                        "cardNumber",
+                        "owner",
+                        "bank",
+                        "securityCode",
+                        "expireMonth",
+                        "expireYear",
+                    ];
+                    rest(&mut item, row, &mapped);
                     item
                 }
                 "IDENTITY" => {
                     let mut item = Draft::of(IDENTITY, &get("fullName"));
                     item.full_name(&get("fullName"));
                     item.set("username", &get("pseudo"));
+                    rest(&mut item, row, &["fullName", "pseudo"]);
                     item
                 }
-                "PAYMENTMEAN_PAYPAL" | "EMAIL" => continue,
+                "PAYMENTMEAN_PAYPAL" => {
+                    let mut item = Draft::login(
+                        first(&[&get("name"), "PayPal"]),
+                        "",
+                        &get("login"),
+                        &get("password"),
+                    );
+                    rest(&mut item, row, &["name", "login", "password"]);
+                    item
+                }
+                "EMAIL" => continue,
                 _ => note(row, "Generic Note", ""),
             };
             import.add(item);
@@ -301,14 +355,17 @@ pub(super) fn gnome(source: &Source) -> Result<Import> {
     let mut import = Import::new();
     for (ring, rows) in entries(&root.0) {
         for row in list(rows) {
-            let uri = string(&row["display_name"]);
-            if !uri.starts_with("http") {
-                continue;
-            }
-            let name = uri.replace("http://", "").replace("https://", "");
+            let label = string(&row["display_name"]);
+            let website = label.starts_with("http");
+            let name = if website {
+                let name = label.replace("http://", "").replace("https://", "");
+                name.chars().take(30).collect()
+            } else {
+                label.clone()
+            };
             let mut item = Draft::login(
-                &name.chars().take(30).collect::<String>(),
-                &uri,
+                &name,
+                if website { &label } else { "" },
                 &string(&row["attributes"]["username_value"]),
                 &string(&row["secret"]),
             );
@@ -877,6 +934,8 @@ pub(super) fn protonpass(source: &Source) -> Result<Import> {
                             month.get(..2).unwrap_or(month).trim_start_matches('0'),
                         );
                         item.set("expYear", year);
+                    } else {
+                        item.text("Expiration date", &expiry);
                     }
                     item.field("PIN", &get("pin"), HIDDEN);
                 }

@@ -176,7 +176,7 @@ fn download(account: &Account, dialog: &Dialog) -> Result<Download> {
         "Enter the email address of the account"
     );
     let (import, skipped) = match account.service {
-        Service::LastPass => (lastpass::download(account, email, dialog)?, Vec::new()),
+        Service::LastPass => lastpass::download(account, email, dialog)?,
         Service::Keeper => keeper::download(account.place, email, dialog)?,
         Service::OnePassword => onepassword::download(account, email, dialog)?,
     };

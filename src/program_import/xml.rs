@@ -70,7 +70,7 @@ pub(super) fn delinea(source: &Source) -> Result<Import> {
                 "password" if login => item.password = value,
                 "url" if login => item.uri(&value),
                 "username" if login => item.username = value,
-                "notes" => item.notes = value,
+                "notes" => item.note(&value),
                 slug => item.field(slug, &value, if slug == "password" { HIDDEN } else { TEXT }),
             }
         }
@@ -291,7 +291,7 @@ fn depot_field(item: &mut Draft, field: Node) {
         (IDENTITY, "IDS_IdentityCountry") => "country",
         (IDENTITY, "IDS_IdentityPhone") => "phone",
         (SECURE_NOTE, "IDS_InformationText") => {
-            item.notes = value;
+            item.note(&value);
             return;
         }
         _ => {
@@ -398,12 +398,13 @@ pub(super) fn safeincloud(source: &Source) -> Result<Import> {
                 }
                 continue;
             }
+            let login = item.kind == LOGIN;
             match kind.as_str() {
-                "login" if item.username.is_empty() => item.username = value.clone(),
-                "password" | "secret" => item.field(name, value, HIDDEN),
-                "one_time_password" => item.totp = value.clone(),
+                "login" if login && item.username.is_empty() => item.username = value.clone(),
+                "one_time_password" if login && item.totp.is_empty() => item.totp = value.clone(),
+                "password" | "secret" | "one_time_password" => item.field(name, value, HIDDEN),
                 "notes" => item.notes.push_str(&format!("{value}\n")),
-                "weblogin" | "website" => item.uri(value),
+                "weblogin" | "website" if login => item.uri(value),
                 _ => item.text(name, value),
             }
         }

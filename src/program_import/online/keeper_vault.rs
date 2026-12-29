@@ -271,6 +271,8 @@ fn draft(record: &Value) -> Draft {
                         if let Some((month, year)) = expiry.split_once('/') {
                             item.set("expMonth", month);
                             item.set("expYear", year);
+                        } else {
+                            item.text("Expiration date", &expiry);
                         }
                     }
                     "text" if field["label"] == "cardholderName" => {

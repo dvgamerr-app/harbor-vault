@@ -891,6 +891,7 @@ fn item(category: &str, overview: &Value, details: &Value) -> Draft {
     if blank(&item.notes) {
         item.notes.clear();
     }
+    item.password_history(&details["passwordHistory"], "value", "time");
     let mut top: Vec<_> = list(&details["fields"]).iter().collect();
     let mut rest = Rest(
         list(&details["sections"])

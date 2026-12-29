@@ -182,6 +182,8 @@ fn pux_item(row: &Value, import: &mut Import) -> Draft {
         })
         .collect();
     item.folder = import.folder(&tag.join(" "));
+    // Long fields are added to the notes.
+    item.notes = lines(&string(&details["notesPlain"])).trim_end().into();
     for field in list(&details["loginFields"]) {
         let value = string(&field["value"]);
         let designation = string(&field["designation"]);
@@ -208,7 +210,6 @@ fn pux_item(row: &Value, import: &mut Import) -> Draft {
         item.password = string(&details["password"]);
     }
     item.password_history(&details["passwordHistory"], "value", "time");
-    item.notes = lines(&string(&details["notesPlain"])).trim_end().into();
     for section in list(&details["sections"]) {
         for field in list(&section["fields"]) {
             pux_field(&mut item, &category, field, &string(&section["title"]));
@@ -316,9 +317,6 @@ fn csv(source: &Source, windows: bool) -> Result<Import> {
                 .find(|(_, lower, _)| lower == name)
                 .map_or("", |(_, _, value)| value)
         };
-        if blank(get("title")) {
-            return Ok(());
-        }
         let mut item = Draft::new(get("title"));
         item.notes = [get("notesplain"), get("notes")]
             .into_iter()

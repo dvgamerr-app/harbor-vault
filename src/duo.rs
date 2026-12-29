@@ -94,11 +94,15 @@ pub fn deliver(channel: &str, link: &str) -> Result<()> {
     platform::deliver(channel, link)
 }
 
-/// Gives the link type back to its previous app after a sign-in that was cut short.
+/// Gives the link type back to its previous app after a sign-in that was cut short. Another
+/// running copy of this app that still waits for a link keeps it.
 ///
 /// # Errors
 /// Fails when the registry cannot be changed.
 pub fn restore_links() -> Result<()> {
+    if platform::waiting()? {
+        return Ok(());
+    }
     platform::restore()
 }
 
@@ -109,7 +113,10 @@ mod platform {
     use std::{io, io::Write, ptr, time::Duration};
     use tokio::{io::AsyncReadExt, net::windows::named_pipe::ServerOptions, time::timeout};
     use windows_sys::Win32::{
-        Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SUCCESS},
+        Foundation::{
+            ERROR_FILE_NOT_FOUND, ERROR_PATH_NOT_FOUND, ERROR_SEM_TIMEOUT, ERROR_SUCCESS,
+        },
+        System::Pipes::WaitNamedPipeW,
         System::Registry::{
             HKEY_CURRENT_USER, KEY_READ, REG_SZ, RRF_RT_REG_SZ, RegCloseKey, RegDeleteKeyValueW,
             RegDeleteTreeW, RegGetValueW, RegOpenKeyExW, RegSetKeyValueW,
@@ -220,6 +227,20 @@ mod platform {
         check(unsafe {
             RegDeleteKeyValueW(HKEY_CURRENT_USER, wide(key).as_ptr(), wide(name).as_ptr())
         })
+    }
+
+    /// Whether the app that the links open still waits for one.
+    pub(super) fn waiting() -> Result<bool> {
+        let command = read(COMMAND, "")?.unwrap_or_default();
+        let Some(channel) = command
+            .split_once(" --duo-callback ")
+            .and_then(|(_, rest)| rest.split(' ').next())
+        else {
+            return Ok(false);
+        };
+        // SAFETY: the string is terminated. This looks for the pipe without connecting to it.
+        let found = unsafe { WaitNamedPipeW(wide(&pipe(channel)).as_ptr(), 1) } != 0;
+        Ok(found || io::Error::last_os_error().raw_os_error() == Some(ERROR_SEM_TIMEOUT as i32))
     }
 
     /// Another app may own part of the key, so only what this app added is taken away.
@@ -409,6 +430,9 @@ mod platform {
     }
     pub(super) fn deliver(_channel: &str, _link: &str) -> Result<()> {
         anyhow::bail!("Signing in through a link is supported only on Windows")
+    }
+    pub(super) fn waiting() -> Result<bool> {
+        Ok(false)
     }
     pub(super) fn restore() -> Result<()> {
         Ok(())

@@ -371,14 +371,33 @@ fn personal_detail(item: &mut Draft, row: &Record, names: &mut usize) {
                 .collect::<Vec<_>>()
                 .join(" ");
         }
-        "email" => item.set("email", row.get("email")),
-        "number" => item.set("phone", row.get("phone_number")),
+        // An identity has one place for each; the others stay as fields.
+        "email" => {
+            if !item.fill("email", row.get("email")) {
+                item.text("email", row.get("email"));
+            }
+        }
+        "number" => {
+            if !item.fill("phone", row.get("phone_number")) {
+                item.text("phone_number", row.get("phone_number"));
+            }
+        }
         "address" => {
-            item.set("address1", row.get("address"));
-            item.set("city", row.get("city"));
-            item.set("postalCode", row.get("zip"));
-            item.set("state", row.get("state"));
-            item.set("country", row.get("country"));
+            let places = [
+                ("address1", "address"),
+                ("city", "city"),
+                ("postalCode", "zip"),
+                ("state", "state"),
+                ("country", "country"),
+            ];
+            let first = places.iter().all(|(key, _)| item.detail(key).is_empty());
+            for (key, column) in places {
+                if first {
+                    item.set(key, row.get(column));
+                } else {
+                    item.text(column, row.get(column));
+                }
+            }
         }
         _ => {}
     }
@@ -640,12 +659,23 @@ pub(super) fn kaspersky(source: &Source) -> Result<Import> {
     }
     let text = Zeroizing::new(lines(source.text()?));
     let mut rest = text.as_str();
-    let mut section = |header: &str| match rest.split_once(header) {
-        Some((before, section)) => {
-            rest = before;
-            section
-        }
-        None => "",
+    // A header stands first or after an entry or an empty section; comments can hold the same words.
+    let mut section = |header: &str| {
+        let start = rest.match_indices(header).map(|(at, _)| at).find(|at| {
+            let before = &rest[..*at];
+            let end = before.trim_end_matches('\n');
+            end.is_empty()
+                || before.ends_with('\n')
+                    && ["\n---", "Websites", "Applications"]
+                        .iter()
+                        .any(|mark| end.ends_with(mark))
+        });
+        let Some(start) = start else {
+            return "";
+        };
+        let section = &rest[start + header.len()..];
+        rest = &rest[..start];
+        section
     };
     let notes = section("Notes\n\n");
     let applications = section("Applications\n\n");
@@ -688,7 +718,11 @@ pub(super) fn kaspersky(source: &Source) -> Result<Import> {
 
 pub(super) fn keepassx(source: &Source) -> Result<Import> {
     named(source, |row, import| {
-        if blank(row.get("Title")) {
+        // A group without entries is a row too.
+        if ["Title", "Username", "Password", "URL", "Notes", "TOTP"]
+            .iter()
+            .all(|name| blank(row.get(name)))
+        {
             return;
         }
         let mut item = Draft::login(
@@ -892,7 +926,10 @@ fn secure_note(row: &Record) -> Draft {
 
 pub(super) fn logmeonce(source: &Source) -> Result<Import> {
     named(source, |row, import| {
-        if row.get("name").is_empty() {
+        if ["name", "url", "username", "password"]
+            .iter()
+            .all(|name| blank(row.get(name)))
+        {
             return;
         }
         let mut item = Draft::login(
@@ -1171,7 +1208,11 @@ pub(super) fn nordpass(source: &Source) -> Result<Import> {
                 item.set("cardholderName", row.get("cardholdername"));
                 item.card_number(row.get("cardnumber"));
                 item.set("code", row.get("cvc"));
-                item.expiration(row.get("expirydate"));
+                if !item.expiration(row.get("expirydate")) {
+                    item.text("Expiration date", row.get("expirydate"));
+                }
+                item.field("PIN", row.get("pin"), HIDDEN);
+                item.text("ZIP code", row.get("zipcode"));
             }
             IDENTITY => {
                 item.full_name(row.get("full_name"));
@@ -1207,15 +1248,25 @@ pub(super) fn padlock(source: &Source) -> Result<Import> {
     {
         let mut item = Draft::new(&row[0]);
         item.folder = import.folder(row[1].split(',').next().unwrap_or("").trim());
+        let has_password = header
+            .iter()
+            .zip(row)
+            .skip(2)
+            .any(|(name, value)| name.trim().eq_ignore_ascii_case("password") && !blank(value));
         for (name, value) in header.iter().zip(row).skip(2) {
             let column = name.trim().to_lowercase();
             if blank(value) || column.is_empty() {
                 continue;
             }
-            if USERNAME_NAMES.contains(&column.as_str()) {
+            if item.username.is_empty() && USERNAME_NAMES.contains(&column.as_str()) {
                 item.username = value.to_string();
             } else if PASSWORD_NAMES.contains(&column.as_str()) {
-                item.password = value.to_string();
+                // Such as a PIN next to the password.
+                if item.password.is_empty() && (column == "password" || !has_password) {
+                    item.password = value.to_string();
+                } else {
+                    item.field(name, value, HIDDEN);
+                }
             } else if URI_NAMES.contains(&column.as_str()) {
                 item.uri(value);
             } else {
@@ -1411,15 +1462,14 @@ pub(super) fn roboform(source: &Source) -> Result<Import> {
         item.notes = row.get("Note").into();
         if !blank(row.get("Rf_fields")) {
             for field in std::iter::once(row.get("Rf_fields")).chain(row.extra()) {
-                let parts: Vec<_> = field.split(':').collect();
+                let parts: Vec<_> = field.splitn(3, ':').collect();
                 if parts.len() < 3 {
                     continue;
                 }
-                let value = parts[if parts.len() == 4 && parts[2] == "rck" {
-                    1
-                } else {
-                    2
-                }];
+                let checkbox = parts[2]
+                    .strip_prefix("rck:")
+                    .is_some_and(|rest| !rest.contains(':'));
+                let value = parts[if checkbox { 1 } else { 2 }];
                 item.text(
                     if parts[0] == "-no-name-" {
                         ""
@@ -1432,7 +1482,7 @@ pub(super) fn roboform(source: &Source) -> Result<Import> {
         } else if !blank(row.get("RfFieldsV2")) {
             let (mut users, mut passwords) = (0, 0);
             for field in std::iter::once(row.get("RfFieldsV2")).chain(row.extra()) {
-                let parts: Vec<_> = field.split(',').collect();
+                let parts: Vec<_> = field.splitn(5, ',').collect();
                 if parts.len() < 5 {
                     continue;
                 }
@@ -1609,7 +1659,11 @@ pub(super) fn yoti(source: &Source) -> Result<Import> {
 pub(super) fn zohovault(source: &Source) -> Result<Import> {
     named(source, |row, import| {
         let name = first(&[row.get("Password Name"), row.get("Secret Name")]);
-        if name.is_empty() {
+        if name.is_empty()
+            && ["SecretData", "CustomData", "Notes", "TOTP", "login_totp"]
+                .iter()
+                .all(|name| blank(row.get(name)))
+        {
             return;
         }
         let mut item = Draft::login(
