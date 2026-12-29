@@ -311,7 +311,7 @@ impl BatchAction {
         match self {
             Self::Move => tr("Add to folder"),
             Self::Assign => tr("Assign to Collections"),
-            Self::Archive => "Archive",
+            Self::Archive => tr("Archive"),
             Self::Unarchive => tr("Unarchive"),
             Self::Lifecycle(server::BatchLifecycle::Trash) => tr("Move to Trash"),
             Self::Lifecycle(server::BatchLifecycle::Restore) => tr("Restore"),
@@ -475,7 +475,7 @@ impl Render for ItemBatchBody {
                 let count = batch.ids.len();
                 format!(
                     "{} {}",
-                    tr(batch.action.label()),
+                    batch.action.label(),
                     if count == 1 {
                         trf!("{} selected item?", count)
                     } else {
@@ -562,7 +562,7 @@ impl Render for ItemBatchBody {
                             } else if let Some(assignment) = &batch.assignment {
                                 assignment.submit_label()
                             } else {
-                                tr(batch.action.label())
+                                batch.action.label()
                             },
                             !verifying && batch.action.dangerous(),
                         )
@@ -1721,7 +1721,7 @@ fn saved_account_scan(path: PathBuf) -> Receiver<Result<AccountScan>> {
                 Err(error) => {
                     catalog
                         .errors
-                        .push(trf!("Cannot restore startup account: {error:#}"));
+                        .push(format!("Cannot restore startup account: {error:#}"));
                     None
                 }
             };
@@ -2115,7 +2115,7 @@ impl VaultUi {
                 harbor_vault::shared_unlock_runtime::Runtime::start(path.clone(), &scope)
             }) {
             Ok(runtime) => (Some(runtime), String::new()),
-            Err(error) => (None, trf!("Shared unlock is unavailable: {error:#}")),
+            Err(error) => (None, format!("Shared unlock is unavailable: {error:#}")),
         };
         #[cfg(not(target_os = "windows"))]
         let sharing_notice = String::new();
@@ -2131,7 +2131,7 @@ impl VaultUi {
         let account_scan = Some(saved_account_scan(path.clone()));
         let (prefs, login_preference_notice) = match harbor_vault::login_prefs::load(&path) {
             Ok(prefs) => (prefs, String::new()),
-            Err(error) => (None, trf!("Cannot restore sign-in choice: {error:#}")),
+            Err(error) => (None, format!("Cannot restore sign-in choice: {error:#}")),
         };
         let server_choice = prefs
             .as_ref()
@@ -2290,6 +2290,7 @@ impl VaultUi {
                         this.poll(window, cx);
                         this.poll_accounts(window, cx);
                         this.poll_website_icons(cx);
+                        this.poll_online_import(cx);
                         #[cfg(target_os = "windows")]
                         this.poll_browser_registration(cx);
                         #[cfg(target_os = "windows")]
@@ -2562,7 +2563,7 @@ impl VaultUi {
             ssh_shown: Instant::now(),
             update: UpdateUi::new(),
             ssh_return_focus: None,
-            agent_status: tr("Disabled").into(),
+            agent_status: "Disabled".into(),
             clipboard: None,
             clipboard_delay: clipboard::Delay::default(),
             timeout,
@@ -2903,7 +2904,7 @@ impl VaultUi {
                     && let Err(error) = runtime.close()
                 {
                     self.sharing_notice
-                        .push_str(&trf!("\nCannot close sharing: {error:#}"));
+                        .push_str(&format!("\nCannot close sharing: {error:#}"));
                 }
                 cx.notify();
                 return;
@@ -2982,7 +2983,7 @@ impl VaultUi {
             }
             Err(error) => {
                 self.saved_accounts.clear();
-                self.account_errors = vec![trf!("Cannot list saved accounts: {error}")];
+                self.account_errors = vec![format!("Cannot list saved accounts: {error}")];
             }
         }
         cx.notify();
@@ -3058,7 +3059,7 @@ impl VaultUi {
         cx.notify();
     }
 
-    fn navigate(&mut self, cx: &App) -> bool {
+    fn navigate(&mut self, cx: &mut Context<Self>) -> bool {
         if self.row_menu.attachments.is_some()
             || self.row_menu.premium
             || self.ownership.is_open()
@@ -3080,10 +3081,15 @@ impl VaultUi {
             self.error = "Save your changes or choose Cancel before leaving this item.".into();
             return false;
         }
+        if self.online_import.running() {
+            self.error = "Finish or cancel the import before leaving this page.".into();
+            return false;
+        }
         if !self.send.navigating(cx) {
             self.error = "Save or discard your Send changes before leaving the drawer.".into();
             return false;
         }
+        self.leave_account_deletion(cx);
         self.editor = None;
         self.folders_open = false;
         self.revealed = false;
@@ -3779,8 +3785,8 @@ impl VaultUi {
                             JobKind::ChangeSubmit | JobKind::ChangeConfirm => {
                                 "Password update cancelled."
                             }
+                            JobKind::PasskeyLogin => "Passkey login cancelled.",
                             JobKind::SsoUnlock
-                            | JobKind::PasskeyLogin
                             | JobKind::SsoDeviceCheck
                             | JobKind::SsoResume
                             | JobKind::SsoWait
@@ -3936,6 +3942,9 @@ impl VaultUi {
         }
         self.account_sessions = backend.account_sessions();
         self.backend = Some(backend);
+        if matches!(job.kind, JobKind::Sync | JobKind::BackgroundSync) {
+            self.website_icons.retry_failed();
+        }
         if self.opened {
             self.refresh_timeout(window, cx);
             self.refresh_generator_policy(window, cx);
@@ -3994,6 +4003,8 @@ impl VaultUi {
                         | JobKind::SsoComplete
                         | JobKind::DeviceCheck
                         | JobKind::DeviceStart
+                        // It failed: the vault is open again, without the settings of its view.
+                        | JobKind::ChangeStart
                 ))
         {
             self.background_sync_checked = Instant::now();
@@ -4323,6 +4334,7 @@ impl VaultUi {
         let login_approval_dialog = self.login_approval_body.take().is_some();
         self.login_approval_review = None;
         self.account_page = Default::default();
+        self.website_icons.forget();
         let reprompt_dialog = self.reprompt_dialog_body.take().is_some();
         self.settings_tab = 0;
         self.generator_dialog_body = None;
@@ -7144,7 +7156,7 @@ impl VaultUi {
             .into_iter()
             .filter_map(|(label, at)| Some(format!("{label}: {}", medium_date(at?))))
             .collect(),
-            Err(error) => vec![format!("{error:#}")],
+            Err(error) => vec![tr_message(&format!("{error:#}"))],
         };
         (!rows.is_empty()).then(|| {
             section(
@@ -7330,13 +7342,13 @@ fn nav_icon(label: &str) -> gpui_component::Icon {
     gpui_component::Icon::default().path(path)
 }
 
-/// A titled group in the item details.
 fn medium_date(at: chrono::DateTime<chrono::Utc>) -> String {
     at.with_timezone(&chrono::Local)
         .format("%b %e, %Y, %I:%M:%S %p")
         .to_string()
 }
 
+/// A titled group in the item details.
 fn section(title: &'static str, content: impl IntoElement) -> gpui::Div {
     div()
         .flex()
@@ -7392,10 +7404,8 @@ fn server_choice_of(address: &str) -> &'static str {
     }
 }
 fn count_label(count: usize, noun: &str) -> String {
-    tr_message(&format!(
-        "{count} {noun}{}",
-        if count == 1 { "" } else { "s" }
-    ))
+    let noun = format!("{noun}{}", if count == 1 { "" } else { "s" });
+    harbor_vault::locale::translate_format(&format!("{{}} {noun}"), format!("{count} {noun}"))
 }
 fn uri_match_value(value: Option<i64>) -> SharedString {
     value.map_or_else(|| "default".into(), |value| value.to_string().into())
@@ -9246,7 +9256,8 @@ impl VaultUi {
     fn submit_transfer(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.opened
             || self.transfer_mode.is_none()
-            || self.job.is_some()
+            // An answer to a running import from an account does not need the vault.
+            || self.job.is_some() && !self.online_import.running()
             || self.transfer_picker.is_some()
         {
             return;
@@ -10403,7 +10414,7 @@ impl VaultUi {
             let accept = weak.clone();
             let cancel = weak.clone();
             dialog
-                .title(tr(action.label()))
+                .title(action.label())
                 .confirm()
                 .keyboard(false)
                 .close_button(false)
@@ -10683,10 +10694,7 @@ impl VaultUi {
                             .flex()
                             .items_center()
                             .gap(px(design::SPACE_3))
-                            .child(
-                                self.item_tile(item)
-                                    .when(open || checked, |tile| tile.bg(surface())),
-                            )
+                            .child(self.item_tile(item, open || checked))
                             .child(
                                 div()
                                     .flex_1()
@@ -11075,7 +11083,7 @@ impl VaultUi {
                     .flex_1()
                     .h(px(52.))
                     .px_0()
-                    .tooltip(tr(action.label()))
+                    .tooltip(action.label())
                     .when(action.dangerous(), |button| button.tint(design::DANGER))
                     .disabled(self.job.is_some() || self.editor.is_some())
                     .child(

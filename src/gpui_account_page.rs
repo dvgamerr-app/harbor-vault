@@ -33,12 +33,19 @@ impl VaultUi {
         self.account_page.page = page;
     }
 
-    fn close_account_page(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn close_account_page(&mut self, cx: &mut Context<Self>) {
         self.account_page = AccountPageUi::default();
         if let Some(backend) = &mut self.backend {
             backend.close_account_page();
         }
         cx.notify();
+    }
+
+    /// Forgets a typed password or code when its form is left.
+    pub(super) fn leave_account_deletion(&mut self, cx: &mut Context<Self>) {
+        if self.account_page.secret.is_some() {
+            self.close_account_page(cx);
+        }
     }
 
     fn start_password_change(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -64,7 +71,7 @@ impl VaultUi {
         let Some(secret) = self.account_page.secret.clone() else {
             return;
         };
-        if !self.opened || self.job.is_some() || !self.navigate(cx) {
+        if !self.opened || self.job.is_some() {
             return;
         }
         let secret = Zeroizing::new(secret.read(cx).value().to_string());
@@ -135,6 +142,7 @@ impl VaultUi {
             )
             .children(self.account_page.page.as_ref().map(|page| {
                 let close = action("close-account-page", tr("Close"))
+                    .disabled(busy)
                     .on_click(cx.listener(|this, _, _, cx| this.close_account_page(cx)));
                 match page {
                     AccountPage::Fingerprint(phrase) => div()

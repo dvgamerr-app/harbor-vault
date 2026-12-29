@@ -15,7 +15,24 @@ pub(super) struct WebsiteIcons {
     /// By service and host; `None` while loading and when there is no icon.
     icons: HashMap<(String, String), Option<Arc<Image>>>,
     wanted: RefCell<HashSet<(String, String)>>,
+    /// Not loaded because of an error; the next sync tries them again.
+    failed: Vec<(String, String)>,
     loading: usize,
+}
+
+impl WebsiteIcons {
+    /// Drops the icons and website names of a vault that closes. Running downloads still count.
+    pub(super) fn forget(&mut self) {
+        self.icons.clear();
+        self.wanted.get_mut().clear();
+        self.failed.clear();
+    }
+
+    pub(super) fn retry_failed(&mut self) {
+        for key in self.failed.drain(..) {
+            self.icons.remove(&key);
+        }
+    }
 }
 
 fn decode(bytes: Vec<u8>) -> Option<Arc<Image>> {
@@ -65,10 +82,10 @@ impl VaultUi {
     }
 
     /// The website's icon, or the icon of the item's kind.
-    pub(super) fn item_tile(&self, item: &Item) -> gpui::Div {
-        let tile = item_form_ui::icon_tile(item_form_ui::kind_icon(item.kind));
+    pub(super) fn item_tile(&self, item: &Item, highlighted: bool) -> gpui::Div {
         let Some(icon) = self.website_icon(item) else {
-            return tile;
+            return item_form_ui::icon_tile(item_form_ui::kind_icon(item.kind))
+                .when(highlighted, |tile| tile.bg(surface()));
         };
         div()
             .size(px(design::CONTROL_HEIGHT))
@@ -103,14 +120,20 @@ impl VaultUi {
                 let loaded = work.await;
                 let _ = view.update(cx, |this, cx| {
                     this.website_icons.loading -= 1;
+                    let Some(icon) = this.website_icons.icons.get_mut(&key) else {
+                        // The vault closed meanwhile.
+                        return;
+                    };
                     match loaded {
                         Ok(bytes) => {
-                            let icon = bytes.and_then(decode);
-                            this.website_icons.icons.insert(key, icon);
+                            *icon = bytes.and_then(decode);
                             cx.notify();
                         }
                         // The list keeps the icon of the item's kind.
-                        Err(error) => eprintln!("{error:#}"),
+                        Err(error) => {
+                            diagnostics::record(Level::Error, "icon", &format!("{error:#}"));
+                            this.website_icons.failed.push(key);
+                        }
                     }
                 });
             })

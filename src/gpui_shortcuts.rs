@@ -26,7 +26,7 @@ impl Shortcut {
             return (keystroke.key == "l" && modifiers == gpui::Modifiers::control())
                 .then_some(Self::LockAll);
         }
-        Some(match (modifiers.shift, keystroke.key.as_str()) {
+        Some(match (modifiers.shift, key_name(keystroke)) {
             (false, "l") => Self::LockAll,
             (false, "n") | (true, "l") => Self::New(Kind::Login),
             (true, "c") => Self::New(Kind::Card),
@@ -46,6 +46,30 @@ impl Shortcut {
             _ => return None,
         })
     }
+}
+
+/// The key as US keyboards name it. Letters always are; layouts such as Thai give the digits and
+/// signs other names.
+fn key_name(keystroke: &gpui::Keystroke) -> &str {
+    #[cfg(target_os = "windows")]
+    if !keystroke.key.is_ascii() {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetKeyState, VK_0, VK_OEM_COMMA, VK_OEM_MINUS, VK_OEM_PLUS,
+        };
+        let pressed = [
+            (VK_0, "0"),
+            (VK_OEM_PLUS, "="),
+            (VK_OEM_MINUS, "-"),
+            (VK_OEM_COMMA, ","),
+        ]
+        .into_iter()
+        // SAFETY: Reads the state of a key; a negative value means that it is down.
+        .find(|(key, _)| unsafe { GetKeyState(i32::from(*key)) } < 0);
+        if let Some((_, name)) = pressed {
+            return name;
+        }
+    }
+    &keystroke.key
 }
 
 impl VaultUi {

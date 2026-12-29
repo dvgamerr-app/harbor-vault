@@ -572,7 +572,7 @@ impl VaultUi {
             .items_center()
             .gap(px(design::SPACE_4))
             .child(
-                self.item_tile(item)
+                self.item_tile(item, false)
                     .size(px(56.))
                     .rounded(px(design::PANEL_RADIUS)),
             )

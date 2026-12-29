@@ -35,10 +35,13 @@ impl VaultUi {
             || index == self.settings_tab
             // A file operation keeps its form until it ends or is cancelled.
             || self.transfer_mode.is_some()
-                && (self.job.is_some() || self.transfer_picker.is_some())
+                && (self.job.is_some()
+                    || self.transfer_picker.is_some()
+                    || self.online_import.running())
         {
             return;
         }
+        self.leave_account_deletion(cx);
         self.settings_tab = index;
         self.error.clear();
         self.settings_focus.focus(window);

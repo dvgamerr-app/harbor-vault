@@ -98,7 +98,7 @@ impl AppearanceUi {
                 harbor_vault::window_placement::darken_title_bar(handle as usize, dark)
             })
         {
-            eprintln!("{error:#}");
+            diagnostics::record(Level::Error, "window", &format!("{error:#}"));
         }
         window.refresh();
     }
@@ -112,7 +112,7 @@ impl AppearanceUi {
             if let Err(error) =
                 handle.and_then(|handle| harbor_vault::window_placement::keep_on_top(handle, on))
             {
-                eprintln!("{error:#}");
+                diagnostics::record(Level::Error, "window", &format!("{error:#}"));
             }
         })
         .detach();
@@ -148,7 +148,9 @@ impl VaultUi {
                 }
             }
             Err(error) => {
-                self.appearance.error = format!("Appearance preference was not saved: {error:#}")
+                self.appearance.error = format!("Appearance preference was not saved: {error:#}");
+                // A shortcut can fail on any page.
+                self.error.clone_from(&self.appearance.error);
             }
         }
         cx.notify();

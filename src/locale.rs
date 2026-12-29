@@ -58,11 +58,24 @@ pub fn tr_message(text: &str) -> String {
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
         .flat_map(|table| table.iter())
-        .filter(|(key, _)| key.contains("{1}"))
+        .filter(|(key, _)| is_message(key))
         .filter_map(|(key, translation)| Some((key.len(), fill(key, translation, text)?)))
         // The most specific message wins.
         .max_by_key(|(length, _)| *length)
         .map_or_else(|| text.to_owned(), |(_, text)| text)
+}
+
+/// Whether a template is specific enough to recognize a message by; a label such as "{1} item"
+/// would match the end of unrelated messages.
+fn is_message(key: &str) -> bool {
+    key.contains("{1}")
+        && (key.contains([':', ';'])
+            || key.ends_with('.')
+            || key
+                .split_whitespace()
+                .filter(|word| word.starts_with(char::is_alphabetic))
+                .count()
+                >= 3)
 }
 
 /// Translates a text that was made by `format!` from `template`; use [`crate::trf`].

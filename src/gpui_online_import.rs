@@ -36,6 +36,8 @@ struct Run {
     prompt: Option<Prompt>,
     /// Downloaded, but some items were left out: the person decides.
     download: Option<Download>,
+    /// The download is accepted, and saved as soon as no other job uses the vault.
+    save: bool,
     _events: Task<()>,
 }
 
@@ -100,6 +102,9 @@ impl VaultUi {
             });
             let text = Zeroizing::new(self.online_import.answer.read(cx).value().to_string());
             if answers && !text.trim().is_empty() {
+                self.online_import
+                    .answer
+                    .update(cx, |state, cx| state.set_value("", window, cx));
                 self.reply_online_import(Reply::Text(text), cx);
             }
             return;
@@ -143,6 +148,7 @@ impl VaultUi {
                     replies,
                     prompt: None,
                     download: None,
+                    save: false,
                     _events: task,
                 });
             }
@@ -184,11 +190,9 @@ impl VaultUi {
                     }
                 });
             }
-            Event::Done(Ok(download)) if download.skipped.is_empty() => {
-                self.save_online_import(download, cx);
-            }
             Event::Done(Ok(download)) => {
                 run.prompt = None;
+                run.save = download.skipped.is_empty();
                 run.download = Some(download);
             }
             Event::Done(Err(error)) => {
@@ -199,8 +203,19 @@ impl VaultUi {
         cx.notify();
     }
 
-    fn save_online_import(&mut self, download: Download, cx: &mut Context<Self>) {
-        self.online_import.run = None;
+    /// Saves an accepted download; a background sync can hold the vault when it arrives.
+    pub(super) fn poll_online_import(&mut self, cx: &mut Context<Self>) {
+        if self.job.is_some() || self.backend.is_none() {
+            return;
+        }
+        let Some(download) = self
+            .online_import
+            .run
+            .take_if(|run| run.save)
+            .and_then(|run| run.download)
+        else {
+            return;
+        };
         let control = std::sync::Arc::new(vault_transfer::TransferControl::default());
         let worker = control.clone();
         self.start_job_result(
@@ -281,7 +296,7 @@ impl VaultUi {
                 .on_click(cx.listener(|this, _, window, cx| this.cancel_transfer(window, cx)))
         };
         let buttons = div().flex().flex_wrap().gap(px(design::SPACE_2));
-        if let Some(download) = &run.download {
+        if let Some(download) = run.download.as_ref().filter(|_| !run.save) {
             const SHOWN: usize = 20;
             let hidden = download.skipped.len().saturating_sub(SHOWN);
             return column
@@ -301,9 +316,8 @@ impl VaultUi {
                     buttons
                         .child(primary_action("continue-online-import", tr("Import the rest")).on_click(
                             cx.listener(|this, _, _, cx| {
-                                let run = this.online_import.run.as_mut();
-                                if let Some(download) = run.and_then(|run| run.download.take()) {
-                                    this.save_online_import(download, cx);
+                                if let Some(run) = &mut this.online_import.run {
+                                    run.save = true;
                                     cx.notify();
                                 }
                             }),
