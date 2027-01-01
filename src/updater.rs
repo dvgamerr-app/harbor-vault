@@ -90,7 +90,10 @@ pub fn check(source: &Source) -> Result<Option<Release>> {
         .context("GitHub sent an unreadable release")?;
     let version = release["tag_name"]
         .as_str()
-        .and_then(|tag| tag.strip_prefix('v'))
+        .and_then(|tag| match tag {
+            "0.1" => Some("0.1.0"),
+            _ => tag.strip_prefix('v'),
+        })
         .context("The release has no version")?;
     let latest = numbers(version).context("The release version is not valid")?;
     if Some(latest) <= numbers(env!("CARGO_PKG_VERSION")) {

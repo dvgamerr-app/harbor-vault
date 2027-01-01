@@ -2,14 +2,15 @@
 # Builds, signs and assembles "Harbor Vault.app" with its AutoFill extension. See docs/macos.md.
 set -euo pipefail
 
-: "${HARBOR_VAULT_TEAM_ID:?Set it to the Apple developer team ID}"
-: "${APP_PROFILE:?Set it to the provisioning profile of the application}"
-: "${EXTENSION_PROFILE:?Set it to the provisioning profile of the extension}"
-identity=${SIGN_IDENTITY:-Apple Development}
+if [[ ${1:-} != --app-only ]]; then
+    : "${HARBOR_VAULT_TEAM_ID:?Set it to the Apple developer team ID}"
+    : "${APP_PROFILE:?Set it to the provisioning profile of the application}"
+    : "${EXTENSION_PROFILE:?Set it to the provisioning profile of the extension}"
+    identity=${SIGN_IDENTITY:-Apple Development}
+fi
 # Same as in src/passkey_provider/macos.rs.
 bundle=app.dvgamerr.harbor-vault
-group=$HARBOR_VAULT_TEAM_ID.$bundle
-export HARBOR_VAULT_TEAM_ID MACOSX_DEPLOYMENT_TARGET=14.0
+export MACOSX_DEPLOYMENT_TARGET=14.0
 
 cd "$(dirname "$0")/../.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -18,17 +19,12 @@ out=target/macos
 app="$out/Harbor Vault.app"
 extension="$app/Contents/PlugIns/Harbor Vault AutoFill.appex"
 
-cargo build --release --bin harbor-vault --target "$target"
+cargo build --locked --release --bin harbor-vault --target "$target"
 
 rm -rf "$out"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$extension/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "target/$target/release/harbor-vault" "$app/Contents/MacOS/"
 sips -s format icns -z 256 256 assets/app/app.ico --out "$app/Contents/Resources/app.icns" >/dev/null
-xcrun swiftc -O -swift-version 5 -module-name HarborVaultAutoFill -application-extension \
-    -target "$(uname -m)-apple-macos14.0" -Xlinker -e -Xlinker _NSExtensionMain \
-    -o "$extension/Contents/MacOS/autofill" installer/macos/CredentialProviderViewController.swift
-cp "$APP_PROFILE" "$app/Contents/embedded.provisionprofile"
-cp "$EXTENSION_PROFILE" "$extension/Contents/embedded.provisionprofile"
 
 plist() {
     printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' \
@@ -52,6 +48,20 @@ plist >"$app/Contents/Info.plist" <<EOF
 <key>NSHighResolutionCapable</key><true/>
 $common
 EOF
+
+if [[ ${1:-} == --app-only ]]; then
+    codesign --force --sign - "$app"
+    codesign --verify --deep --strict "$app"
+    exit 0
+fi
+
+group=$HARBOR_VAULT_TEAM_ID.$bundle
+mkdir -p "$extension/Contents/MacOS"
+xcrun swiftc -O -swift-version 5 -module-name HarborVaultAutoFill -application-extension \
+    -target "$(uname -m)-apple-macos14.0" -Xlinker -e -Xlinker _NSExtensionMain \
+    -o "$extension/Contents/MacOS/autofill" installer/macos/CredentialProviderViewController.swift
+cp "$APP_PROFILE" "$app/Contents/embedded.provisionprofile"
+cp "$EXTENSION_PROFILE" "$extension/Contents/embedded.provisionprofile"
 
 plist >"$extension/Contents/Info.plist" <<EOF
 <key>CFBundleIdentifier</key><string>$bundle.autofill</string>
