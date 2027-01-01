@@ -872,7 +872,11 @@ impl Runtime {
             tokio::runtime::Handle::try_current().is_err(),
             "Start the sharing runtime outside a Tokio task"
         );
-        let runtime = tokio::runtime::Runtime::new()?;
+        // Browser IPC is mostly idle and does not need a worker per logical CPU.
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()?;
         let host = {
             let _entered = runtime.enter();
             Host::start(scope)?

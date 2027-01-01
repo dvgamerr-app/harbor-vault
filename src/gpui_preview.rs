@@ -4366,7 +4366,7 @@ impl VaultUi {
         let login_approval_dialog = self.login_approval_body.take().is_some();
         self.login_approval_review = None;
         self.account_page = Default::default();
-        self.website_icons.forget();
+        self.website_icons.forget(cx);
         let reprompt_dialog = self.reprompt_dialog_body.take().is_some();
         self.settings_tab = 0;
         self.generator_dialog_body = None;

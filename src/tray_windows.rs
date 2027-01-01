@@ -18,6 +18,7 @@ use windows_sys::Win32::{
             HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW,
             RegSetKeyValueW,
         },
+        Threading::{GetCurrentProcess, SetProcessWorkingSetSize},
     },
     UI::{
         Input::KeyboardAndMouse::{
@@ -184,7 +185,17 @@ impl Tray {
             return false;
         }
         // SAFETY: window calls tolerate a stale handle.
-        unsafe { ShowWindowAsync(self.shared.main(), SW_HIDE) };
+        let hidden = unsafe { ShowWindowAsync(self.shared.main(), SW_HIDE) } != 0;
+        // SAFETY: trim only our own process once per hide, without setting a permanent limit.
+        if hidden
+            && unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) } == 0
+        {
+            crate::diagnostics::record(
+                crate::diagnostics::Level::Error,
+                "tray",
+                &format!("Cannot trim working set: {}", io::Error::last_os_error()),
+            );
+        }
         true
     }
 

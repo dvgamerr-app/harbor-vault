@@ -22,8 +22,12 @@ pub(super) struct WebsiteIcons {
 
 impl WebsiteIcons {
     /// Drops the icons and website names of a vault that closes. Running downloads still count.
-    pub(super) fn forget(&mut self) {
-        self.icons.clear();
+    pub(super) fn forget(&mut self, cx: &mut App) {
+        for (_, icon) in self.icons.drain() {
+            if let Some(icon) = icon {
+                ImageSource::Image(icon).remove_asset(cx);
+            }
+        }
         self.wanted.get_mut().clear();
         self.failed.clear();
     }
