@@ -637,6 +637,14 @@ impl VaultUi {
                 )
                 .into_any_element()
             }
+            StructuredControl::Text(state) if input.field.key == "expYear" => number_field(
+                tr(input.field.label),
+                state,
+                chrono::Local::now().year().unsigned_abs(),
+                1..=9999,
+                disabled,
+            )
+            .into_any_element(),
             StructuredControl::Text(state) => {
                 field(tr(input.field.label), state, disabled).into_any_element()
             }

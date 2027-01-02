@@ -49,6 +49,9 @@ mod assignment_ui;
 mod attachment_upload_ui;
 #[path = "gpui_attachments.rs"]
 mod attachments_ui;
+#[path = "gpui_number_field.rs"]
+mod number_field_ui;
+use number_field_ui::{digits_input, digits_only, number_field};
 #[path = "gpui_ownership.rs"]
 mod ownership_ui;
 use assignment_ui::AssignmentUi;
@@ -1059,18 +1062,20 @@ impl DateInput {
                             ))
                             .child(select_input(&self.month).w_full().disabled(disabled)),
                     )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(field(labels[1], &self.day, disabled)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(field(labels[2], &self.year, disabled)),
-                    ),
+                    .child(div().flex_1().min_w_0().child(number_field(
+                        labels[1],
+                        &self.day,
+                        1,
+                        1..=31,
+                        disabled,
+                    )))
+                    .child(div().flex_1().min_w_0().child(number_field(
+                        labels[2],
+                        &self.year,
+                        chrono::Local::now().year().unsigned_abs(),
+                        1..=9999,
+                        disabled,
+                    ))),
             )
             .when_some(error, |el, error| {
                 el.child(
@@ -1650,29 +1655,34 @@ impl GeneratorUi {
             state.update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
             state
         };
+        let number = |label, text: &str, window: &mut Window, cx: &mut App| {
+            let state = digits_input(window, cx, label);
+            state.update(cx, |state, cx| state.set_value(text.to_owned(), window, cx));
+            state
+        };
         Self {
             mode: Self::preferred_mode(options),
             password: options.password,
             passphrase: options.passphrase.clone(),
-            length: value(
+            length: number(
                 tr("Length"),
                 &options.password.length.to_string(),
                 window,
                 cx,
             ),
-            min_numbers: value(
+            min_numbers: number(
                 tr("Minimum numbers"),
                 &options.password.min_numbers.to_string(),
                 window,
                 cx,
             ),
-            min_special: value(
+            min_special: number(
                 tr("Minimum special characters"),
                 &options.password.min_special.to_string(),
                 window,
                 cx,
             ),
-            words: value(
+            words: number(
                 tr("Number of words"),
                 &options.passphrase.words.to_string(),
                 window,
@@ -5183,16 +5193,28 @@ impl VaultUi {
                 ));
             }
         }
-        if let Some(field) = details_fields.iter().find(|field| field.field.key == "pin")
-            && let StructuredControl::Text(pin) = &field.control
-        {
+        for field in &details_fields {
+            // Saved text stays as it is until the field is edited. Card numbers keep their separators.
+            let (separators, limit) = match field.field.key {
+                "number" if item.kind == Kind::Card => (" -", usize::MAX),
+                "expYear" => ("", 4),
+                "code" | "pin" => ("", usize::MAX),
+                _ => continue,
+            };
+            let StructuredControl::Text(state) = &field.control else {
+                continue;
+            };
             details_subscriptions.push(cx.subscribe_in(
-                pin,
+                state,
                 window,
-                |_, state, event, window, cx| {
+                move |_, state, event, window, cx| {
                     if matches!(event, InputEvent::Change) {
                         let value = state.read(cx).value();
-                        let filtered: String = value.chars().filter(char::is_ascii_digit).collect();
+                        let filtered: String = value
+                            .chars()
+                            .filter(|ch| ch.is_ascii_digit() || separators.contains(*ch))
+                            .take(limit)
+                            .collect();
                         if filtered != value.as_ref() {
                             state.update(cx, |state, cx| state.set_value(filtered, window, cx));
                         }
@@ -8470,12 +8492,22 @@ impl VaultUi {
                 )
             })
             .when(password, |el| {
-                el.child(field(tr("Length (5–128)"), &self.generator.length, false))
+                let minimum = self.generator_policy.password_locks().min_length as u32;
+                el.child(number_field(
+                    tr("Length (5–128)"),
+                    &self.generator.length,
+                    minimum,
+                    minimum..=128,
+                    false,
+                ))
             })
             .when(passphrase, |el| {
-                el.child(field(
+                let minimum = self.generator_policy.passphrase_locks().min_words as u32;
+                el.child(number_field(
                     tr("Number of words (3–20)"),
                     &self.generator.words,
+                    minimum,
+                    minimum..=20,
                     false,
                 ))
                 .child(field(
@@ -8602,20 +8634,40 @@ impl VaultUi {
                 ),
             )
             .when(password, |el| {
+                let locks = self.generator_policy.password_locks();
+                let (numbers, special) = (locks.min_numbers as u32, locks.min_special as u32);
                 el.child(
                     div()
                         .flex()
                         .gap(px(design::SPACE_4))
-                        .child(div().flex_1().min_w_0().flex().flex_col().child(field(
-                            tr("Minimum numbers (0–9)"),
-                            &self.generator.min_numbers,
-                            false,
-                        )))
-                        .child(div().flex_1().min_w_0().flex().flex_col().child(field(
-                            tr("Minimum special characters (0–9)"),
-                            &self.generator.min_special,
-                            false,
-                        ))),
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(number_field(
+                                    tr("Minimum numbers (0–9)"),
+                                    &self.generator.min_numbers,
+                                    numbers,
+                                    numbers..=9,
+                                    false,
+                                )),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .child(number_field(
+                                    tr("Minimum special characters (0–9)"),
+                                    &self.generator.min_special,
+                                    special,
+                                    special..=9,
+                                    false,
+                                )),
+                        ),
                 )
             })
     }
@@ -11375,6 +11427,7 @@ pub(super) fn run(initial_signup: Option<harbor_vault::launch::SignupLaunch>) ->
                 cx.quit();
                 return;
             }
+            number_field_ui::bind_keys(cx);
             cx.bind_keys([
                 KeyBinding::new("ctrl-l", LockVault, None),
                 KeyBinding::new("cmd-l", LockVault, None),

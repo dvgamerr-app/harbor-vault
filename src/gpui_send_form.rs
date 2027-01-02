@@ -263,6 +263,9 @@ impl VaultUi {
                         if index == 1 || index == 2 {
                             state = state.auto_grow(4, 7);
                         }
+                        if index == 3 {
+                            state = digits_only(state);
+                        }
                         state.set_value(value.to_string(), window, cx);
                         state
                     })
@@ -291,7 +294,7 @@ impl VaultUi {
                         view.draft.hide_email,
                     ]
                 })
-                .unwrap_or([false; 3]);
+                .unwrap_or([kind == 0, false, false]);
             Ok(Form {
                 target: Target {
                     account,
@@ -764,9 +767,11 @@ impl VaultUi {
                         })),
                 )
             })
-            .child(field(
+            .child(number_field(
                 tr("Maximum access count (optional)"),
                 &form.fields[3],
+                1,
+                1..=i32::MAX as u32,
                 disabled,
             ))
             .child(
