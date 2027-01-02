@@ -34,8 +34,8 @@ impl TimeoutUi {
     pub(super) fn new(window: &mut Window, cx: &mut Context<VaultUi>) -> Self {
         let choice = cx.new(|cx| SelectState::new(Vec::<FormChoice>::new(), None, window, cx));
         let action = cx.new(|cx| SelectState::new(Vec::<FormChoice>::new(), None, window, cx));
-        let hours = input(window, cx, tr("Hours"), false);
-        let minutes = input(window, cx, tr("Minutes"), false);
+        let hours = digits_input(window, cx, tr("Hours"));
+        let minutes = digits_input(window, cx, tr("Minutes"));
         let mut subscriptions = vec![
             cx.subscribe_in(&choice, window, |this, _, event, window, cx| {
                 if let gpui_component::select::SelectEvent::Confirm(Some(value)) = event {
@@ -407,14 +407,18 @@ impl VaultUi {
                     div()
                         .flex()
                         .gap(px(design::SPACE_4))
-                        .child(div().flex_1().min_w_0().flex().flex_col().child(field(
+                        .child(div().flex_1().min_w_0().flex().flex_col().child(number_field(
                             tr("Hours"),
                             &self.timeout.hours,
+                            0,
+                            0..=9999,
                             busy,
                         )))
-                        .child(div().flex_1().min_w_0().flex().flex_col().child(field(
+                        .child(div().flex_1().min_w_0().flex().flex_col().child(number_field(
                             tr("Minutes"),
                             &self.timeout.minutes,
+                            0,
+                            0..=59,
                             busy,
                         ))),
                 )
