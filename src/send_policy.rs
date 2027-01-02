@@ -50,7 +50,7 @@ pub struct Options {
     pub disabled: bool,
     /// Whether the sender may hide their email address.
     pub hide_email_allowed: bool,
-    /// Source union of allowed types, preserving first occurrence order.
+    /// Types that every restricting policy allows. Without a common type, `disabled` is set instead.
     pub allowed_types: Vec<Kind>,
     /// Source Share Item checks every applicable Send Controls record independently.
     pub item_sharing_allowed: bool,
@@ -217,7 +217,7 @@ fn parse(sync: &Value, organizations: &BTreeMap<String, Organization>) -> Result
         records.push((id, number, kind, property(policy, "Data")));
     }
     let mut options = Options::default();
-    let mut allowed = Vec::new();
+    let mut allowed: Option<Vec<Kind>> = None;
     let mut authentication_set = false;
     for (id, number, kind, data) in records {
         if enforcement.get(&(id.clone(), number)) != Some(&true) {
@@ -246,11 +246,9 @@ fn parse(sync: &Value, organizations: &BTreeMap<String, Organization>) -> Result
             let types = types.as_array().context("Invalid allowed Send types")?;
             let types = types.iter().map(Kind::parse).collect::<Result<Vec<_>>>()?;
             options.item_sharing_allowed &= types.contains(&Kind::Item);
-            for kind in types {
-                if !allowed.contains(&kind) {
-                    allowed.push(kind);
-                }
-            }
+            allowed
+                .get_or_insert_with(|| options.allowed_types.clone())
+                .retain(|kind| types.contains(kind));
         }
         let who = property(data, "WhoCanAccess");
         if !who.is_null() {
@@ -290,8 +288,10 @@ fn parse(sync: &Value, organizations: &BTreeMap<String, Organization>) -> Result
             }
         }
     }
-    if !allowed.is_empty() {
-        options.allowed_types = allowed;
+    match allowed {
+        Some(types) if types.is_empty() => options.disabled = true,
+        Some(types) => options.allowed_types = types,
+        None => {}
     }
     options.validate()?;
     Ok(options)

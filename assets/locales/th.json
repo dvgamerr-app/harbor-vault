@@ -1342,6 +1342,7 @@
  "Your organization policy restricts this item type.": "นโยบายองค์กรของคุณจำกัดรายการประเภทนี้",
  "Your password is ready. Retry creating your account.": "รหัสผ่านของคุณพร้อมแล้ว ลองสร้างบัญชีอีกครั้ง",
  "Your password was accepted, but setup could not be completed. Log out and sign in again to continue.": "รับรหัสผ่านของคุณแล้ว แต่ตั้งค่าไม่เสร็จ ออกจากระบบแล้วเข้าสู่ระบบอีกครั้งเพื่อทำต่อ",
+ "Your server or organization does not allow creating or editing Sends. You can still delete existing Sends.": "เซิร์ฟเวอร์หรือองค์กรของคุณไม่อนุญาตให้สร้างหรือแก้ไข Send คุณยังลบ Send ที่มีอยู่ได้",
  "Your session on this server has expired. Sign out, then sign in again": "เซสชันบนเซิร์ฟเวอร์นี้หมดอายุ ออกจากระบบแล้วเข้าสู่ระบบอีกครั้ง",
  "Your vault is empty. Add your first item.": "ตู้เซฟของคุณว่างอยู่ เพิ่มรายการแรกของคุณ",
  "Your vault is locked while you change its master password.": "ตู้เซฟจะถูกล็อกระหว่างที่คุณเปลี่ยนรหัสผ่านหลัก",

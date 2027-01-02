@@ -221,12 +221,20 @@ impl Session {
         let mut prepared = key.prepare(&self.key, draft, send::AuthEdit::Set(auth), Some(plain))?;
         self.refresh_access()?;
         control.check()?;
+        let reply = self.authorized(|session| session.client
+            .post(format!("{}/sends/file/v2", session.endpoints.api))
+            .json(prepared.request()))
+            .map_err(|error| anyhow::anyhow!(error.without_url()))
+            .context("File Send slot request failed; the server may have accepted it. Sync before retrying");
+        let reply = match reply {
+            Ok(reply) if reply.status() == reqwest::StatusCode::BAD_REQUEST => {
+                control.cancel();
+                return Err(super::sends::refused_send(reply));
+            }
+            reply => reply,
+        };
         let sent = (|| {
-            let reply = self.authorized(|session| session.client
-                .post(format!("{}/sends/file/v2", session.endpoints.api))
-                .json(prepared.request()))
-                .map_err(|error| anyhow::anyhow!(error.without_url()))
-                .context("File Send slot request failed; the server may have accepted it. Sync before retrying")?;
+            let reply = reply?;
             if !reply.status().is_success() {
                 return super::response(reply)
                     .and_then(|_| anyhow::bail!("File Send slot was not accepted"));

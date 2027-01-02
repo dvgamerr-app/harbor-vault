@@ -742,8 +742,8 @@ Feature: Account scoped Send policy metadata
   Scenario: รวม Send Controls ตามต้นแบบ
     Given Sync ให้ policy ขององค์กรที่ SDK บังคับใช้กับบัญชีนี้
     When อ่าน Send policy options
-    Then allowed types รวมค่าไม่ซ้ำตามลำดับเดิม และชุดว่างกลับเป็นทุกชนิด
-    And Item Share ตรวจทุก Send Controls แยกจาก type union
+    Then allowed types มีเฉพาะชนิดที่ทุก policy ที่จำกัดชนิดอนุญาต และถ้าไม่มีชนิดร่วมให้ปิดการสร้าง Send
+    And Item Share ตรวจทุก Send Controls แยกจากชนิดที่อนุญาต
     And auth/domain/deletion ใช้ policy แรกที่มีค่าตามต้นแบบ
   Scenario: policy ไม่พร้อม
     Given policy inventory หรือ type/auth/duration ผิดรูป

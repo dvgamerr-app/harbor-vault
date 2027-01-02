@@ -20,6 +20,25 @@ pub(super) fn canonical_id(value: &str) -> Result<String> {
         .to_string())
 }
 
+/// The reason a server refused to save a Send. Servers check a Send before saving it, so a
+/// 400 reply means that nothing changed.
+pub(super) fn refused_send(reply: reqwest::blocking::Response) -> anyhow::Error {
+    let Err(error) = super::response(reply) else {
+        return anyhow::anyhow!("Send request was not accepted");
+    };
+    // Vaultwarden sends this for SENDS_ALLOWED=false too, which no client can read in advance.
+    if error
+        .to_string()
+        .to_lowercase()
+        .contains("only able to delete an existing send")
+    {
+        return anyhow::anyhow!(
+            "Your server or organization does not allow creating or editing Sends. You can still delete existing Sends."
+        );
+    }
+    error
+}
+
 impl Session {
     /// Builds this account's recipient link with the secret confined to its URL fragment.
     ///
@@ -127,20 +146,29 @@ impl Session {
         );
         self.refresh_access()?;
         control.begin_commit()?;
+        let reply = self
+            .authorized(|session| {
+                let request = session
+                    .client
+                    .request(method.clone(), format!("{}{path}", session.endpoints.api));
+                match body {
+                    Some(body) => request.json(body),
+                    None => request,
+                }
+            })
+            .context("Send request failed; the server may have accepted it. Sync before retrying");
+        let reply = match reply {
+            // A refused deletion still goes to the retry queue.
+            Ok(reply)
+                if method != Method::DELETE
+                    && reply.status() == reqwest::StatusCode::BAD_REQUEST =>
+            {
+                return Err(refused_send(reply));
+            }
+            reply => reply,
+        };
         let attempted = (|| {
-            let reply = self
-                .authorized(|session| {
-                    let request = session
-                        .client
-                        .request(method.clone(), format!("{}{path}", session.endpoints.api));
-                    match body {
-                        Some(body) => request.json(body),
-                        None => request,
-                    }
-                })
-                .context(
-                    "Send request failed; the server may have accepted it. Sync before retrying",
-                )?;
+            let reply = reply?;
             if !reply.status().is_success() {
                 return super::response(reply)
                     .and_then(|_| anyhow::bail!("Send request was not accepted"));
