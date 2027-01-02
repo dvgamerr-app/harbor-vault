@@ -1289,6 +1289,8 @@ struct VaultUi {
     online_account: Option<server::SavedAccount>,
     remote: bool,
     server_mode: bool,
+    /// An SSH request already asked for an unlock since the vault locked.
+    ssh_unlock_asked: bool,
     saved_mode: bool,
     /// The user asked to sign in online with an account that is already on this device.
     sign_in_online: bool,
@@ -2420,6 +2422,7 @@ impl VaultUi {
             opened: false,
             online_account: None,
             remote: false,
+            ssh_unlock_asked: false,
             server_mode: prefs.as_ref().is_some_and(|p| p.server_mode),
             saved_mode: false,
             sign_in_online: false,
@@ -4564,11 +4567,19 @@ impl VaultUi {
                 .expect("Agent state poisoned")
                 .unlock_requested,
         );
-        if unlock && !self.opened {
-            #[cfg(target_os = "windows")]
-            self.tray.reveal_hidden();
-            window.activate_window();
-            self.status = "An SSH request is waiting. Unlock your vault to continue.".into();
+        if self.opened {
+            self.ssh_unlock_asked = false;
+        } else if unlock {
+            let message = "An SSH request is waiting. Unlock your vault to continue.";
+            // Programs such as an editor's automatic fetch ask again and again, so this never
+            // opens the window over other work.
+            if !std::mem::replace(&mut self.ssh_unlock_asked, true) {
+                #[cfg(target_os = "windows")]
+                self.tray.notify(tr(message));
+                #[cfg(not(target_os = "windows"))]
+                window.activate_window();
+            }
+            self.status = message.into();
             cx.notify();
         }
         // A dialog holds the question back, so show the dialog when the window is hidden.

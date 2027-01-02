@@ -125,7 +125,7 @@ Feature: ความปลอดภัยและความเป็นเ�
 | BR-vault-edit-preserve | ยกเลิกการเปลี่ยนรายการเมื่อยังมี draft ต้องจัดการ unsaved edits | ต้นแบบมี dialog guard; GPUI บล็อกเปลี่ยนรายการ/ปิดหน้าต่างและยืนยันก่อนทิ้ง draft; egui ยังขาด | S-vault, S-send |
 | BR-send-policy-gate | Send ขึ้นกับ policy และชนิดที่เปิดใช้ | ต้อง confirm ก่อน delete หรือ remove auth | S-send |
 | BR-ssh-active-key | ไม่ sign ด้วย key ที่ไม่มีใน active vault | เคลียร์ remembered authorization เมื่อ lock หรือสลับบัญชี | S-ssh |
-| BR-ssh-approval-scope | remembered authorization แยก forwarded/local และ host | ต้นแบบอาจเก็บ public identity ขณะล็อก แต่ต้อง unlock ก่อน sign; GPUI เก็บเฉพาะ public key ไม่เก็บชื่อ และลบเมื่อ sign out สลับไปบัญชีที่ล็อก หรือปิด agent | S-ssh |
+| BR-ssh-approval-scope | remembered authorization แยก forwarded/local และ host | ต้นแบบอาจเก็บ public identity ขณะล็อก แต่ต้อง unlock ก่อน sign; คำขอขณะล็อกบน Windows แจ้งที่ tray ครั้งเดียวต่อการล็อก ไม่เปิดหน้าต่างเอง; GPUI เก็บเฉพาะ public key ไม่เก็บชื่อ และลบเมื่อ sign out สลับไปบัญชีที่ล็อก หรือปิด agent | S-ssh |
 | BR-passkey-user-verification | ต้องเคารพ reprompt และ userVerification | การปลดล็อกคลังนับเป็นการยืนยันตัวผู้ใช้; รายการที่ตั้ง reprompt ต้องผ่าน Windows Hello; cancellation/unknown reprompt ห้ามถือว่ายืนยันแล้ว | S-fido |
 | BR-passkey-save-confirm | บันทึก credential ก่อนแจ้ง OS ว่าสำเร็จ | create/update ใช้ server; abort ไม่ควรทิ้งรายการใหม่ | S-fido |
 | BR-session-clipboard-clear | ต้นแบบขอ clearPendingClipboard เมื่อ lock/logout | ก่อน quit ล้างเฉพาะค่าที่แอปเคยเขียนและยังตรงกัน | S-app, S-clipboard |
