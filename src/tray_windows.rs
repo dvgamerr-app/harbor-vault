@@ -25,7 +25,8 @@ use windows_sys::Win32::{
             MOD_ALT, MOD_CONTROL, MOD_NOREPEAT, RegisterHotKey, UnregisterHotKey, VK_H,
         },
         Shell::{
-            NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFY_ICON_MESSAGE,
+            NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_NOSOUND, NIIF_RESPECT_QUIET_TIME,
+            NIM_ADD, NIM_DELETE, NIM_MODIFY, NIN_BALLOONUSERCLICK, NOTIFY_ICON_MESSAGE,
             NOTIFYICONDATAW, Shell_NotifyIconW,
         },
         WindowsAndMessaging::{
@@ -140,6 +141,19 @@ impl Tray {
         if self.shared.unlocked.swap(unlocked, Ordering::Relaxed) != unlocked {
             // SAFETY: posting to a window handle is valid from any thread.
             unsafe { PostMessageW(self.window as HWND, REFRESH, 0, 0) };
+        }
+    }
+
+    /// Shows a silent notification; clicking it opens the window.
+    pub fn notify(&self, text: &str) {
+        let mut data = icon_data(self.window as HWND);
+        data.uFlags = NIF_INFO;
+        data.dwInfoFlags = NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
+        copy_text(&mut data.szInfoTitle, "Harbor Vault");
+        copy_text(&mut data.szInfo, text);
+        // SAFETY: `data` is fully initialized and identifies the icon of this process.
+        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
+            eprintln!("Cannot show a tray notification");
         }
     }
 
@@ -279,6 +293,14 @@ fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
+/// Copies text that fits, keeping the terminator.
+fn copy_text(target: &mut [u16], text: &str) {
+    let last = target.len() - 1;
+    for (target, unit) in target[..last].iter_mut().zip(text.encode_utf16()) {
+        *target = unit;
+    }
+}
+
 fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -390,7 +412,7 @@ unsafe extern "system" fn procedure(
     if let Some(state) = state {
         if message == ICON_EVENT {
             match lparam as u32 {
-                WM_LBUTTONUP => state.shared.reveal(),
+                WM_LBUTTONUP | NIN_BALLOONUSERCLICK => state.shared.reveal(),
                 WM_RBUTTONUP => show_menu(hwnd, &state.shared),
                 _ => {}
             }

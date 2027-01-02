@@ -125,6 +125,12 @@ impl TrayUi {
         }
     }
 
+    pub(super) fn notify(&self, text: &str) {
+        if let Some(icon) = &self.icon {
+            icon.notify(text);
+        }
+    }
+
     pub(super) fn refresh_start_at_login(&mut self) {
         match tray::starts_at_login() {
             Ok(enabled) => self.start_at_login = enabled,
